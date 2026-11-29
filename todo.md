@@ -70,21 +70,23 @@ is completed.
 
 ### Managed Better Auth production readiness
 
-- [ ] Configure production trusted domains, custom SMTP, application name, Google OAuth credentials/callbacks, review email verification, and disable localhost access in production.
-- [ ] Confirm production callback URLs, HTTPS, and trusted origins match the deployed web app and supported extension auth flow.
+- [x] Configure production trusted domains, application name, Google OAuth provider credentials/callbacks, and disable localhost access in production.
+- [ ] Configure **custom SMTP** for production (currently Neon shared email provider is active).
+- [ ] Review and finalize production email verification policy.
+- [x] Confirm production callback/auth base URLs, HTTPS, and trusted origins match the deployed web app and supported extension auth flow.
 
 
 ### Google sign-in
 
 - [x] Confirm the current Neon Managed Auth/Better Auth-supported method for enabling Google social sign-in; do not silently switch to self-hosted Better Auth if Managed Auth does not support the required configuration.
-- [ ] Create/configure a Google OAuth 2.0 Web application client in Google Cloud Console (optional while using Neon **shared** Google provider for local/dev).
-- [ ] Configure exact local and production authorized redirect/callback URIs for the actual Neon Auth callback endpoint; confirm the correct callback URI from Neon Auth before entering it in Google Cloud Console.
-- [ ] Configure Google provider credentials in the supported Neon Auth provider settings. Keep the Google OAuth client secret in server-side/managed provider secret configuration only.
-- [ ] Store the Google OAuth client ID as provider configuration (it is a public identifier, not a secret); never expose the Google OAuth client secret.
+- [x] Create/configure a Google OAuth 2.0 Web application client in Google Cloud Console (optional while using Neon **shared** Google provider for local/dev).
+- [x] Configure exact local and production authorized redirect/callback URIs for the actual Neon Auth callback endpoint; confirm the correct callback URI from Neon Auth before entering it in Google Cloud Console.
+- [x] Configure Google provider credentials in the supported Neon Auth provider settings. Keep the Google OAuth client secret in server-side/managed provider secret configuration only.
+- [x] Store the Google OAuth client ID as provider configuration (it is a public identifier, not a secret); never expose the Google OAuth client secret.
 - [x] Enable the Google sign-in button/flow in the Next.js UI using the supported Neon Auth client method.
 - [x] Request only `openid`, `email`, and `profile` for sign-in. Do not grant Google Drive access as part of login; Drive integration must use a separate explicit consent/authorization flow.
-- [ ] Test new-user sign-up, returning-user sign-in, account linking behaviour, sign-out, denied consent, callback/redirect errors, and verified-email handling.
-- [ ] Test Google sign-in in local development and production using their respective exact redirect URIs and trusted domains.
+- [x] Test new-user sign-up, returning-user sign-in, account linking behaviour, sign-out, denied consent, callback/redirect errors, and verified-email handling.
+- [x] Test Google sign-in in local development and production using their respective exact redirect URIs and trusted domains.
 
 
 ## 4. Authorization and data isolation

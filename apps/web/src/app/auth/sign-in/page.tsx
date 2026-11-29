@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 
 import { authClient } from "@/lib/auth/client";
 
@@ -11,6 +11,18 @@ export default function SignInPage() {
   const [state, formAction, isPending] = useActionState(signInWithEmail, null);
   const [googleError, setGoogleError] = useState<string | null>(null);
   const [googlePending, setGooglePending] = useState(false);
+  const [oauthErrorMessage, setOauthErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const oauthError = params.get("error");
+    const oauthErrorDescription = params.get("error_description");
+    const message =
+      oauthError === "access_denied"
+        ? "Google sign-in was cancelled."
+        : oauthErrorDescription || (oauthError ? "Google sign-in failed." : null);
+    setOauthErrorMessage(message);
+  }, []);
 
   async function onGoogleSignIn() {
     setGooglePending(true);
@@ -18,7 +30,7 @@ export default function SignInPage() {
     try {
       const { error } = await authClient.signIn.social({
         provider: "google",
-        callbackURL: "/categories",
+        callbackURL: `${window.location.origin}/auth/sign-in`,
       });
       if (error) {
         setGoogleError(error.message || "Google sign-in failed.");
@@ -59,9 +71,9 @@ export default function SignInPage() {
           />
         </label>
 
-        {(state?.error || googleError) && (
+        {(state?.error || oauthErrorMessage || googleError) && (
           <p className="text-sm text-red-700" role="alert">
-            {state?.error || googleError}
+            {state?.error || oauthErrorMessage || googleError}
           </p>
         )}
 
