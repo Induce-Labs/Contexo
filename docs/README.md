@@ -8,6 +8,7 @@
 | [features/foundation.md](./features/foundation.md) | Foundation scaffold feature notes |
 | [features/neon-schema.md](./features/neon-schema.md) | Neon project link, migrations, DB readiness |
 | [features/authentication.md](./features/authentication.md) | Neon Auth, dashboard protection, FastAPI JWT |
+| [features/storage-and-extension-linking.md](./features/storage-and-extension-linking.md) | Neon Object Storage wiring, extension account linking, authz tests |
 
 Product sources of truth outside `docs/`:
 

@@ -46,7 +46,7 @@ Sidebar sections only: **Categories**, **Recents**, **Connections**. See `design
 
 - Phase 1 core schema is applied on the Neon `development` branch
 - Capture, folders, search, and provider sync APIs are not implemented yet
-- Extension is not yet linked to the signed-in Contexo account
+- Extension account linking is currently token-based (manual paste) for local development
 - RLS deferred; FastAPI must enforce ownership on every protected operation
 
 ## Future improvements

@@ -60,7 +60,7 @@ Trusted domain for local: `http://localhost:3000` on the **development** branch.
 
 ## Known limitations
 
-- Extension ↔ Contexo account linking not implemented yet (popup still API-health only)
+- Extension ↔ Contexo account linking is implemented as an interim token-based flow in the extension popup
 - Production Auth hardening (todo “Managed Better Auth production readiness”) deferred
 - Custom Google OAuth client (own GCP credentials) not required while using Neon shared Google; switch when you need production-owned OAuth branding/control
 - Cross-user resource authz tests still belong with §4 + resource APIs

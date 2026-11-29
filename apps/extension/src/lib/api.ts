@@ -23,3 +23,23 @@ export async function checkApiHealth(): Promise<HealthResponse> {
 
   return (await response.json()) as HealthResponse;
 }
+
+export type MeResponse = {
+  user_id: string;
+  email: string | null;
+  name: string | null;
+};
+
+export async function fetchMe(accessToken: string): Promise<MeResponse> {
+  const response = await fetch(`${getApiBaseUrl()}/me`, {
+    method: "GET",
+    headers: {
+      Accept: "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  if (!response.ok) {
+    throw new Error(`Auth check failed with status ${response.status}`);
+  }
+  return (await response.json()) as MeResponse;
+}

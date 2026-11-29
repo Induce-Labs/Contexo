@@ -30,7 +30,7 @@ is completed.
 -   [x] Store each saved item once; represent its presence in multiple
     folders through relationships/references.
 
-- [ ] Configure Neon Object Storage using private buckets by default and the S3-compatible SDK/interface.
+- [x] Configure Neon Object Storage using private buckets by default and the S3-compatible SDK/interface.
 - [x] Confirm the Neon project region supports Object Storage; provision buckets through `neon.ts`/CLI and verify backend environment credentials.
 - [x] Keep object-storage credentials and upload/download authorization in the FastAPI backend; do not expose broad storage credentials to clients.
 
@@ -50,7 +50,7 @@ is completed.
 - [x] Add indexes based on actual query patterns: B-tree indexes for common filters/sorts/joins, GIN indexes for required JSONB queries, and GIN full-text index for search.
 - [x] Keep searchable extracted content in a full-text-searchable representation (such as a `tsvector` column or maintained search field), rather than depending on JSONB metadata search.
 - [x] Seed representative test data and validate retrieval/search with `EXPLAIN (ANALYZE, BUFFERS)` before tuning indexes.
-- [ ] Test backend authorization and cross-user isolation for every relevant table and query path; test any RLS defense-in-depth separately if enabled.
+- [x] Test backend authorization and cross-user isolation for every relevant table and query path; test any RLS defense-in-depth separately if enabled.
 
 ## 3. Authentication
 
@@ -65,7 +65,7 @@ is completed.
 
 -   [x] Require an authenticated user for the dashboard (extension save,
     uploads, search, and connection management APIs still to be built).
--   [ ] Connect the browser extension to the user's authenticated
+-   [x] Connect the browser extension to the user's authenticated
     Contexo account.
 
 ### Managed Better Auth production readiness

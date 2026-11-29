@@ -31,6 +31,21 @@ class Settings(BaseSettings):
     database_url: str | None = Field(default=None, alias="DATABASE_URL")
     neon_auth_base_url: str | None = Field(default=None, alias="NEON_AUTH_BASE_URL")
     neon_auth_jwks_url: str | None = Field(default=None, alias="NEON_AUTH_JWKS_URL")
+    neon_storage_endpoint: str | None = Field(default=None, alias="NEON_STORAGE_ENDPOINT")
+    neon_storage_region: str = Field(default="aws-ap-southeast-1", alias="NEON_STORAGE_REGION")
+    neon_storage_access_key_id: str | None = Field(
+        default=None, alias="NEON_STORAGE_ACCESS_KEY_ID"
+    )
+    neon_storage_secret_access_key: str | None = Field(
+        default=None, alias="NEON_STORAGE_SECRET_ACCESS_KEY"
+    )
+    neon_storage_bucket: str | None = Field(default=None, alias="NEON_STORAGE_BUCKET")
+    neon_storage_presign_ttl_seconds: int = Field(
+        default=900,
+        alias="NEON_STORAGE_PRESIGN_TTL_SECONDS",
+        ge=60,
+        le=3600,
+    )
 
     @property
     def cors_origin_list(self) -> list[str]:

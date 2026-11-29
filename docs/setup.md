@@ -92,6 +92,17 @@ Schema details: [database-schema.md](./database-schema.md).
 
 If Neon CLI auth expires: `npx neon login`.
 
+### Neon Object Storage (API)
+
+Set these in `apps/api/.env` for presigned upload/download endpoints:
+
+- `NEON_STORAGE_ENDPOINT`
+- `NEON_STORAGE_REGION` (default `aws-ap-southeast-1`)
+- `NEON_STORAGE_ACCESS_KEY_ID`
+- `NEON_STORAGE_SECRET_ACCESS_KEY`
+- `NEON_STORAGE_BUCKET`
+- `NEON_STORAGE_PRESIGN_TTL_SECONDS` (default `900`)
+
 ## Auth (web)
 
 Ensure `apps/web/.env.local` has:
@@ -108,6 +119,14 @@ npm run dev:web
 Open `/auth/sign-up` or `/auth/sign-in`. Protected pages redirect to sign-in when logged out.
 
 Authenticated API calls to FastAPI need `Authorization: Bearer <session.token>` from `authClient.getSession()` (see JWT plugin docs). `GET /api/v1/me` exercises this.
+
+## Extension account linking (current)
+
+The extension popup now supports account linking by storing a pasted access token and validating it with `GET /api/v1/me`.
+
+- Get a valid access token from the signed-in web app session.
+- Paste it into the popup and click **Connect account**.
+- The token is stored in extension storage for local development until a dedicated extension auth exchange is implemented.
 
 ## Documentation rule
 
