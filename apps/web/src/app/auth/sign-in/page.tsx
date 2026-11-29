@@ -1,6 +1,7 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useState } from "react";
 
 import { authClient } from "@/lib/auth/client";
@@ -8,6 +9,7 @@ import { authClient } from "@/lib/auth/client";
 import { signInWithEmail } from "./actions";
 
 export default function SignInPage() {
+  const router = useRouter();
   const [state, formAction, isPending] = useActionState(signInWithEmail, null);
   const [googleError, setGoogleError] = useState<string | null>(null);
   const [googlePending, setGooglePending] = useState(false);
@@ -22,7 +24,19 @@ export default function SignInPage() {
         ? "Google sign-in was cancelled."
         : oauthErrorDescription || (oauthError ? "Google sign-in failed." : null);
     setOauthErrorMessage(message);
-  }, []);
+
+    // If a session already exists (e.g. successful OAuth landing), leave the sign-in page.
+    void (async () => {
+      try {
+        const { data } = await authClient.getSession();
+        if (data?.session && !oauthError) {
+          router.replace("/categories");
+        }
+      } catch {
+        // Ignore session probe failures; user can still sign in manually.
+      }
+    })();
+  }, [router]);
 
   async function onGoogleSignIn() {
     setGooglePending(true);
@@ -30,7 +44,8 @@ export default function SignInPage() {
     try {
       const { error } = await authClient.signIn.social({
         provider: "google",
-        callbackURL: `${window.location.origin}/auth/sign-in`,
+        callbackURL: "/categories",
+        errorCallbackURL: "/auth/sign-in",
       });
       if (error) {
         setGoogleError(error.message || "Google sign-in failed.");
