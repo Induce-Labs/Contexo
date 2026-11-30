@@ -67,9 +67,14 @@ def try_upgrade_or_conflict_existing_url_item(
         and incoming.lower() not in _PLACEHOLDER_TITLES
         and not incoming.lower().startswith("http")
     )
-    replace_title = title_is_real and title_is_placeholder
-    replace_thumb = incoming_thumb.startswith("https://") and not stored_text.startswith(
-        "https://"
+    # Re-saving an Instagram profile (@handle + photo) replaces a wrong name or avatar.
+    profile_resave = incoming.startswith("@") and " " not in incoming
+    replace_title = (title_is_real and title_is_placeholder) or (
+        profile_resave and incoming != stored
+    )
+    replace_thumb = incoming_thumb.startswith("https://") and (
+        not stored_text.startswith("https://")
+        or (profile_resave and incoming_thumb != stored_text)
     )
     if replace_title or replace_thumb:
         cur.execute(

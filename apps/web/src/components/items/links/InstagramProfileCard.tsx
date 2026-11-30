@@ -7,17 +7,22 @@ export function InstagramProfileCard({
   item,
   onOpen,
   enrichedPhoto,
+  onPhotoError,
 }: {
   item: ItemResponse;
   onOpen: (item: ItemResponse) => void;
   enrichedPhoto?: string | null;
+  onPhotoError?: () => void;
 }) {
   const igHandle = instagramProfileHandleFromItem(item);
   if (!igHandle) {
     return null;
   }
-  const photo = getLinkThumbnail(item) || enrichedPhoto || null;
-  const username = `@${igHandle}`;
+  const stored = getLinkThumbnail(item);
+  // Saved header photo wins. The public-page lookup is only a fill-in when nothing was stored.
+  const photo = stored || enrichedPhoto || null;
+  const savedHandle = item.title?.trim().match(/^@([A-Za-z0-9._]{1,30})$/)?.[1];
+  const username = `@${savedHandle || igHandle}`;
   return (
     <li className="min-w-0">
       <button
@@ -34,6 +39,7 @@ export function InstagramProfileCard({
               className="absolute inset-0 h-full w-full object-cover"
               loading="lazy"
               referrerPolicy="no-referrer"
+              onError={() => onPhotoError?.()}
             />
           ) : (
             <div className="absolute inset-0 flex items-center justify-center text-2xl font-semibold text-foreground">

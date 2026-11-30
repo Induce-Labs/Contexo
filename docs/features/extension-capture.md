@@ -11,8 +11,9 @@ Save the current webpage, selected text, or image URL from the browser extension
   - **YouTube channel / playlist** — canonical URL + title/avatar or cover from oEmbed when available, else Open Graph / DOM; preview stored in `extracted_text`.
   - **X profile** — `@handle` + avatar URL in `extracted_text` (Links → X).
   - **X status** — tweet body as a Texts item (status URL as source), same as share-menu save.
-  - **LinkedIn** — post / profile / company / job title + preview from Open Graph or visible DOM (Links → LinkedIn).
-  - **Instagram** — empty-space page save still uses Open Graph for the open URL. Grid tiles use the Instagram-only context menu below (posts → Images, reels → Links).
+  - **LinkedIn profile** (`/in/{slug}/`) — canonical URL, display name, and avatar from visible DOM (preferred over generic `og:image`). Links → LinkedIn with square dashboard card.
+  - **LinkedIn** (post / company / job) — title + preview from Open Graph or visible DOM (Links → LinkedIn).
+  - **Instagram** — empty-space page save still uses Open Graph for the open URL. Grid tiles use the Instagram-only context menu below (posts → Images, reels → Links). Profile page save uses the header avatar, not a grid tile.
   - **Other http(s) pages** — `og:title` / `twitter:title` and `og:image` / `twitter:image` when present; otherwise tab title only.
 - Enrichment failures are soft: the URL + best available title still save; only auth/API errors fail the action.
 - Preview image URLs must be `http(s)`; they are stored in `extracted_text` (same convention as YouTube thumbs / X avatars). No separate thumbnail column.
@@ -32,13 +33,13 @@ Chrome right-click menus (MV3 `contextMenus`) are registered on install/startup:
 - **Add image to Contexo** — contexts: `image` by default; on `x.com` / `twitter.com` also `link` because photo clicks often hit a link overlay
 - **Add to Contexo** — contexts: `video`, limited to YouTube hosts via `documentUrlPatterns` (same native browser menu as other clippers). Saves a link (`content_type_hint: "link"` → Links → YouTube). Feed/preview videos use the link under the cursor (`linkUrl` or the content script’s last right-clicked `/watch` or `/shorts` URL), not the homepage tab URL. The saved title comes from YouTube oEmbed (`https://www.youtube.com/oembed`), not the tab title. The thumbnail URL (`i.ytimg.com`) is stored in `extracted_text` and shown on the YouTube folder card. Re-saving a link whose title is still “YouTube” or the raw URL replaces that title and fills in a missing thumbnail. Duplicate saves show success (already saved) instead of a red badge. Helpers: `apps/extension/src/shared/youtube.ts`.
 - **Add image to Contexo** / **Add to Contexo** — contexts: `link`, `image`, `video`, limited to Instagram hosts via `documentUrlPatterns`. Profile grid tiles wrap reels/photos in `<a>`, so the page menu never fires. Hovering a photo post (`/p/` or `/{user}/p/`) or a static image enables **Add image to Contexo** and hides the other Instagram item, so the menu names the image save. Reels and other Instagram links keep **Add to Contexo**. On click:
-  - A **reel** tile (`/reel/` or `/{user}/reel/`, including `/reels/`) → Links → Instagram only. Title is always `Reel`. Cover is the image inside the clicked tile. When the open tab is that same reel and the tile has no CDN image, the page preview image is used as the cover. A page save of a reel uses the same title and cover. A different tile on the page does not reuse the open tab’s preview. If no cover was stored, the dashboard still shows that reel’s public media image.
-  - A **profile** page (`/{username}/`) → Links → Instagram. Title is `@username`. The profile photo from the page header is stored in `extracted_text` and shown on the card. If that photo was not stored, the dashboard loads the public profile image.
-  - A **photo** tile or open post (`/p/` or `/{user}/p/`) → **Images** only, even if the CDN file URL cannot be read. `source_url` is the post (click opens that post). The picture URL, when found on the tile, is stored in `extracted_text` and shown on the card. Title is the photo caption, or `Post`. The API also classifies an Instagram `/p/` link as an image, so a long caption cannot leave the post in Links. Titles are shortened to 500 characters. `source_url` accepts up to 65536 characters so a long CDN file URL is not rejected with 422.
-  - Target URL comes from `linkUrl` or the content-script tile cache — never from the open tab URL alone (that caused wrong reel covers and titles).
+  - A **reel** tile (`/reel/`, `/{user}/reel/`, `/reels/{code}/`, a Clip/Reel icon, the profile Reels tab, or a `/p/{code}` tile that contains `<video>`) → Links → Instagram only, always with canonical `https://www.instagram.com/reel/{code}/`. The photo in a grid cell is often a sibling of the link, not inside it; the click target is matched to the smallest media link under the cursor. Title is `Reel`. Cover is that tile’s image. CDN-only image fallback is not used (that path was filing reels under Images). The API forces `content_type=link` for `/reel/` URLs even if `content_type_hint=image`. When no cover was stored, the dashboard uses oEmbed `thumbnail_url` from `GET /api/instagram-reel-title`.
+  - A **profile** page (`/{username}/`, including the Reels or Tagged tab) → Links → Instagram. The saved link stays that profile. The username is the handle shown in the profile column (`main` heading), and the photo is the large “profile picture” image in that column. The logged-in account’s nav avatar and grid posts are not used. Saving the same profile again updates the username and photo.
+  - A **photo** tile or open post (`/p/` or `/{user}/p/` without video) → **Images** only, even if the CDN file URL cannot be read. `source_url` is the post (click opens that post). The picture URL, when found on the tile, is stored in `extracted_text` and shown on the card. Title is the photo caption, or `Post`. The API also classifies an Instagram `/p/` link as an image, so a long caption cannot leave the post in Links. Titles are shortened to 500 characters. `source_url` accepts up to 65536 characters so a long CDN file URL is not rejected with 422.
+  - Target URL comes from `linkUrl`, the content-script tile cache, or (for reels) the open tab reel URL — never CDN-only for reel clicks.
   - Content script caches the last Instagram media target (`GET_LAST_INSTAGRAM_TARGET`). Helpers: `apps/extension/src/shared/instagram.ts`.
   - The generic **Add image to Contexo** item is disabled on Instagram tabs so two Contexo rows do not appear.
-  - The dashboard loads Instagram CDN files through `GET /api/image-proxy`.
+  - The dashboard loads Instagram and LinkedIn CDN files through `GET /api/image-proxy`.
 
 When Chrome does not provide `srcUrl` (X / Instagram overlay case), the content script supplies the last `http(s)` image under the right-click (`GET_LAST_CONTEXT_IMAGE` / Instagram target image).
 
@@ -77,6 +78,7 @@ Save runs on `pointerdown`/`mousedown` (X closes the menu before `click`). A sho
 - Shared helpers: `apps/extension/src/shared/{youtube,linkedin,instagram,x,page-meta}.ts`
 - Service worker save/capture/context menus: `apps/extension/src/background/service-worker.ts`
 - Popup actions: `apps/extension/src/popup/Popup.tsx`
+- Popup styles: `apps/extension/src/popup/popup.css` — light palette and pill controls match the web dashboard (`#f6f4f3` canvas, `#111111` primary, lavender accent soft for secondary hover)
 - Manifest permission: `contextMenus` in `apps/extension/manifest.config.ts`
 - API: `POST /api/v1/items`
 
@@ -109,7 +111,9 @@ After changing the unpacked extension: **Reload** on `chrome://extensions`, then
 - Screenshots / visible-tab capture are out of scope.
 - Native OS “Share to Contexo” outside Chrome is out of scope.
 - LinkedIn / Instagram do not inject into site-native ⋯ menus; Instagram uses Chrome context menus on link/image/video tiles.
-- LinkedIn / Instagram DOM selectors may need updates when those sites change markup; Open Graph is the primary fallback.
+- LinkedIn / Instagram DOM selectors may need updates when those sites change markup; Open Graph is the primary fallback for non-profile pages. Profile avatars prefer DOM over `og:image`.
+- Server-side LinkedIn profile enrich (`/api/linkedin-profile`) only reads the public page; authenticated LinkedIn cookie forwarding is out of scope.
+- Already-saved CDN-only Image rows from older reel mis-saves are not auto-migrated to Links.
 - Instagram `blob:` / `data:` image sources cannot be saved as Images; only remote `http(s)` CDN URLs.
 - X menu injection depends on current X DOM `data-testid`s and may need updates when X changes markup.
 - IIFE content scripts do not hot-reload in place; refresh the tab after content-script changes.

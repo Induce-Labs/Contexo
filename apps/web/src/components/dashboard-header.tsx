@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { BellIcon, MoonIcon, SearchIcon, SunIcon } from "@/components/icons";
+import { MoonIcon, SearchIcon, SunIcon } from "@/components/icons";
 import { SignOutButton } from "@/components/sign-out-button";
 import { getActiveTheme, toggleTheme, type ThemeMode } from "@/lib/theme";
 
@@ -53,14 +53,6 @@ export function DashboardHeader() {
           aria-pressed={isDark}
         >
           {isDark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
-        </button>
-        <button
-          type="button"
-          className="relative flex h-11 w-11 items-center justify-center rounded-full border border-border bg-surface text-foreground"
-          aria-label="Notifications"
-        >
-          <BellIcon className="h-4 w-4" />
-          <span className="absolute right-3 top-3 h-2 w-2 rounded-full bg-red-500" />
         </button>
 
         <div className="relative" ref={menuRef}>

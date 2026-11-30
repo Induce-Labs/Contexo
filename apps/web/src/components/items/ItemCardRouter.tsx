@@ -6,9 +6,11 @@ import { ImageCard } from "./images/ImageCard";
 import { GenericLinkCard } from "./links/GenericLinkCard";
 import { InstagramProfileCard } from "./links/InstagramProfileCard";
 import { InstagramReelCard } from "./links/InstagramReelCard";
+import { LinkedInProfileCard } from "./links/LinkedInProfileCard";
 import {
   instagramProfileHandleFromItem,
   instagramReelTitle,
+  linkedInProfileFromItem,
   xProfilePreview,
   youtubePreview,
 } from "./links/link-preview";
@@ -19,10 +21,13 @@ import { TextCard } from "./texts/TextCard";
 
 export type ItemCardEnrichment = {
   reelCaptions: Record<string, string>;
+  reelCovers: Record<string, string>;
   profilePhotos: Record<string, string>;
+  linkedInPhotos: Record<string, string>;
   xAvatars: Record<string, string>;
   brokenCovers: Record<string, true>;
   markCoverBroken: (itemId: string) => void;
+  markProfileThumbBad: (itemId: string) => void;
   downloadingId: string | null;
   onDownloadImage: (item: ItemResponse) => void;
 };
@@ -66,6 +71,7 @@ export function ItemCardRouter({
         item={item}
         onOpen={onOpen}
         caption={enrichment.reelCaptions[item.id]}
+        enrichedCover={enrichment.reelCovers[item.id]}
         coverBroken={Boolean(enrichment.brokenCovers[item.id])}
         onCoverError={() => enrichment.markCoverBroken(item.id)}
       />
@@ -78,6 +84,17 @@ export function ItemCardRouter({
         item={item}
         onOpen={onOpen}
         enrichedPhoto={enrichment.profilePhotos[item.id]}
+        onPhotoError={() => enrichment.markProfileThumbBad(item.id)}
+      />
+    );
+  }
+
+  if (linkedInProfileFromItem(item)) {
+    return (
+      <LinkedInProfileCard
+        item={item}
+        onOpen={onOpen}
+        enrichedPhoto={enrichment.linkedInPhotos[item.id]}
       />
     );
   }

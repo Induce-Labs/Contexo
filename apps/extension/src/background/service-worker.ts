@@ -20,12 +20,18 @@ import {
 import {
   INSTAGRAM_DOCUMENT_URL_PATTERNS,
   canonicalInstagramProfileUrl,
+  instagramShortcodeFromUrl,
   isInstagramCdnImageUrl,
   isInstagramTabUrl,
   normalizeInstagramMediaUrl,
   normalizeInstagramPostUrl,
   normalizeInstagramReelUrl,
+  postUrlAsReelUrl,
 } from "../shared/instagram";
+import {
+  canonicalLinkedInProfileUrl,
+  linkedInProfileSlug,
+} from "../shared/linkedin";
 import { isHttpUrl } from "../shared/page-meta";
 import {
   detectYouTubePageKind,
@@ -449,9 +455,37 @@ async function savePageFromTab(tabId: number, sourceUrlOverride?: string): Promi
     return saveLinkUrl(xProfileUrl, `@${handle}`, avatar);
   }
 
+  // Reels before /p/ posts — a video tile may surface as /p/{code} with kind=reel.
+  const fromTile = await requestLastInstagramTarget(tabId);
+  const reelFromPage = normalizeInstagramReelUrl(sourceUrl);
+  const reelFromTile =
+    fromTile.kind === "reel"
+      ? normalizeInstagramReelUrl(fromTile.mediaUrl || "") ||
+        (fromTile.mediaUrl ? postUrlAsReelUrl(fromTile.mediaUrl) : null)
+      : null;
+  const instagramReelUrl = reelFromPage || reelFromTile;
+  if (instagramReelUrl) {
+    const pageCode = instagramShortcodeFromUrl(instagramReelUrl);
+    const tileCode = fromTile.mediaUrl ? instagramShortcodeFromUrl(fromTile.mediaUrl) : null;
+    const tileMatchesPage = Boolean(pageCode && tileCode && pageCode === tileCode);
+    const tileCover =
+      tileMatchesPage && fromTile.imageUrl && isInstagramCdnImageUrl(fromTile.imageUrl)
+        ? fromTile.imageUrl
+        : null;
+    const pageCover =
+      page.previewImageUrl && isInstagramCdnImageUrl(page.previewImageUrl)
+        ? page.previewImageUrl
+        : null;
+    logEnrichment({
+      enricher: "instagram:reel",
+      sourceUrl: instagramReelUrl,
+      hasPreview: Boolean(tileCover || pageCover),
+    });
+    return saveLinkUrl(instagramReelUrl, "Reel", tileCover || pageCover || undefined);
+  }
+
   const instagramPostUrl = normalizeInstagramPostUrl(sourceUrl);
   if (instagramPostUrl) {
-    const fromTile = await requestLastInstagramTarget(tabId);
     const imageUrl =
       (fromTile.imageUrl && isHttpUrl(fromTile.imageUrl) ? fromTile.imageUrl : null) ||
       (page.previewImageUrl && isHttpUrl(page.previewImageUrl) ? page.previewImageUrl : null);
@@ -467,26 +501,11 @@ async function savePageFromTab(tabId: number, sourceUrlOverride?: string): Promi
     );
   }
 
-  const instagramReelUrl = normalizeInstagramReelUrl(sourceUrl);
-  if (instagramReelUrl) {
-    const fromTile = await requestLastInstagramTarget(tabId);
-    const tileCover =
-      fromTile.imageUrl && isInstagramCdnImageUrl(fromTile.imageUrl) ? fromTile.imageUrl : null;
-    const pageCover =
-      page.previewImageUrl && isInstagramCdnImageUrl(page.previewImageUrl)
-        ? page.previewImageUrl
-        : null;
-    logEnrichment({
-      enricher: "instagram:reel",
-      sourceUrl: instagramReelUrl,
-      hasPreview: Boolean(tileCover || pageCover),
-    });
-    return saveLinkUrl(instagramReelUrl, "Reel", tileCover || pageCover || undefined);
-  }
-
   const instagramProfileUrl = canonicalInstagramProfileUrl(sourceUrl);
   if (instagramProfileUrl) {
-    const handle = instagramProfileUrl.split("/").filter(Boolean).pop() || "";
+    const urlHandle = instagramProfileUrl.split("/").filter(Boolean).pop() || "";
+    const seenHandle = page.enrichedTitle?.match(/^@([A-Za-z0-9._]{1,30})$/)?.[1];
+    const handle = seenHandle || urlHandle;
     const avatar =
       page.previewImageUrl && isInstagramCdnImageUrl(page.previewImageUrl)
         ? page.previewImageUrl
@@ -497,6 +516,23 @@ async function savePageFromTab(tabId: number, sourceUrlOverride?: string): Promi
       hasPreview: Boolean(avatar),
     });
     return saveLinkUrl(instagramProfileUrl, `@${handle}`, avatar);
+  }
+
+  const linkedInProfileUrl = canonicalLinkedInProfileUrl(sourceUrl);
+  if (linkedInProfileUrl) {
+    const slug = linkedInProfileSlug(linkedInProfileUrl) || "";
+    const avatar =
+      page.previewImageUrl && isHttpUrl(page.previewImageUrl) ? page.previewImageUrl : undefined;
+    logEnrichment({
+      enricher: "linkedin:profile",
+      sourceUrl: linkedInProfileUrl,
+      hasPreview: Boolean(avatar),
+    });
+    return saveLinkUrl(
+      linkedInProfileUrl,
+      page.enrichedTitle || (slug ? slug.replace(/-/g, " ") : "LinkedIn profile"),
+      avatar,
+    );
   }
 
   const title = bestPageTitle(page);
@@ -708,7 +744,7 @@ async function requestLastInstagramTarget(
 ): Promise<{
   mediaUrl: string | null;
   imageUrl: string | null;
-  kind: "reel" | "post" | null;
+  kind: "reel" | "post" | "profile" | null;
   title: string | null;
 }> {
   try {
@@ -722,7 +758,9 @@ async function requestLastInstagramTarget(
         imageUrl:
           typeof response.instagramImageUrl === "string" ? response.instagramImageUrl : null,
         kind:
-          response.instagramKind === "reel" || response.instagramKind === "post"
+          response.instagramKind === "reel" ||
+          response.instagramKind === "post" ||
+          response.instagramKind === "profile"
             ? response.instagramKind
             : null,
         title:
@@ -744,10 +782,11 @@ async function saveInstagramFromContext(
   const fromContent = await requestLastInstagramTarget(tabId);
   const linkCandidate =
     typeof info.linkUrl === "string" && info.linkUrl.startsWith("http") ? info.linkUrl : null;
-  // Reel target is the clicked tile only. An open photo post may also use the tab URL.
-  const mediaUrl =
+  // Include reel page URL so an open reel never falls through to CDN-only Images.
+  const rawMediaUrl =
     normalizeInstagramMediaUrl(linkCandidate || "") ||
     fromContent.mediaUrl ||
+    normalizeInstagramReelUrl(info.pageUrl || "") ||
     normalizeInstagramPostUrl(info.pageUrl || "") ||
     null;
 
@@ -756,15 +795,25 @@ async function saveInstagramFromContext(
     (typeof info.srcUrl === "string" && isHttpUrl(info.srcUrl) ? info.srcUrl : null) ||
     (fromContent.imageUrl && isHttpUrl(fromContent.imageUrl) ? fromContent.imageUrl : null);
 
-  const isReel = Boolean(
-    (mediaUrl && normalizeInstagramReelUrl(mediaUrl)) || fromContent.kind === "reel",
-  );
-  const isPost = Boolean(mediaUrl && normalizeInstagramPostUrl(mediaUrl));
+  const reelShaped =
+    fromContent.kind === "reel" ||
+    Boolean(rawMediaUrl && normalizeInstagramReelUrl(rawMediaUrl)) ||
+    Boolean(normalizeInstagramReelUrl(info.pageUrl || ""));
 
-  if (isReel && mediaUrl) {
+  // Video tiles sometimes use /p/{code}; force canonical reel URL and Links save.
+  let reelUrl: string | null = null;
+  if (reelShaped) {
+    reelUrl =
+      (rawMediaUrl && normalizeInstagramReelUrl(rawMediaUrl)) ||
+      (rawMediaUrl ? postUrlAsReelUrl(rawMediaUrl) : null) ||
+      normalizeInstagramReelUrl(info.pageUrl || "") ||
+      (fromContent.mediaUrl ? postUrlAsReelUrl(fromContent.mediaUrl) : null);
+  }
+
+  if (reelUrl) {
     let cover = tileImage && isInstagramCdnImageUrl(tileImage) ? tileImage : undefined;
     const openReel = normalizeInstagramReelUrl(info.pageUrl || "");
-    if (!cover && openReel && openReel === normalizeInstagramReelUrl(mediaUrl)) {
+    if (!cover && openReel && openReel === normalizeInstagramReelUrl(reelUrl)) {
       const page = await requestPageCapture(tabId);
       if (page.previewImageUrl && isInstagramCdnImageUrl(page.previewImageUrl)) {
         cover = page.previewImageUrl;
@@ -772,11 +821,20 @@ async function saveInstagramFromContext(
     }
     logEnrichment({
       enricher: "instagram:reel",
-      sourceUrl: mediaUrl,
+      sourceUrl: reelUrl,
       hasPreview: Boolean(cover),
     });
-    return saveLinkUrl(mediaUrl, "Reel", cover);
+    return saveLinkUrl(reelUrl, "Reel", cover);
   }
+
+  if (reelShaped) {
+    throw new Error(
+      "Could not resolve this Instagram reel URL. Reload the tab and right-click the reel again.",
+    );
+  }
+
+  const mediaUrl = rawMediaUrl;
+  const isPost = Boolean(mediaUrl && normalizeInstagramPostUrl(mediaUrl));
 
   // Photo posts always go to Images, even when the CDN file URL is missing.
   // Click opens the post; the picture is stored when we could read it.
@@ -789,10 +847,30 @@ async function saveInstagramFromContext(
     return saveInstagramPost(mediaUrl, tileImage, fromContent.title || "Post");
   }
 
-  const profileUrl = canonicalInstagramProfileUrl(linkCandidate || info.pageUrl || "");
-  if (profileUrl) {
-    const handle = profileUrl.split("/").filter(Boolean).pop() || "";
-    const avatar = tileImage && isInstagramCdnImageUrl(tileImage) ? tileImage : undefined;
+  // Avatar clicks only. A grid tile on a profile page must not become the profile photo.
+  const clickedProfile =
+    fromContent.kind === "profile"
+      ? canonicalInstagramProfileUrl(fromContent.mediaUrl || info.pageUrl || "")
+      : null;
+  const profileUrl =
+    clickedProfile ||
+    (!tileImage ? canonicalInstagramProfileUrl(linkCandidate || info.pageUrl || "") : null);
+  if (profileUrl && (fromContent.kind === "profile" || !rawMediaUrl)) {
+    const urlHandle = profileUrl.split("/").filter(Boolean).pop() || "";
+    let handle = fromContent.title?.match(/^@([A-Za-z0-9._]{1,30})$/)?.[1] || urlHandle;
+    let avatar: string | undefined;
+    if (fromContent.kind === "profile" && tileImage && isInstagramCdnImageUrl(tileImage)) {
+      avatar = tileImage;
+    } else if (!tileImage) {
+      const page = await requestPageCapture(tabId);
+      const pageHandle = page.enrichedTitle?.match(/^@([A-Za-z0-9._]{1,30})$/)?.[1];
+      if (pageHandle) {
+        handle = pageHandle;
+      }
+      if (page.previewImageUrl && isInstagramCdnImageUrl(page.previewImageUrl)) {
+        avatar = page.previewImageUrl;
+      }
+    }
     logEnrichment({
       enricher: "instagram:profile",
       sourceUrl: profileUrl,
@@ -801,9 +879,11 @@ async function saveInstagramFromContext(
     return saveLinkUrl(profileUrl, `@${handle}`, avatar);
   }
 
+  // A bare CDN file on Instagram is a tile we failed to identify — do not file it under Images.
   if (tileImage && isInstagramCdnImageUrl(tileImage)) {
-    logEnrichment({ enricher: "instagram:image", sourceUrl: tileImage, hasPreview: true });
-    return saveImageFromSrcUrl(tileImage, tabId);
+    throw new Error(
+      "Could not tell which Instagram reel or photo was clicked. Reload the tab and right-click the tile again.",
+    );
   }
 
   throw new Error(

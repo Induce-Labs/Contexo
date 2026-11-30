@@ -19,7 +19,34 @@ function isInstagramHost(hostname: string): boolean {
   return host === "instagram.com" || host.endsWith(".instagram.com");
 }
 
-async function fetchOembedTitle(code: string): Promise<string> {
+function isAllowedThumbHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return (
+    host === "cdninstagram.com" ||
+    host.endsWith(".cdninstagram.com") ||
+    host === "fbcdn.net" ||
+    host.endsWith(".fbcdn.net") ||
+    isInstagramHost(host)
+  );
+}
+
+function cleanThumbnail(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > 4000) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" || !isAllowedThumbHost(parsed.hostname)) {
+    return null;
+  }
+  return parsed.toString();
+}
+
+async function fetchOembed(code: string): Promise<{ title: string; thumbnailUrl: string | null }> {
   const endpoint = `https://www.instagram.com/api/v1/oembed/?url=${encodeURIComponent(
     `https://www.instagram.com/reel/${code}/`,
   )}`;
@@ -58,15 +85,12 @@ async function fetchOembedTitle(code: string): Promise<string> {
       } catch {
         throw new Error(`Instagram oEmbed for reel ${code} did not return JSON.`);
       }
-      const title = cleanTitle(
-        parsed && typeof parsed === "object" && "title" in parsed
-          ? (parsed as { title?: unknown }).title
-          : null,
-      );
+      const obj = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+      const title = cleanTitle(obj?.title ?? null);
       if (!title) {
         throw new Error(`Instagram oEmbed for reel ${code} did not include a title.`);
       }
-      return title;
+      return { title, thumbnailUrl: cleanThumbnail(obj?.thumbnail_url ?? null) };
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error));
       console.warn(
@@ -98,9 +122,9 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   try {
-    const title = await fetchOembedTitle(code);
+    const { title, thumbnailUrl } = await fetchOembed(code);
     return NextResponse.json(
-      { title },
+      { title, thumbnail_url: thumbnailUrl },
       { headers: { "Cache-Control": "private, max-age=3600" } },
     );
   } catch (error) {

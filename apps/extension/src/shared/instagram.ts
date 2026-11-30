@@ -110,6 +110,31 @@ export function normalizeInstagramMediaUrl(href: string): string | null {
   return normalizeInstagramReelUrl(href) || normalizeInstagramPostUrl(href);
 }
 
+/** Shortcode from a reel or post URL. */
+export function instagramShortcodeFromUrl(href: string): string | null {
+  const reel = normalizeInstagramReelUrl(href);
+  if (reel) {
+    const match = reel.match(/\/reel\/([A-Za-z0-9_-]+)/);
+    return match?.[1] ?? null;
+  }
+  const post = normalizeInstagramPostUrl(href);
+  if (post) {
+    const match = post.match(/\/p\/([A-Za-z0-9_-]+)/);
+    return match?.[1] ?? null;
+  }
+  return null;
+}
+
+/** Prefer canonical reel URL when a /p/{code} tile is actually a video. */
+export function postUrlAsReelUrl(href: string): string | null {
+  const post = normalizeInstagramPostUrl(href);
+  if (!post) {
+    return null;
+  }
+  const code = instagramShortcodeFromUrl(post);
+  return code ? `https://www.instagram.com/reel/${code}/` : null;
+}
+
 export function instagramMediaLabel(href: string): "Reel" | "Post" | null {
   if (normalizeInstagramReelUrl(href)) {
     return "Reel";
@@ -119,6 +144,10 @@ export function instagramMediaLabel(href: string): "Reel" | "Post" | null {
   }
   return null;
 }
+
+const PROFILE_HANDLE = /^(?!.*\.\.)(?!\.)(?!.*\.$)[A-Za-z0-9._]{1,30}$/;
+/** Extra path segments that are still the same profile, not a reel or post. */
+const PROFILE_TAB_SECTIONS = new Set(["reels", "tagged", "feed", "channel", "guides"]);
 
 export function instagramProfileHandle(href: string): string | null {
   if (detectInstagramPageKind(href) !== "profile") {
@@ -133,8 +162,26 @@ export function instagramProfileHandle(href: string): string | null {
 }
 
 export function canonicalInstagramProfileUrl(href: string): string | null {
-  const handle = instagramProfileHandle(href);
-  if (!handle) {
+  const direct = instagramProfileHandle(href);
+  if (direct) {
+    return `https://www.instagram.com/${direct}/`;
+  }
+  // /{username}/reels/ and /tagged/ are still that profile. /reels/{code}/ is not.
+  let parsed: URL;
+  try {
+    parsed = new URL(href);
+  } catch {
+    return null;
+  }
+  if (!isInstagramHost(parsed.hostname)) {
+    return null;
+  }
+  const parts = parsed.pathname.split("/").filter(Boolean);
+  if (parts.length !== 2 || !PROFILE_TAB_SECTIONS.has(parts[1].toLowerCase())) {
+    return null;
+  }
+  const handle = parts[0];
+  if (RESERVED_PROFILES.has(handle.toLowerCase()) || !PROFILE_HANDLE.test(handle)) {
     return null;
   }
   return `https://www.instagram.com/${handle}/`;
@@ -155,4 +202,25 @@ export function isInstagramCdnImageUrl(value: string | null | undefined): value 
   } catch {
     return false;
   }
+}
+
+/**
+ * Profile photos use the `-19` CDN bucket (`t51.*-19`).
+ * Post and reel frames use `-15` and must not be treated as avatars.
+ */
+export function isInstagramProfilePicUrl(value: string | null | undefined): value is string {
+  if (!isInstagramCdnImageUrl(value)) {
+    return false;
+  }
+  let path = value;
+  try {
+    const parsed = new URL(value);
+    path = `${parsed.pathname}${parsed.search}`;
+  } catch {
+    path = value;
+  }
+  if (/\/t51\.\d+-15\//i.test(path)) {
+    return false;
+  }
+  return /\/t51\.\d+-19\//i.test(path) || /profile_pic/i.test(path);
 }

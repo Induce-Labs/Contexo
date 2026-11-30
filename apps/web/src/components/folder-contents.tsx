@@ -64,10 +64,13 @@ export function FolderContents({
 
   const {
     reelCaptions,
+    reelCovers,
     profilePhotos,
+    linkedInPhotos,
     xAvatars,
     brokenCovers,
     markCoverBroken,
+    markProfileThumbBad,
   } = useLinkEnrichers(items, onEnricherError);
 
   useEffect(() => {
@@ -176,10 +179,13 @@ export function FolderContents({
               onOpen={openItem}
               enrichment={{
                 reelCaptions,
+                reelCovers,
                 profilePhotos,
+                linkedInPhotos,
                 xAvatars,
                 brokenCovers,
                 markCoverBroken,
+                markProfileThumbBad,
                 downloadingId,
                 onDownloadImage: (next) => void onDownloadImage(next),
               }}

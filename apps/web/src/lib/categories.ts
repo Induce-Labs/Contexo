@@ -27,8 +27,6 @@ export type CategoryDefinition = {
   id: CategoryId;
   name: string;
   description: string;
-  /** Placeholder until live counts come from the API. */
-  itemCount: number;
   previewLabels: string[];
   tone: CategoryTone;
 };
@@ -37,44 +35,44 @@ export const CATEGORIES: CategoryDefinition[] = [
   {
     id: "links",
     name: "Links",
-    description: "Saved articles, videos, posts & bookmarks",
-    itemCount: 6,
+    description: "What you can save",
     previewLabels: [
-      "Building Context-Aware AI Workspaces",
-      "How Teams Organize Cross-App Knowledge in 2026",
-      "Thread: Minimalist Content Retrieval Pipelines",
+      "Web pages and articles",
+      "YouTube, LinkedIn, X, and Instagram links",
+      "Any bookmarkable URL from the extension",
     ],
     tone: "links",
   },
   {
     id: "images",
     name: "Images/Screenshots",
-    description: "UI captures, diagrams & visual references",
-    itemCount: 4,
+    description: "What you can save",
     previewLabels: [
-      "Notched Card Layout — Reference Shot",
-      "Obsidian Palette Contrast Sheet",
-      "Contexo Connector Sync Flow Diagram",
+      "Right-click images from any webpage",
+      "Photos and UI screenshots",
+      "Instagram photo posts",
     ],
     tone: "images",
   },
   {
     id: "texts",
     name: "Texts",
-    description: "Highlights, snippets, quotes & notes",
-    itemCount: 0,
-    previewLabels: [],
+    description: "What you can save",
+    previewLabels: [
+      "Highlighted selections from pages",
+      "Quotes and short notes",
+      "Tweet or post text via the extension",
+    ],
     tone: "texts",
   },
   {
     id: "pdfs",
     name: "PDFs",
-    description: "Research papers, decks & manuals",
-    itemCount: 3,
+    description: "What you can save",
     previewLabels: [
-      "Retrieval-Augmented Generation Survey 2025.pdf",
-      "Hybrid Semantic + Lexical Indexing Benchmarks.pdf",
-      "Contexo Phase 1 Architecture Brief.pdf",
+      "Research papers and reports",
+      "Slide decks and manuals",
+      "Any PDF you upload into a folder",
     ],
     tone: "pdfs",
   },

@@ -1,12 +1,20 @@
 import type { ExtensionRequest, ExtensionResponse, PageCapturePayload } from "../shared/messages";
 import {
+  canonicalInstagramProfileUrl,
   detectInstagramPageKind,
   instagramMediaLabel,
-  instagramProfileHandle,
   isInstagramHost,
   normalizeInstagramMediaUrl,
+  normalizeInstagramPostUrl,
+  normalizeInstagramReelUrl,
+  postUrlAsReelUrl,
 } from "../shared/instagram";
-import { detectLinkedInPageKind, isLinkedInHost } from "../shared/linkedin";
+import {
+  detectLinkedInPageKind,
+  isLinkedInCdnImageUrl,
+  isLinkedInHost,
+  linkedInProfileSlug,
+} from "../shared/linkedin";
 import { isHttpUrl, readOpenGraphPreview } from "../shared/page-meta";
 import {
   detectYouTubePageKind,
@@ -64,21 +72,38 @@ function enrichLinkedIn(og: { title: string | null; previewImageUrl: string | nu
   let previewImageUrl = og.previewImageUrl;
 
   if (kind === "profile") {
+    const slug = linkedInProfileSlug(window.location.href);
     title =
-      title ||
       textFromSelectors([
         "h1",
         ".pv-text-details__left-panel h1",
         ".text-heading-xlarge",
-      ]);
-    previewImageUrl =
-      previewImageUrl ||
+        ".artdeco-entity-lockup__title",
+      ]) ||
+      title ||
+      (slug ? slug.replace(/-/g, " ") : null);
+    const avatar =
       firstHttpImage([
         "img.pv-top-card-profile-picture__image--show",
         "img.pv-top-card-profile-picture__image",
         ".pv-top-card-profile-picture img",
         "img.profile-photo-edit__preview",
-      ]);
+        "button.pv-top-card-profile-picture img",
+        ".profile-photo-edit__preview",
+        "img[class*='profile-picture']",
+        "img[alt*='profile photo' i]",
+        "img[alt*='profile picture' i]",
+      ]) || null;
+    // Prefer DOM avatar over generic og:image (often company/logo/banner).
+    if (avatar && isLinkedInCdnImageUrl(avatar)) {
+      previewImageUrl = avatar;
+    } else if (avatar && isHttpUrl(avatar)) {
+      previewImageUrl = avatar;
+    } else if (previewImageUrl && isLinkedInCdnImageUrl(previewImageUrl)) {
+      // keep og when it is already a licdn media URL
+    } else {
+      previewImageUrl = previewImageUrl && isHttpUrl(previewImageUrl) ? previewImageUrl : null;
+    }
   } else if (kind === "company") {
     title = title || textFromSelectors(["h1", ".org-top-card-summary__title"]);
     previewImageUrl =
@@ -138,29 +163,75 @@ function enrichLinkedIn(og: { title: string | null; previewImageUrl: string | nu
   return { title, previewImageUrl, enricher: `linkedin:${kind}` };
 }
 
-function profileHeaderImageUrl(): string | null {
-  const imgs = document.querySelectorAll("header img, img[alt*='profile picture' i]");
-  for (const node of imgs) {
-    if (!(node instanceof HTMLImageElement)) {
+function imageUrlFromImgNode(node: HTMLImageElement): string | null {
+  const srcset = node.getAttribute("srcset")?.split(",")[0]?.trim().split(/\s+/)[0];
+  const candidates = [srcset, node.getAttribute("src"), node.currentSrc, node.src];
+  for (const raw of candidates) {
+    if (!raw) {
       continue;
     }
-    const srcset = node.getAttribute("srcset")?.split(",")[0]?.trim().split(/\s+/)[0];
-    const candidates = [srcset, node.getAttribute("src"), node.currentSrc, node.src];
-    for (const raw of candidates) {
-      if (!raw) {
-        continue;
+    try {
+      const absolute = new URL(raw, window.location.href).toString();
+      if (isHttpUrl(absolute)) {
+        return absolute;
       }
-      try {
-        const absolute = new URL(raw, window.location.href).toString();
-        if (isHttpUrl(absolute)) {
-          return absolute;
-        }
-      } catch {
-        // Ignore a malformed src.
-      }
+    } catch {
+      // Ignore a malformed src.
     }
   }
   return null;
+}
+
+const INSTAGRAM_HANDLE = /^(?!.*\.\.)(?!\.)(?!.*\.$)[A-Za-z0-9._]{1,30}$/;
+
+/**
+ * Username and avatar from the profile column in <main>.
+ * The top nav also has a "profile picture" (the logged-in account) and must be ignored.
+ * Grid posts must be ignored too.
+ */
+function readInstagramProfileIdentity(): { handle: string | null; avatar: string | null } {
+  const main = document.querySelector("main");
+  if (!main) {
+    return { handle: null, avatar: null };
+  }
+  let handle: string | null = null;
+  for (const heading of main.querySelectorAll("h1, h2")) {
+    const token = (heading.textContent || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^@/, "")
+      .split(" ")[0];
+    if (token && INSTAGRAM_HANDLE.test(token)) {
+      handle = token;
+      break;
+    }
+  }
+  let avatar: string | null = null;
+  let bestSize = 0;
+  for (const img of main.querySelectorAll("img")) {
+    if (!(img instanceof HTMLImageElement)) {
+      continue;
+    }
+    if (!/profile picture/i.test(img.alt || "")) {
+      continue;
+    }
+    if (img.closest("a[href*='/p/'], a[href*='/reel']")) {
+      continue;
+    }
+    const box = img.getBoundingClientRect();
+    const size = Math.max(box.width, box.height);
+    // Suggested-account chips are smaller than the profile photo.
+    if (size < 56 || size <= bestSize) {
+      continue;
+    }
+    const url = imageUrlFromImgNode(img);
+    if (!url) {
+      continue;
+    }
+    bestSize = size;
+    avatar = url;
+  }
+  return { handle, avatar };
 }
 
 function enrichInstagram(og: { title: string | null; previewImageUrl: string | null }): {
@@ -175,11 +246,21 @@ function enrichInstagram(og: { title: string | null; previewImageUrl: string | n
   let previewImageUrl = og.previewImageUrl;
   const mediaUrl = normalizeInstagramMediaUrl(href);
 
-  if (kind === "profile") {
-    const handle = instagramProfileHandle(href);
-    title = handle ? `@${handle}` : title || textFromSelectors(["header h2", "header h1"]);
-    const headerImage = profileHeaderImageUrl();
-    previewImageUrl = headerImage || (previewImageUrl && isHttpUrl(previewImageUrl) ? previewImageUrl : null);
+  const canonicalProfile = canonicalInstagramProfileUrl(href);
+  if (kind !== "reel" && kind !== "post" && canonicalProfile) {
+    const identity = readInstagramProfileIdentity();
+    const urlHandle = canonicalProfile.split("/").filter(Boolean).pop() || "";
+    // The heading in the profile column is the username people see.
+    // The link stays the page's profile URL.
+    const handle = identity.handle || urlHandle;
+    title = handle ? `@${handle}` : title;
+    previewImageUrl = identity.avatar;
+    return {
+      title,
+      previewImageUrl,
+      enricher: "instagram:profile",
+      sourceUrl: canonicalProfile,
+    };
   } else if (kind === "reel") {
     title = "Reel";
     const video = document.querySelector("article video, main video");
@@ -355,7 +436,7 @@ function boot(): void {
   /** Reel/post href + cover image under the last Instagram right-click. */
   let lastInstagramMediaUrl: string | null = null;
   let lastInstagramImageUrl: string | null = null;
-  let lastInstagramKind: "reel" | "post" | null = null;
+  let lastInstagramKind: "reel" | "post" | "profile" | null = null;
   let lastInstagramTitle: string | null = null;
 
   function rememberSelection(): void {
@@ -448,12 +529,21 @@ function boot(): void {
     if (!el) {
       return null;
     }
-    if (el instanceof HTMLImageElement) {
-      return httpImageUrlFromImg(el);
-    }
     if (el instanceof HTMLVideoElement) {
       const poster = el.getAttribute("poster");
       return isHttpImageUrl(poster) ? poster : null;
+    }
+    if (el instanceof HTMLImageElement) {
+      return httpImageUrlFromImg(el);
+    }
+
+    // Reel tiles: prefer video[poster] over the largest decorative img.
+    const nestedVideo = el.querySelector("video[poster]");
+    if (nestedVideo) {
+      const poster = nestedVideo.getAttribute("poster");
+      if (isHttpImageUrl(poster)) {
+        return poster;
+      }
     }
 
     // Prefer the largest CDN image inside the tile (Instagram nests several imgs).
@@ -474,12 +564,6 @@ function boot(): void {
     }
     if (best) {
       return best.url;
-    }
-
-    const nestedVideo = el.querySelector("video[poster]");
-    if (nestedVideo) {
-      const poster = nestedVideo.getAttribute("poster");
-      return isHttpImageUrl(poster) ? poster : null;
     }
     return null;
   }
@@ -522,11 +606,11 @@ function boot(): void {
   }
 
   function captionFromScope(scope: Element | null): string | null {
-    const img = scope?.querySelector("img");
+    const img = scope instanceof HTMLImageElement ? scope : scope?.querySelector("img");
     const alt = (img instanceof HTMLImageElement ? img.alt : "")
       .replace(/\s+/g, " ")
       .trim();
-    if (!alt || /^photo by /i.test(alt)) {
+    if (!alt || /^photo by /i.test(alt) || /profile picture/i.test(alt)) {
       return null;
     }
     return alt.length > 80 ? `${alt.slice(0, 77)}...` : alt;
@@ -554,6 +638,155 @@ function boot(): void {
     return null;
   }
 
+  function absoluteHref(anchor: HTMLAnchorElement): string | null {
+    const href = anchor.href || anchor.getAttribute("href") || "";
+    if (!href) {
+      return null;
+    }
+    try {
+      return new URL(href, window.location.href).toString();
+    } catch {
+      return null;
+    }
+  }
+
+  function rectHits(el: Element, x: number, y: number): boolean {
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) {
+      return false;
+    }
+    return x >= rect.left - 1 && x <= rect.right + 1 && y >= rect.top - 1 && y <= rect.bottom + 1;
+  }
+
+  /** Reel/Clip badge, a <video>, or the profile Reels tab — not only an href of /reel/. */
+  function tileMarkedAsReel(root: Element | null): boolean {
+    if (!root) {
+      return false;
+    }
+    if (root.querySelector("video")) {
+      return true;
+    }
+    const labeled = root.querySelectorAll("[aria-label]");
+    for (const node of labeled) {
+      const label = (node.getAttribute("aria-label") || "").trim().toLowerCase();
+      if (label.length <= 32 && (/\breel/.test(label) || /\bclip/.test(label))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function profileReelsTabActive(): boolean {
+    try {
+      if (/\/reels\/?$/i.test(new URL(window.location.href).pathname)) {
+        return true;
+      }
+    } catch {
+      // Ignore a malformed location.
+    }
+    const selected = document.querySelectorAll('[aria-selected="true"], a[aria-current="page"]');
+    for (const node of selected) {
+      const href = node instanceof HTMLAnchorElement ? node.pathname : "";
+      const label = (node.getAttribute("aria-label") || node.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+      if (/\/reels\/?$/i.test(href) || label === "reels") {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function mediaAnchorsIn(root: Element): HTMLAnchorElement[] {
+    const found: HTMLAnchorElement[] = [];
+    const consider = (anchor: Element) => {
+      if (!(anchor instanceof HTMLAnchorElement)) {
+        return;
+      }
+      const href = absoluteHref(anchor);
+      if (href && normalizeInstagramMediaUrl(href)) {
+        found.push(anchor);
+      }
+    };
+    consider(root);
+    root.querySelectorAll("a[href]").forEach(consider);
+    return found;
+  }
+
+  /**
+   * Grid cells often put the photo beside the link, not inside it.
+   * A cell with exactly one reel/post link is that tile, even when the
+   * click lands on the image rather than the anchor box.
+   */
+  function mediaAnchorAt(x: number, y: number, start: Element | null): HTMLAnchorElement | null {
+    let node: Element | null = start;
+    for (let depth = 0; depth < 8 && node && node !== document.body; depth += 1) {
+      const scope = node.parentElement;
+      if (!scope) {
+        break;
+      }
+      const mediaAnchors = mediaAnchorsIn(scope);
+      if (mediaAnchors.length === 1) {
+        const rect = scope.getBoundingClientRect();
+        if (rect.width > 0 && rect.width < 800 && rect.height > 0 && rect.height < 900) {
+          return mediaAnchors[0];
+        }
+      }
+      const hits = mediaAnchors.filter((anchor) => rectHits(anchor, x, y));
+      if (hits.length >= 1) {
+        hits.sort((a, b) => {
+          const ar = a.getBoundingClientRect();
+          const br = b.getBoundingClientRect();
+          return ar.width * ar.height - br.width * br.height;
+        });
+        return hits[0];
+      }
+      node = scope;
+    }
+    return null;
+  }
+
+  function classifyClickedMedia(anchor: HTMLAnchorElement, href: string): { url: string; kind: "reel" | "post" } {
+    const mediaUrl = normalizeInstagramMediaUrl(href) || href;
+    const around = anchor.parentElement?.parentElement || anchor.parentElement || anchor;
+    const reel =
+      instagramMediaLabel(mediaUrl) === "Reel" ||
+      tileMarkedAsReel(anchor) ||
+      tileMarkedAsReel(anchor.parentElement) ||
+      tileMarkedAsReel(around) ||
+      profileReelsTabActive();
+    if (reel) {
+      return {
+        url: normalizeInstagramReelUrl(mediaUrl) || postUrlAsReelUrl(mediaUrl) || mediaUrl,
+        kind: "reel",
+      };
+    }
+    return { url: normalizeInstagramPostUrl(mediaUrl) || mediaUrl, kind: "post" };
+  }
+
+  function profilePictureFromElements(elements: Element[]): string | null {
+    for (const el of elements) {
+      const img = el instanceof HTMLImageElement ? el : el.closest("img");
+      if (!(img instanceof HTMLImageElement)) {
+        continue;
+      }
+      // Nav avatar lives outside <main> and belongs to the logged-in account.
+      if (!img.closest("main")) {
+        continue;
+      }
+      if (!/profile picture/i.test(img.alt || "")) {
+        continue;
+      }
+      if (img.closest("a[href*='/p/'], a[href*='/reel']")) {
+        continue;
+      }
+      const box = img.getBoundingClientRect();
+      if (Math.max(box.width, box.height) < 56) {
+        continue;
+      }
+      return imageUrlFromImgNode(img);
+    }
+    return null;
+  }
+
   function instagramMenuMode(event: MouseEvent): "image" | "link" {
     const path = typeof event.composedPath === "function" ? event.composedPath() : [];
     const elements = path.filter((node): node is Element => node instanceof Element);
@@ -561,18 +794,15 @@ function boot(): void {
     if (atPoint) {
       elements.push(atPoint);
     }
-    for (const el of elements) {
-      const anchor = el.closest("a[href]");
-      if (!(anchor instanceof HTMLAnchorElement) || !anchor.href) {
-        continue;
+    const anchor = mediaAnchorAt(event.clientX, event.clientY, atPoint || elements[0] || null);
+    if (anchor) {
+      const href = absoluteHref(anchor);
+      if (href) {
+        return classifyClickedMedia(anchor, href).kind === "reel" ? "link" : "image";
       }
-      const label = instagramMediaLabel(anchor.href);
-      if (label === "Reel") {
-        return "link";
-      }
-      if (label === "Post") {
-        return "image";
-      }
+    }
+    if (profilePictureFromElements(elements)) {
+      return "link";
     }
     const pageLabel = instagramMediaLabel(window.location.href);
     if (pageLabel === "Post") {
@@ -617,49 +847,61 @@ function boot(): void {
       elements.push(atPoint);
     }
 
-    for (const el of elements) {
-      const anchor = el.closest("a[href]");
-      if (!(anchor instanceof HTMLAnchorElement)) {
-        continue;
-      }
-      const href = anchor.href || anchor.getAttribute("href") || "";
-      if (!href) {
-        continue;
-      }
-      let absolute: string;
-      try {
-        absolute = new URL(href, window.location.href).toString();
-      } catch {
-        continue;
-      }
-      const mediaUrl = normalizeInstagramMediaUrl(absolute);
-      if (!mediaUrl) {
-        continue;
-      }
-      // Grid tiles are often an empty <a> over the photo. Look at the tile, not the whole page.
-      lastInstagramMediaUrl = mediaUrl;
-      lastInstagramKind = instagramMediaLabel(mediaUrl) === "Reel" ? "reel" : "post";
-      lastInstagramImageUrl = coverNearAnchor(anchor) || imageUrlFromElement(el);
-      if (lastInstagramImageUrl?.includes("s150x150")) {
-        const larger = imageUrlFromElement(anchor);
+    const anchor = mediaAnchorAt(event.clientX, event.clientY, atPoint || elements[0] || null);
+    if (anchor) {
+      const href = absoluteHref(anchor);
+      if (href && normalizeInstagramMediaUrl(href)) {
+        const classified = classifyClickedMedia(anchor, href);
+        lastInstagramMediaUrl = classified.url;
+        lastInstagramKind = classified.kind;
+        // Cover is the clicked tile, not the profile header (first img on the page).
+        const clickedImg = elements.find((el): el is HTMLImageElement => el instanceof HTMLImageElement);
         lastInstagramImageUrl =
-          larger && !larger.includes("s150x150") ? larger : lastInstagramImageUrl;
+          (clickedImg ? imageUrlFromImgNode(clickedImg) : null) ||
+          coverNearAnchor(anchor) ||
+          imageUrlFromElement(anchor);
+        if (lastInstagramImageUrl?.includes("s150x150")) {
+          const larger = imageUrlFromElement(anchor);
+          lastInstagramImageUrl =
+            larger && !larger.includes("s150x150") ? larger : lastInstagramImageUrl;
+        }
+        const alt = clickedImg?.alt || "";
+        lastInstagramTitle =
+          alt && !/profile picture/i.test(alt)
+            ? captionFromScope(clickedImg ?? null)
+            : captionFromScope(anchor);
+        return;
       }
-      lastInstagramTitle = captionFromScope(anchor);
+    }
+
+    const avatar = profilePictureFromElements(elements);
+    if (avatar) {
+      const profileUrl = canonicalInstagramProfileUrl(window.location.href);
+      const identity = readInstagramProfileIdentity();
+      const urlHandle = profileUrl?.split("/").filter(Boolean).pop() || "";
+      const handle = identity.handle || urlHandle;
+      lastInstagramMediaUrl = profileUrl;
+      lastInstagramKind = "profile";
+      lastInstagramImageUrl = identity.avatar || avatar;
+      lastInstagramTitle = handle ? `@${handle}` : null;
       return;
     }
 
     // Opened reel/post with no grid tile under the cursor.
     const pageMedia = normalizeInstagramMediaUrl(window.location.href);
     if (pageMedia) {
-      lastInstagramMediaUrl = pageMedia;
-      lastInstagramKind = instagramMediaLabel(pageMedia) === "Reel" ? "reel" : "post";
+      const pageIsReel =
+        instagramMediaLabel(pageMedia) === "Reel" ||
+        tileMarkedAsReel(document.querySelector("article"));
+      lastInstagramMediaUrl = pageIsReel
+        ? normalizeInstagramReelUrl(pageMedia) || postUrlAsReelUrl(pageMedia) || pageMedia
+        : pageMedia;
+      lastInstagramKind = pageIsReel ? "reel" : "post";
       lastInstagramImageUrl = lastContextImageUrl || coverFromOpenViewer();
       lastInstagramTitle = captionFromScope(document.querySelector("article"));
-    } else {
-      // Profile / feed: still photo under the cursor for Images.
-      lastInstagramImageUrl = lastContextImageUrl || imageUrlFromElement(atPoint);
     }
+    // Profile grid clicks that did not resolve a tile must not fall back to a random CDN image.
+    // Saving that image as the profile avatar (or as Images) is what mis-filed reels.
   }
 
   const YOUTUBE_CARD_SELECTOR = [
@@ -793,7 +1035,11 @@ function boot(): void {
       } else if (isInstagramHost(host)) {
         const ig = enrichInstagram(og);
         enrichedTitle = ig.title;
-        previewImageUrl = ig.previewImageUrl || lastInstagramImageUrl;
+        // A profile photo must not fall back to the last clicked grid/reel image.
+        previewImageUrl =
+          ig.enricher === "instagram:profile"
+            ? ig.previewImageUrl
+            : ig.previewImageUrl || lastInstagramImageUrl;
         enricher = ig.enricher;
         if (ig.sourceUrl) {
           sourceUrl = ig.sourceUrl;

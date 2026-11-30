@@ -74,17 +74,19 @@ export function formatImageBadgeFromUrl(url: string): string | null {
   return null;
 }
 
-/** Instagram CDN blocks hotlinking; route those hosts through the image proxy. */
+/** Instagram/LinkedIn CDN often blocks hotlinking; route those hosts through the image proxy. */
 export function displayImageSrc(url: string): string {
   try {
     const host = new URL(url).hostname.toLowerCase();
-    const instagramCdn =
+    const needsProxy =
       host === "cdninstagram.com" ||
       host.endsWith(".cdninstagram.com") ||
       host === "fbcdn.net" ||
       host.endsWith(".fbcdn.net") ||
-      host.endsWith(".instagram.com");
-    if (instagramCdn) {
+      host.endsWith(".instagram.com") ||
+      host === "media.licdn.com" ||
+      host.endsWith(".licdn.com");
+    if (needsProxy) {
       return `/api/image-proxy?url=${encodeURIComponent(url)}`;
     }
   } catch {

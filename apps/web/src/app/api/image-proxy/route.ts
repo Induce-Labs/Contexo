@@ -10,7 +10,9 @@ function isAllowedImageHost(hostname: string): boolean {
     host === "fbcdn.net" ||
     host.endsWith(".fbcdn.net") ||
     host === "instagram.com" ||
-    host.endsWith(".instagram.com")
+    host.endsWith(".instagram.com") ||
+    host === "media.licdn.com" ||
+    host.endsWith(".licdn.com")
   );
 }
 
@@ -34,7 +36,12 @@ export async function GET(request: Request): Promise<Response> {
   const target = parseTarget(new URL(request.url).searchParams.get("url"));
   if (!target) {
     return NextResponse.json(
-      { error: { code: "invalid_url", message: "Only https Instagram CDN image URLs can be proxied." } },
+      {
+        error: {
+          code: "invalid_url",
+          message: "Only https Instagram or LinkedIn CDN image URLs can be proxied.",
+        },
+      },
       { status: 400 },
     );
   }

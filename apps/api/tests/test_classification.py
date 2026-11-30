@@ -22,6 +22,27 @@ def test_classify_instagram_reel_stays_link() -> None:
     assert result.source_section == "instagram"
 
 
+def test_classify_instagram_reel_overrides_image_hint() -> None:
+    """Clients must not dump reels into Images via content_type_hint=image."""
+    result = classify_saved_item(
+        source_url="https://www.instagram.com/reel/abc123/",
+        content_type_hint="image",
+    )
+    assert result.content_type == "link"
+    assert result.category_id == "links"
+    assert result.source_section == "instagram"
+
+
+def test_classify_instagram_reels_path_overrides_image_hint() -> None:
+    result = classify_saved_item(
+        source_url="https://www.instagram.com/reels/xyz789/",
+        content_type_hint="image",
+    )
+    assert result.content_type == "link"
+    assert result.category_id == "links"
+    assert result.source_section == "instagram"
+
+
 def test_classify_unknown_website_goes_to_websites_not_custom_section() -> None:
     result = classify_saved_item(source_url="https://random-blog.example.org/post")
     assert result.source_section == "websites"

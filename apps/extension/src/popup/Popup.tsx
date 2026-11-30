@@ -202,71 +202,89 @@ export function Popup() {
 
   return (
     <div className="popup">
-      <h1 className="brand">
-        <img src={chrome.runtime.getURL("icons/icon-48.png")} alt="" width={28} height={28} />
-        Contexo
-      </h1>
-      <p className="hint">
-        {connectedUser
-          ? "Save from any page, or open your dashboard to organise."
-          : "Sign in from the extension to start saving to Contexo."}
-      </p>
-      <div className="actions">
-        {connectedUser ? (
-          <>
+      <div className="panel">
+        <h1 className="brand">
+          <img src={chrome.runtime.getURL("icons/icon-48.png")} alt="" width={20} height={20} />
+          Contexo
+        </h1>
+        <p className="lead">
+          {connectedUser
+            ? "Save from any page, or open your dashboard to organise."
+            : "Sign in from the extension to start saving to Contexo."}
+        </p>
+
+        <section className="section" aria-label="Account">
+          <p className="section-label">Account</p>
+          <div className="actions">
+            {connectedUser ? (
+              <>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => void onOpenDashboard()}
+                >
+                  Open dashboard
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => void onSignOut()}
+                >
+                  Sign out
+                </button>
+                {showReconnect ? (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void onReconnect()}
+                  >
+                    Reconnect
+                  </button>
+                ) : null}
+              </>
+            ) : (
+              <button
+                type="button"
+                className="primary"
+                disabled={busy}
+                onClick={() => void onSignIn()}
+              >
+                {busy ? "Working…" : "Sign in"}
+              </button>
+            )}
+          </div>
+        </section>
+
+        <section className="section" aria-label="Save">
+          <p className="section-label">Save</p>
+          <p className="section-hint">
+            Save immediately. Organisation happens later in the dashboard.
+          </p>
+          <div className="actions">
             <button
               type="button"
               className="primary"
-              disabled={busy}
-              onClick={() => void onOpenDashboard()}
+              disabled={busy || connectedUser === null}
+              onClick={() => void onSave("SAVE_PAGE")}
             >
-              Open dashboard
+              Save page
             </button>
             <button
               type="button"
               className="secondary"
-              disabled={busy}
-              onClick={() => void onSignOut()}
+              disabled={busy || connectedUser === null}
+              onClick={() => void onSave("SAVE_SELECTION")}
             >
-              Sign out
+              Save selection
             </button>
-            {showReconnect ? (
-              <button
-                type="button"
-                className="secondary"
-                disabled={busy}
-                onClick={() => void onReconnect()}
-              >
-                Reconnect
-              </button>
-            ) : null}
-          </>
-        ) : (
-          <button type="button" className="primary" disabled={busy} onClick={() => void onSignIn()}>
-            {busy ? "Working…" : "Sign in"}
-          </button>
-        )}
+          </div>
+        </section>
+
+        <p className={`status ${status.kind === "idle" ? "" : status.kind}`}>{status.message}</p>
       </div>
-      <p className="hint">Save immediately. Organisation happens later in the dashboard.</p>
-      <div className="actions">
-        <button
-          type="button"
-          className="primary"
-          disabled={busy || connectedUser === null}
-          onClick={() => void onSave("SAVE_PAGE")}
-        >
-          Save page
-        </button>
-        <button
-          type="button"
-          className="secondary"
-          disabled={busy || connectedUser === null}
-          onClick={() => void onSave("SAVE_SELECTION")}
-        >
-          Save selection
-        </button>
-      </div>
-      <p className={`status ${status.kind === "idle" ? "" : status.kind}`}>{status.message}</p>
     </div>
   );
 }

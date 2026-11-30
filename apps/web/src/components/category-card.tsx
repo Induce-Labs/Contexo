@@ -27,9 +27,6 @@ export function CategoryCard({ category }: { category: CategoryDefinition }) {
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-foreground/10 text-foreground shadow-sm">
           <Icon className="h-3.5 w-3.5" />
         </span>
-        <span className="rounded-full bg-foreground/10 px-2.5 py-0.5 text-[11px] font-medium text-foreground">
-          {category.itemCount} items
-        </span>
       </div>
 
       <h2 className="mt-5 text-[22px] font-semibold leading-none tracking-tight text-foreground">

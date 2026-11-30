@@ -86,15 +86,14 @@ export function instagramReelCover(item: ItemResponse): string | null {
   if (instagramMediaBadge(item) !== "Reel" || !item.source_url) {
     return null;
   }
-  const stored = getLinkThumbnail(item);
-  if (stored) {
-    return stored;
-  }
-  const code = reelShortcode(item.source_url);
-  if (!code) {
-    return null;
-  }
-  return `https://www.instagram.com/p/${code}/media/?size=l`;
+  // Stored tile/poster only. Broken /p/{code}/media/?size=l fallback removed —
+  // dashboard enricher fills oEmbed thumbnail_url when cover is missing.
+  return getLinkThumbnail(item);
+}
+
+/** True when a reel has no usable stored cover (needs oEmbed thumbnail). */
+export function reelCoverNeedsLookup(item: ItemResponse): boolean {
+  return instagramMediaBadge(item) === "Reel" && !getLinkThumbnail(item);
 }
 
 export function reelTitleNeedsLookup(item: ItemResponse): boolean {
@@ -154,5 +153,71 @@ export function instagramProfileHandleFromItem(item: ItemResponse): string | nul
     return handle;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Profile photos use the `-19` CDN bucket. Post and reel frames use `-15`.
+ * A loose `/t51./` check treated grid posts as avatars.
+ */
+export function looksLikeInstagramProfilePic(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      !(
+        host.includes("cdninstagram") ||
+        host.includes("fbcdn") ||
+        host.endsWith(".instagram.com") ||
+        host === "instagram.com"
+      )
+    ) {
+      return false;
+    }
+    const path = `${parsed.pathname}${parsed.search}`;
+    if (/\/t51\.\d+-15\//i.test(path)) {
+      return false;
+    }
+    return /\/t51\.\d+-19\//i.test(path) || /profile_pic/i.test(path);
+  } catch {
+    return false;
+  }
+}
+
+export function linkedInProfileFromItem(
+  item: ItemResponse,
+): { slug: string; name: string; photo: string | null } | null {
+  if (item.content_type !== "link" || item.source_section !== "linkedin" || !item.source_url) {
+    return null;
+  }
+  try {
+    const match = new URL(item.source_url).pathname.match(/^\/in\/([A-Za-z0-9_-]+)\/?/i);
+    if (!match) {
+      return null;
+    }
+    const slug = match[1];
+    const rawTitle = item.title?.trim() ?? "";
+    const name =
+      !rawTitle || /^https?:\/\//i.test(rawTitle) || /^linkedin$/i.test(rawTitle)
+        ? slug.replace(/-/g, " ")
+        : rawTitle;
+    const thumb = getLinkThumbnail(item);
+    const photo = thumb && looksLikeLinkedInProfilePic(thumb) ? thumb : null;
+    return { slug, name, photo };
+  } catch {
+    return null;
+  }
+}
+
+export function looksLikeLinkedInProfilePic(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return (
+      host === "media.licdn.com" ||
+      host.endsWith(".licdn.com") ||
+      host.endsWith(".linkedin.com")
+    );
+  } catch {
+    return false;
   }
 }

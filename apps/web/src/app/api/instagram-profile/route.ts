@@ -39,20 +39,29 @@ function decodeEntities(value: string): string {
     .replace(/&quot;/g, '"');
 }
 
-function profilePhoto(html: string): string | null {
-  const match =
-    html.match(/property="og:image" content="([^"]+)"/i) ||
-    html.match(/content="([^"]+)" property="og:image"/i);
-  if (!match?.[1]) {
-    return null;
+function looksLikeProfilePic(url: string): boolean {
+  const lower = url.toLowerCase();
+  if (/instagram\.com\/static|\/rsrc\.php|\/logo/i.test(lower)) {
+    return false;
   }
-  const raw = decodeEntities(match[1]).trim();
-  if (raw.length > 4000) {
+  if (/\/t51\.\d+-15\//i.test(lower)) {
+    return false;
+  }
+  return /\/t51\.\d+-19\//i.test(lower) || /profile_pic/i.test(lower);
+}
+
+function unescapeIgUrl(raw: string): string {
+  return decodeEntities(raw).replace(/\\u0026/g, "&").replace(/\\\//g, "/").replace(/\\u002F/gi, "/");
+}
+
+function firstAllowedHttps(raw: string): string | null {
+  const decoded = decodeEntities(raw).trim();
+  if (!decoded || decoded.length > 4000) {
     return null;
   }
   let parsed: URL;
   try {
-    parsed = new URL(raw);
+    parsed = new URL(decoded);
   } catch {
     return null;
   }
@@ -60,6 +69,41 @@ function profilePhoto(html: string): string | null {
     return null;
   }
   return parsed.toString();
+}
+
+function profilePhoto(html: string): string | null {
+  // Public profile JSON names the avatar explicitly. og:image is often a recent post.
+  const jsonPic =
+    html.match(/"profile_pic_url_hd"\s*:\s*"((?:\\.|[^"\\])*)"/) ||
+    html.match(/"profile_pic_url"\s*:\s*"((?:\\.|[^"\\])*)"/);
+  if (jsonPic?.[1]) {
+    const fromJson = firstAllowedHttps(unescapeIgUrl(jsonPic[1]));
+    if (fromJson && !/\/t51\.\d+-15\//i.test(fromJson)) {
+      return fromJson;
+    }
+  }
+
+  const cdnMatches = html.matchAll(
+    /https:\/\/[^"'\\\s]+(?:cdninstagram\.com|fbcdn\.net)[^"'\\\s]*/gi,
+  );
+  for (const match of cdnMatches) {
+    const url = firstAllowedHttps(unescapeIgUrl(match[0]));
+    if (url && looksLikeProfilePic(url)) {
+      return url;
+    }
+  }
+
+  const ogMatch =
+    html.match(/property="og:image" content="([^"]+)"/i) ||
+    html.match(/content="([^"]+)" property="og:image"/i);
+  if (ogMatch?.[1]) {
+    const og = firstAllowedHttps(unescapeIgUrl(ogMatch[1]));
+    if (og && looksLikeProfilePic(og)) {
+      return og;
+    }
+  }
+
+  return null;
 }
 
 async function fetchProfile(handle: string): Promise<{ username: string; photo: string | null }> {

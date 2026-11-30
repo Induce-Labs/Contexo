@@ -38,9 +38,9 @@ Light palette remains the existing `:root` tokens in `globals.css` (including pa
 
 ## Known limitations
 
-- Extension popup is not themed
+- Extension popup uses the web light tokens only; it does not follow dashboard dark mode
 
 ## Future improvements
 
 - Optional “system” explicit mode in the UI
-- Theme-aware extension popup
+- Dark-mode-aware extension popup

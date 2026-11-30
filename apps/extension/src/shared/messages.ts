@@ -56,7 +56,7 @@ export type ExtensionResponse =
       ok: true;
       instagramMediaUrl: string | null;
       instagramImageUrl: string | null;
-      instagramKind: "reel" | "post" | null;
+      instagramKind: "reel" | "post" | "profile" | null;
       instagramTitle: string | null;
     }
   | { ok: true; message: string }

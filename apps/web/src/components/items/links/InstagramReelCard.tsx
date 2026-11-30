@@ -7,12 +7,14 @@ export function InstagramReelCard({
   item,
   onOpen,
   caption,
+  enrichedCover,
   coverBroken,
   onCoverError,
 }: {
   item: ItemResponse;
   onOpen: (item: ItemResponse) => void;
   caption?: string | null;
+  enrichedCover?: string | null;
   coverBroken?: boolean;
   onCoverError?: () => void;
 }) {
@@ -21,7 +23,7 @@ export function InstagramReelCard({
     return null;
   }
   const reelCaption = caption || baseTitle;
-  const cover = coverBroken ? null : instagramReelCover(item);
+  const cover = coverBroken ? null : enrichedCover || instagramReelCover(item);
   return (
     <li className="min-w-0">
       <button
