@@ -64,6 +64,30 @@ function statusUrlFromTweet(tweet: Element): string | null {
   return null;
 }
 
+function showSaveNotice(text: string, ok: boolean): void {
+  const id = "contexo-save-notice";
+  document.getElementById(id)?.remove();
+  const el = document.createElement("div");
+  el.id = id;
+  el.setAttribute("role", "status");
+  el.textContent = text;
+  el.style.cssText = [
+    "position:fixed",
+    "z-index:2147483647",
+    "right:16px",
+    "bottom:16px",
+    "max-width:320px",
+    "padding:12px 14px",
+    "border-radius:12px",
+    "font:600 13px/1.4 system-ui,sans-serif",
+    "color:#fff",
+    "background:" + (ok ? "#111" : "#991b1b"),
+    "box-shadow:0 8px 24px rgba(0,0,0,.25)",
+  ].join(";");
+  document.documentElement.appendChild(el);
+  window.setTimeout(() => el.remove(), 3500);
+}
+
 function setMenuItemLabel(el: HTMLElement, label: string): void {
   const spans = el.querySelectorAll("span");
   for (const span of spans) {
@@ -233,14 +257,17 @@ function injectMenuItem(menu: Element, kind: MenuKind, tweet: Element | null): v
 
   setMenuItemLabel(item, labelForKind(kind));
 
-  item.addEventListener(
-    "click",
-    (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      void (async () => {
-        try {
-          if (kind === "photo") {
+  let started = false;
+  const onActivate = (event: Event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (started) {
+      return;
+    }
+    started = true;
+    void (async () => {
+      try {
+        if (kind === "photo") {
             const scope =
               lastClickElement?.closest('[data-testid="tweetPhoto"]') ||
               lastClickElement?.closest('[data-testid="tweet"]') ||
@@ -289,16 +316,20 @@ function injectMenuItem(menu: Element, kind: MenuKind, tweet: Element | null): v
             const title = body.length <= 80 ? body : `${body.slice(0, 77)}...`;
             await saveTweet(statusUrl, body, title);
           }
+          showSaveNotice("Added to Contexo", true);
         } catch (error) {
+          const message = error instanceof Error ? error.message : "Could not save to Contexo.";
           console.error("[Contexo]", error);
+          showSaveNotice(message, false);
         } finally {
-          // Close the dropdown if X left it open.
           document.body.click();
         }
       })();
-    },
-    true,
-  );
+  };
+
+  // X closes its menu on mousedown, so a click listener never runs.
+  item.addEventListener("pointerdown", onActivate, true);
+  item.addEventListener("mousedown", onActivate, true);
 
   menu.insertBefore(item, menu.firstChild);
 }

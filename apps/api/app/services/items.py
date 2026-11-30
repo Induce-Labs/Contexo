@@ -105,7 +105,7 @@ def create_item_for_user(
         elif source_url:
             cur.execute(
                 """
-                SELECT id
+                SELECT id, title, extracted_text
                 FROM saved_items
                 WHERE user_id = %s
                   AND content_type = %s
@@ -116,6 +116,44 @@ def create_item_for_user(
             )
             existing = cur.fetchone()
             if existing:
+                incoming = (title or "").strip()
+                stored = (existing.get("title") or "").strip()
+                incoming_thumb = (extracted_text or "").strip()
+                stored_text = (existing.get("extracted_text") or "").strip()
+                stored_lower = stored.lower()
+                title_is_placeholder = (
+                    stored_lower in {"", "youtube", "youtube video"}
+                    or stored_lower.startswith("http://")
+                    or stored_lower.startswith("https://")
+                )
+                title_is_real = bool(
+                    incoming
+                    and incoming.lower() not in {"youtube", "youtube video"}
+                    and not incoming.lower().startswith("http")
+                )
+                replace_title = title_is_real and title_is_placeholder
+                replace_thumb = incoming_thumb.startswith("https://") and not stored_text.startswith("https://")
+                if replace_title or replace_thumb:
+                    cur.execute(
+                        """
+                        UPDATE saved_items
+                        SET title = %s,
+                            extracted_text = %s,
+                            updated_at = now()
+                        WHERE id = %s AND user_id = %s
+                        RETURNING id, user_id, category_id, content_type, title, source_url,
+                                  source_domain, source_section, extracted_text, created_at, updated_at
+                        """,
+                        (
+                            incoming if replace_title else stored or incoming,
+                            incoming_thumb if replace_thumb else (stored_text or None),
+                            existing["id"],
+                            user_id,
+                        ),
+                    )
+                    updated = cur.fetchone()
+                    if updated:
+                        return dict(updated)
                 raise ConflictError(
                     "This page is already saved in Contexo",
                     details={"item_id": str(existing["id"])},

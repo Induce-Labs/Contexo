@@ -6,10 +6,11 @@ Save the current webpage, selected text, or image URL from the browser extension
 
 ## Behaviour
 
-- **Save page** creates a link item from the active tab title/URL.
+- **Save page** creates a link item from the active tab title/URL. On an open YouTube watch or Shorts page it stores the oEmbed video title and thumbnail, same as the video right-click save. Other pages store the link and page title only (no thumbnail).
 - **Save selection** creates a Texts item from the highlighted text and keeps the source URL.
 - **Save image** creates an Images item from the right-clicked image’s `http(s)` URL (metadata URL only; no binary upload).
 - On X, **Save profile to Contexo** creates a Links → X item. **Save tweet to Contexo** (share menu) stores the tweet text as a Texts item and keeps the status URL.
+- On YouTube (watch + Shorts), right-click a `<video>` → **Add to Contexo** creates a Links → YouTube item (Chrome native video menu).
 - Success message: **Added to Contexo**.
 - Duplicate saves return a clear conflict error from the API.
 
@@ -20,6 +21,7 @@ Chrome right-click menus (MV3 `contextMenus`) are registered on install/startup:
 - **Save page to Contexo** — contexts: `page` only (not `link`, so linked images do not also show this item)
 - **Add to Contexo** — contexts: `selection` (uses `info.selectionText` plus tab URL/title)
 - **Add image to Contexo** — contexts: `image` by default; on `x.com` / `twitter.com` also `link` because photo clicks often hit a link overlay
+- **Add to Contexo** — contexts: `video`, limited to YouTube hosts via `documentUrlPatterns` (same native browser menu as other clippers). Saves a link (`content_type_hint: "link"` → Links → YouTube). Feed/preview videos use the link under the cursor (`linkUrl` or the content script’s last right-clicked `/watch` or `/shorts` URL), not the homepage tab URL. The saved title comes from YouTube oEmbed (`https://www.youtube.com/oembed`), not the tab title. The thumbnail URL (`i.ytimg.com`) is stored in `extracted_text` and shown on the YouTube folder card. Re-saving a link whose title is still “YouTube” or the raw URL replaces that title and fills in a missing thumbnail. Duplicate saves show success (already saved) instead of a red badge. Helpers: `apps/extension/src/shared/youtube.ts`.
 
 When Chrome does not provide `srcUrl` (X overlay case), the content script supplies the last `http(s)` image under the right-click (`GET_LAST_CONTEXT_IMAGE`).
 
@@ -41,6 +43,8 @@ Content script module `apps/extension/src/content/x-menus.ts` (only when the pag
 
 If X removes those `data-testid`s, injection is skipped (no speculative scraper).
 
+Save runs on `pointerdown`/`mousedown` (X closes the menu before `click`). A short on-page notice shows success or the API error. Duplicate saves (`409`) are treated as already saved, not a failure badge.
+
 ## Capture reliability
 
 - Content script caches the last non-empty selection because opening the popup often clears `window.getSelection()`.
@@ -52,6 +56,7 @@ If X removes those `data-testid`s, injection is skipped (no speculative scraper)
 
 - Content script: `apps/extension/src/content/main.iife.ts` (CRXJS IIFE — no Vite HMR client on host pages)
 - X menus: `apps/extension/src/content/x-menus.ts`
+- YouTube URL helpers: `apps/extension/src/shared/youtube.ts`
 - Service worker save/capture/context menus: `apps/extension/src/background/service-worker.ts`
 - Popup actions: `apps/extension/src/popup/Popup.tsx`
 - Manifest permission: `contextMenus` in `apps/extension/manifest.config.ts`

@@ -22,6 +22,7 @@ Implement Phase 1 content-format categories, automatic classification, Links sou
 - Folder item lists return `extracted_text`; for Texts items the full saved selection is shown as the body (whitespace-preserved), with source domain/URL as secondary meta
 - Images folder listings use a **3-column** grid (`1` / `2` / `3` columns by breakpoint) of equal landscape cards (`aspect-[4/3]`, `object-cover`) from `source_url`; display size is viewing-only
 - X profile links (`https://x.com/{handle}`) show the saved profile photo with `@username` below it. Profiles saved before the photo was captured show the username initial until saved again.
+- YouTube links show the stored thumbnail (`extracted_text`) with the video title underneath. Other link cards use the same 16:9 block plus a title row, with the site domain in the block and no thumbnail.
 - Image cards include **Download**, which fetches the original remote `source_url` (blob save); if CORS blocks the fetch, the original opens in a new tab
 - Clicking an item opens its source URL in a new tab (no in-app rich preview/editor panel in Phase 1)
 - Texts and Images have no file-upload UI in the dashboard (extension capture); General folders receive saved selections/images

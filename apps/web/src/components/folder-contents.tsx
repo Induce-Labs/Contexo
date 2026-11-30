@@ -32,6 +32,20 @@ function filenameFromUrl(url: string, fallback: string): string {
   return safe || "image";
 }
 
+function youtubePreview(item: ItemResponse): { title: string; thumbnail: string | null } | null {
+  if (item.content_type !== "link" || item.source_section !== "youtube") {
+    return null;
+  }
+  const rawTitle = item.title?.trim() ?? "";
+  const title =
+    !rawTitle || /^https?:\/\//i.test(rawTitle) || /^youtube$/i.test(rawTitle)
+      ? "YouTube video"
+      : rawTitle;
+  const rawThumb = item.extracted_text?.trim() ?? "";
+  const thumbnail = /^https:\/\/(i\.ytimg\.com|img\.youtube\.com)\//i.test(rawThumb) ? rawThumb : null;
+  return { title, thumbnail };
+}
+
 function profilePreview(item: ItemResponse): { username: string; photo: string | null } | null {
   if (item.content_type !== "link" || item.source_section !== "x" || !item.source_url) {
     return null;
@@ -197,10 +211,39 @@ export function FolderContents({
               item.content_type === "text" && item.extracted_text?.trim()
                 ? item.extracted_text.trim()
                 : null;
+            const youtube = youtubePreview(item);
             const profile = profilePreview(item);
             const imageUrl =
               item.content_type === "image" && item.source_url ? item.source_url : null;
             const badge = imageUrl ? formatBadgeFromUrl(imageUrl) : null;
+
+            if (youtube) {
+              return (
+                <li key={item.id} className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => openItem(item)}
+                    className="flex w-full flex-col overflow-hidden rounded-xl border border-border bg-surface text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
+                  >
+                    {youtube.thumbnail ? (
+                      // eslint-disable-next-line @next/next/no-img-element -- remote YouTube thumbnail URL stored at save time
+                      <img
+                        src={youtube.thumbnail}
+                        alt={youtube.title}
+                        className="aspect-video w-full object-cover"
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <div className="flex aspect-video w-full items-center justify-center bg-[#ececec] text-sm font-semibold text-foreground">
+                        YouTube
+                      </div>
+                    )}
+                    <p className="truncate px-3 py-2 text-sm font-semibold text-foreground">{youtube.title}</p>
+                  </button>
+                </li>
+              );
+            }
 
             if (profile) {
               return (
@@ -288,20 +331,21 @@ export function FolderContents({
                 <button
                   type="button"
                   onClick={() => openItem(item)}
-                  className="flex w-full flex-col overflow-hidden rounded-xl border border-border bg-surface p-3 text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
-                  style={{ aspectRatio: "4 / 3" }}
+                  className="flex w-full flex-col overflow-hidden rounded-xl border border-border bg-surface text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
                 >
                   {fullText ? (
-                    <p className="line-clamp-5 flex-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground">
-                      {fullText}
-                    </p>
+                    <div className="flex aspect-video w-full flex-col justify-between bg-[#ececec] p-3">
+                      <p className="line-clamp-4 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground">
+                        {fullText}
+                      </p>
+                    </div>
                   ) : (
-                    <p className="flex-1 text-sm font-semibold text-foreground">
-                      {item.title || "Untitled"}
-                    </p>
+                    <div className="flex aspect-video w-full items-center justify-center bg-[#ececec] px-3 text-center text-sm font-semibold text-foreground">
+                      {item.source_domain || "Link"}
+                    </div>
                   )}
-                  <p className="mt-2 truncate text-xs text-muted">
-                    {item.source_domain || item.source_url || item.content_type}
+                  <p className="truncate px-3 py-2 text-sm font-semibold text-foreground">
+                    {fullText ? item.title || "Text" : item.title || item.source_domain || "Untitled"}
                   </p>
                 </button>
               </li>

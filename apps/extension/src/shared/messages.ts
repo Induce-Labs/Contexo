@@ -20,6 +20,7 @@ export type ExtensionAuthMessage =
 export type ExtensionRequest =
   | { type: "GET_PAGE_CAPTURE" }
   | { type: "GET_LAST_CONTEXT_IMAGE" }
+  | { type: "GET_LAST_YOUTUBE_URL" }
   | { type: "ENSURE_CAPTURE" }
   | { type: "SAVE_PAGE" }
   | { type: "SAVE_SELECTION" }
@@ -34,6 +35,7 @@ export type ExtensionRequest =
 export type ExtensionResponse =
   | { ok: true; data: PageCapturePayload }
   | { ok: true; imageUrl: string | null }
+  | { ok: true; youtubeUrl: string | null; youtubeTitle: string | null }
   | { ok: true; message: string }
   | { ok: true; user: ConnectedUser | null }
   | { ok: false; error: string };

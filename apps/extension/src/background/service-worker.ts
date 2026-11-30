@@ -14,6 +14,7 @@ import {
   type ExtensionResponse,
   type PageCapturePayload,
 } from "../shared/messages";
+import { normalizeYouTubeWatchUrl, YOUTUBE_DOCUMENT_URL_PATTERNS } from "../shared/youtube";
 
 const SILENT_REFRESH_TIMEOUT_MS = 15_000;
 const REFRESH_SESSION_ERROR =
@@ -36,6 +37,20 @@ function isConnectedUser(value: unknown): value is ConnectedUser {
 
 function isUnauthorizedError(error: unknown): boolean {
   return error instanceof Error && (error as ApiError).status === 401;
+}
+
+function isConflictError(error: unknown): boolean {
+  return error instanceof Error && (error as ApiError).code === "conflict";
+}
+
+/** Duplicates are a successful save from the user's point of view. */
+function alreadySavedMessage(error: unknown): string | null {
+  if (!isConflictError(error)) {
+    return null;
+  }
+  return error instanceof Error && error.message
+    ? error.message
+    : "Already saved in Contexo";
 }
 
 function isAllowedWebOrigin(origin: string | undefined): boolean {
@@ -288,6 +303,7 @@ async function ensureCaptureReady(): Promise<string> {
 const CONTEXT_MENU_SAVE_PAGE = "contexo-save-page";
 const CONTEXT_MENU_SAVE_SELECTION = "contexo-save-selection";
 const CONTEXT_MENU_SAVE_IMAGE = "contexo-save-image";
+const CONTEXT_MENU_SAVE_YOUTUBE_VIDEO = "contexo-save-youtube-video";
 
 function isXTabUrl(url: string | undefined): boolean {
   if (!url) {
@@ -355,12 +371,28 @@ async function ensureSignedInOrPrompt(): Promise<string> {
 
 async function savePageFromTab(tabId: number, sourceUrlOverride?: string): Promise<string> {
   const page = await requestPageCapture(tabId);
-  await withFreshAccessToken((token) =>
-    createSavedItem(token, {
-      title: page.title,
-      source_url: sourceUrlOverride || page.sourceUrl,
-    }),
-  );
+  const sourceUrl = sourceUrlOverride || page.sourceUrl;
+  const youtubeUrl = normalizeYouTubeWatchUrl(sourceUrl);
+  if (youtubeUrl) {
+    const details = await fetchYouTubeDetails(youtubeUrl);
+    const title = details.title || youtubeTitleFromTab(page.title) || "YouTube video";
+    return saveLinkUrl(youtubeUrl, title, details.thumbnailUrl ?? undefined);
+  }
+  try {
+    await withFreshAccessToken((token) =>
+      createSavedItem(token, {
+        title: page.title,
+        source_url: sourceUrl,
+        content_type_hint: "link",
+      }),
+    );
+  } catch (error) {
+    const already = alreadySavedMessage(error);
+    if (already) {
+      return already;
+    }
+    throw error;
+  }
   return "Added to Contexo";
 }
 
@@ -380,15 +412,23 @@ async function saveSelectionText(
   } catch {
     // Context-menu selectionText is enough; page capture is best-effort for URL.
   }
-  await withFreshAccessToken((token) =>
-    createSavedItem(token, {
-      title: shortTitleFromText(trimmed),
-      source_url: pageSourceUrl ?? null,
-      extracted_text: trimmed,
-      content_type_hint: "text",
-      has_selected_text: true,
-    }),
-  );
+  try {
+    await withFreshAccessToken((token) =>
+      createSavedItem(token, {
+        title: shortTitleFromText(trimmed),
+        source_url: pageSourceUrl ?? null,
+        extracted_text: trimmed,
+        content_type_hint: "text",
+        has_selected_text: true,
+      }),
+    );
+  } catch (error) {
+    const already = alreadySavedMessage(error);
+    if (already) {
+      return already;
+    }
+    throw error;
+  }
   return "Added to Contexo";
 }
 
@@ -403,13 +443,21 @@ async function saveImageFromSrcUrl(srcUrl: string, tabId: number): Promise<strin
   } catch {
     // Title is best-effort; srcUrl is enough to save.
   }
-  await withFreshAccessToken((token) =>
-    createSavedItem(token, {
-      title: titleFromImageUrl(srcUrl, pageTitle),
-      source_url: srcUrl,
-      content_type_hint: "image",
-    }),
-  );
+  try {
+    await withFreshAccessToken((token) =>
+      createSavedItem(token, {
+        title: titleFromImageUrl(srcUrl, pageTitle),
+        source_url: srcUrl,
+        content_type_hint: "image",
+      }),
+    );
+  } catch (error) {
+    const already = alreadySavedMessage(error);
+    if (already) {
+      return already;
+    }
+    throw error;
+  }
   return "Added to Contexo";
 }
 
@@ -421,15 +469,23 @@ async function saveTweetText(sourceUrl: string, extractedText: string, title?: s
   if (!text) {
     throw new Error("This tweet has no text to save.");
   }
-  await withFreshAccessToken((token) =>
-    createSavedItem(token, {
-      title: title?.trim() || text.slice(0, 80),
-      source_url: sourceUrl,
-      extracted_text: text,
-      content_type_hint: "text",
-      has_selected_text: true,
-    }),
-  );
+  try {
+    await withFreshAccessToken((token) =>
+      createSavedItem(token, {
+        title: title?.trim() || text.slice(0, 80),
+        source_url: sourceUrl,
+        extracted_text: text,
+        content_type_hint: "text",
+        has_selected_text: true,
+      }),
+    );
+  } catch (error) {
+    const already = alreadySavedMessage(error);
+    if (already) {
+      return already;
+    }
+    throw error;
+  }
   return "Added to Contexo";
 }
 
@@ -442,15 +498,157 @@ async function saveLinkUrl(sourceUrl: string, title?: string, avatarUrl?: string
     (avatarUrl.startsWith("http://") || avatarUrl.startsWith("https://"))
       ? avatarUrl
       : undefined;
-  await withFreshAccessToken((token) =>
-    createSavedItem(token, {
-      title: title?.trim() || sourceUrl,
-      source_url: sourceUrl,
-      extracted_text: avatar ?? null,
-      content_type_hint: "link",
-    }),
-  );
+  try {
+    await withFreshAccessToken((token) =>
+      createSavedItem(token, {
+        title: title?.trim() || sourceUrl,
+        source_url: sourceUrl,
+        extracted_text: avatar ?? null,
+        content_type_hint: "link",
+      }),
+    );
+  } catch (error) {
+    const already = alreadySavedMessage(error);
+    if (already) {
+      return already;
+    }
+    throw error;
+  }
   return "Added to Contexo";
+}
+
+function youtubeTitleFromTab(tabTitle?: string): string | null {
+  const raw = tabTitle?.trim();
+  if (!raw) {
+    return null;
+  }
+  const stripped = raw.replace(/\s*[-–]\s*YouTube\s*$/i, "").trim();
+  if (!stripped || /^youtube$/i.test(stripped)) {
+    return null;
+  }
+  return stripped;
+}
+
+function normalizeCandidate(candidate: string | undefined): string | null {
+  if (typeof candidate !== "string" || !candidate.startsWith("http")) {
+    return null;
+  }
+  return normalizeYouTubeWatchUrl(candidate);
+}
+
+async function requestLastYouTubeTarget(
+  tabId: number,
+): Promise<{ url: string | null; title: string | null }> {
+  try {
+    const response = (await chrome.tabs.sendMessage(tabId, {
+      type: "GET_LAST_YOUTUBE_URL",
+    })) as ExtensionResponse;
+    if (response?.ok === true && "youtubeUrl" in response) {
+      const url = typeof response.youtubeUrl === "string" ? normalizeYouTubeWatchUrl(response.youtubeUrl) : null;
+      const title =
+        "youtubeTitle" in response && typeof response.youtubeTitle === "string"
+          ? response.youtubeTitle.trim() || null
+          : null;
+      return { url, title };
+    }
+  } catch {
+    // Content script missing until the YouTube tab is refreshed.
+  }
+  return { url: null, title: null };
+}
+
+function resolveYouTubePageUrl(
+  info: chrome.contextMenus.OnClickData,
+  tabUrl?: string,
+  fromContent?: string | null,
+): string | null {
+  // linkUrl is the card under the cursor (home/feed previews). Page URL is only
+  // a watch/Shorts page when the user is already on that video.
+  const candidates = [fromContent, info.linkUrl, tabUrl, info.pageUrl, info.frameUrl];
+  for (const candidate of candidates) {
+    const normalized = normalizeCandidate(candidate ?? undefined);
+    if (normalized) {
+      return normalized;
+    }
+  }
+  return null;
+}
+
+async function saveYouTubeVideoFromContext(
+  info: chrome.contextMenus.OnClickData,
+  tabId: number | undefined,
+  tabUrl?: string,
+  tabTitle?: string,
+): Promise<string> {
+  const fromContent = tabId === undefined ? { url: null, title: null } : await requestLastYouTubeTarget(tabId);
+  const sourceUrl = resolveYouTubePageUrl(info, tabUrl, fromContent.url);
+  if (!sourceUrl) {
+    throw new Error(
+      "Could not read this YouTube URL. Open the watch or Shorts page, reload the tab, then try again.",
+    );
+  }
+  const details = await fetchYouTubeDetails(sourceUrl);
+  const title = details.title || fromContent.title || youtubeTitleFromTab(tabTitle) || "YouTube video";
+  return saveLinkUrl(sourceUrl, title, details.thumbnailUrl ?? undefined);
+}
+
+function thumbnailFromYouTubeUrl(sourceUrl: string): string | null {
+  try {
+    const url = new URL(sourceUrl);
+    const shorts = url.pathname.match(/\/shorts\/([A-Za-z0-9_-]+)/);
+    const videoId = url.searchParams.get("v") || shorts?.[1];
+    if (!videoId) {
+      return null;
+    }
+    return `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchYouTubeDetails(
+  sourceUrl: string,
+): Promise<{ title: string | null; thumbnailUrl: string | null }> {
+  const fallbackThumb = thumbnailFromYouTubeUrl(sourceUrl);
+  const endpoint = `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(sourceUrl)}`;
+  let lastError: Error | null = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const response = await fetch(endpoint);
+      if (!response.ok) {
+        throw new Error(
+          `YouTube oEmbed failed with status ${response.status} for ${sourceUrl}: ${await response.text()}`,
+        );
+      }
+      const body = (await response.json()) as { title?: unknown; thumbnail_url?: unknown };
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      const thumbnailUrl =
+        typeof body.thumbnail_url === "string" && body.thumbnail_url.startsWith("https://")
+          ? body.thumbnail_url
+          : fallbackThumb;
+      return { title: title || null, thumbnailUrl };
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error));
+      console.warn(
+        JSON.stringify({
+          event: "youtube_oembed_failed",
+          attempt,
+          sourceUrl,
+          message: lastError.message,
+        }),
+      );
+    }
+  }
+  if (lastError) {
+    console.warn(
+      JSON.stringify({
+        event: "youtube_oembed_gave_up",
+        sourceUrl,
+        message: lastError.message,
+      }),
+    );
+  }
+  return { title: null, thumbnailUrl: fallbackThumb };
 }
 
 async function requestLastContextImage(tabId: number): Promise<string | null> {
@@ -532,6 +730,13 @@ function registerContextMenus(): void {
         });
       },
     );
+    // Same Chrome video menu as Fabric/other clippers (native browser menu on <video>).
+    chrome.contextMenus.create({
+      id: CONTEXT_MENU_SAVE_YOUTUBE_VIDEO,
+      title: "Add to Contexo",
+      contexts: ["video"],
+      documentUrlPatterns: [...YOUTUBE_DOCUMENT_URL_PATTERNS],
+    });
   });
 }
 
@@ -542,6 +747,9 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.runtime.onStartup.addListener(() => {
   registerContextMenus();
 });
+
+// MV3 service workers can wake without onStartup; keep menus registered.
+registerContextMenus();
 
 chrome.tabs.onActivated.addListener((activeInfo) => {
   void chrome.tabs.get(activeInfo.tabId).then((tab) => {
@@ -589,6 +797,17 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
         const srcUrl = await resolveImageSrcUrl(info, tabId);
         await saveImageFromSrcUrl(srcUrl, tabId);
         await flashBadge("✓");
+        return;
+      }
+      if (info.menuItemId === CONTEXT_MENU_SAVE_YOUTUBE_VIDEO) {
+        const message = await saveYouTubeVideoFromContext(info, tabId, tabUrl, tab?.title);
+        await flashBadge("✓");
+        if (message.toLowerCase().includes("already")) {
+          await chrome.action.setTitle({ title: `Contexo: ${message}` });
+          setTimeout(() => {
+            void chrome.action.setTitle({ title: "Save to Contexo" });
+          }, 4000);
+        }
       }
     } catch (error) {
       await flashBadge("!");
