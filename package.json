@@ -23,6 +23,7 @@
     "@neon/env": "^2.1.11"
   },
   "devDependencies": {
-    "baseline-browser-mapping": "^2.11.40"
+    "baseline-browser-mapping": "^2.11.40",
+    "sharp": "^0.35.6"
   }
 }

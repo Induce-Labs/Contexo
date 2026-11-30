@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 import structlog
@@ -71,6 +72,27 @@ class ErrorResponse(BaseModel):
 
 
 def register_exception_handlers(app: FastAPI) -> None:
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(
+        _request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        parts: list[str] = []
+        for err in exc.errors():
+            loc = [str(part) for part in err.get("loc", []) if part != "body"]
+            field = ".".join(loc) or "body"
+            parts.append(f"{field}: {err.get('msg', 'invalid')}")
+            logger.warning(
+                "request_validation_failed",
+                field=field,
+                error_type=err.get("type"),
+                limit=(err.get("ctx") or {}).get("max_length"),
+            )
+        message = "; ".join(parts) or "Request validation failed"
+        body = ErrorResponse(
+            error=ErrorBody(code="validation_error", message=message)
+        )
+        return JSONResponse(status_code=422, content=body.model_dump())
+
     @app.exception_handler(AppError)
     async def handle_app_error(_request: Request, exc: AppError) -> JSONResponse:
         logger.warning(

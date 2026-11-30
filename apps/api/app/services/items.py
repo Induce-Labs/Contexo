@@ -103,9 +103,11 @@ def create_item_for_user(
                     details={"item_id": str(existing["id"])},
                 )
         elif source_url:
+            # Match only the same content type. An Instagram photo post is an image
+            # item, so an existing Links row with the same URL is left unchanged.
             cur.execute(
                 """
-                SELECT id, title, extracted_text
+                SELECT id, title, extracted_text, content_type
                 FROM saved_items
                 WHERE user_id = %s
                   AND content_type = %s
@@ -122,17 +124,38 @@ def create_item_for_user(
                 stored_text = (existing.get("extracted_text") or "").strip()
                 stored_lower = stored.lower()
                 title_is_placeholder = (
-                    stored_lower in {"", "youtube", "youtube video"}
+                    stored_lower
+                    in {
+                        "",
+                        "youtube",
+                        "youtube video",
+                        "youtube channel",
+                        "youtube playlist",
+                        "linkedin",
+                        "instagram",
+                        "link",
+                    }
                     or stored_lower.startswith("http://")
                     or stored_lower.startswith("https://")
                 )
                 title_is_real = bool(
                     incoming
-                    and incoming.lower() not in {"youtube", "youtube video"}
+                    and incoming.lower()
+                    not in {
+                        "youtube",
+                        "youtube video",
+                        "youtube channel",
+                        "youtube playlist",
+                        "linkedin",
+                        "instagram",
+                        "link",
+                    }
                     and not incoming.lower().startswith("http")
                 )
                 replace_title = title_is_real and title_is_placeholder
-                replace_thumb = incoming_thumb.startswith("https://") and not stored_text.startswith("https://")
+                replace_thumb = incoming_thumb.startswith("https://") and not stored_text.startswith(
+                    "https://"
+                )
                 if replace_title or replace_thumb:
                     cur.execute(
                         """

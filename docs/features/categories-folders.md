@@ -7,7 +7,7 @@ Implement Phase 1 content-format categories, automatic classification, Links sou
 ## Behaviour
 
 - Predefined categories: Links, Images/Screenshots, Texts, PDFs
-- New items are auto-classified by URL/mime/text hint into category + content type
+- New items are auto-classified by URL/mime/text hint into category + content type. An Instagram photo post URL (`/p/{code}`) is stored as its own image item. An existing Links row with the same URL is not updated or removed. Reels stay links.
 - Links system source folders are fixed: LinkedIn, YouTube, X, Instagram, Websites, Others (shown as folders in the UI, not filter/section chrome)
 - Unknown websites do **not** get their own folder; normal http(s) domains go to Websites, unparseable to Others
 - Texts: a per-user **General** folder is created only after the first text item exists; new/orphan text items are attached there automatically
@@ -21,9 +21,13 @@ Implement Phase 1 content-format categories, automatic classification, Links sou
 - Clicking a folder navigates to a dedicated page listing its items (`/categories/{id}/folders/{folderId}` or `/sources/{sourceId}` for Links system folders)
 - Folder item lists return `extracted_text`; for Texts items the full saved selection is shown as the body (whitespace-preserved), with source domain/URL as secondary meta
 - Images folder listings use a **3-column** grid (`1` / `2` / `3` columns by breakpoint) of equal landscape cards (`aspect-[4/3]`, `object-cover`) from `source_url`; display size is viewing-only
-- X profile links (`https://x.com/{handle}`) show the saved profile photo with `@username` below it. Profiles saved before the photo was captured show the username initial until saved again.
-- YouTube links show the stored thumbnail (`extracted_text`) with the video title underneath. Other link cards use the same 16:9 block plus a title row, with the site domain in the block and no thumbnail.
+- X profile links (`https://x.com/{handle}`) show that account’s profile photo with `@username` below it. X’s default “See what’s happening” banner is not used as the photo. When the saved URL is not a `profile_images` file, `GET /api/x-profile?handle={username}` loads the real avatar from `pbs.twimg.com`.
+- YouTube links show the stored thumbnail/preview (`extracted_text`, any `https://` image including channel avatars) with the title underneath.
+- Other link items (Websites, LinkedIn, Instagram, etc.) that store an `https://` preview URL in `extracted_text` use the same 16:9 image + title card. The image is cropped inside a fixed frame so a tall Instagram CDN file cannot push the title off the card. The title sits on the white bar under the image (up to two lines). Links without a preview show the site domain in the frame and the title underneath.
+- Instagram reel URLs (`/reel/` / `/reels/`) show a **Reel** badge. The line under the cover is the reel caption from `GET /api/instagram-reel-title?code={shortcode}` (Instagram oEmbed `title` only; the embed HTML is not returned). A stored caption is used as-is. Blank titles, “Reel”, and “Instagram” are replaced when oEmbed returns a caption. The cover is the saved preview URL, or that reel’s public media image through `GET /api/image-proxy` when none was stored.
+- Instagram profile URLs (`/{username}/`) show that account’s profile photo and `@username`. The photo is the saved preview when present. Otherwise `GET /api/instagram-profile?handle={username}` reads the public profile image and the card loads it through `GET /api/image-proxy`. Saving a profile stores `@username` and the profile image URL.
 - Image cards include **Download**, which fetches the original remote `source_url` (blob save); if CORS blocks the fetch, the original opens in a new tab
+- Instagram CDN images (`cdninstagram` / `fbcdn`) are shown through `GET /api/image-proxy` on the web app, because those hosts reject dashboard hotlinks. The proxy only allows those https hosts and caps responses at 8 MB.
 - Clicking an item opens its source URL in a new tab (no in-app rich preview/editor panel in Phase 1)
 - Texts and Images have no file-upload UI in the dashboard (extension capture); General folders receive saved selections/images
 

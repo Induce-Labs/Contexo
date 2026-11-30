@@ -8,8 +8,15 @@ def test_classify_youtube_link() -> None:
     assert result.source_section == "youtube"
 
 
-def test_classify_instagram_link() -> None:
+def test_classify_instagram_photo_post_as_image() -> None:
     result = classify_saved_item(source_url="https://www.instagram.com/p/abc123/")
+    assert result.content_type == "image"
+    assert result.category_id == "images"
+    assert result.source_section is None
+
+
+def test_classify_instagram_reel_stays_link() -> None:
+    result = classify_saved_item(source_url="https://www.instagram.com/reel/abc123/")
     assert result.content_type == "link"
     assert result.category_id == "links"
     assert result.source_section == "instagram"

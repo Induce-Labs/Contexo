@@ -202,7 +202,10 @@ export function Popup() {
 
   return (
     <div className="popup">
-      <h1 className="brand">Contexo</h1>
+      <h1 className="brand">
+        <img src={chrome.runtime.getURL("icons/icon-48.png")} alt="" width={28} height={28} />
+        Contexo
+      </h1>
       <p className="hint">
         {connectedUser
           ? "Save from any page, or open your dashboard to organise."

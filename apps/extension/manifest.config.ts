@@ -5,9 +5,21 @@ export default defineManifest({
   name: "Contexo",
   description: "Save webpages and selected text to your Contexo space",
   version: "0.1.0",
+  icons: {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png",
+  },
   action: {
     default_popup: "src/popup/index.html",
     default_title: "Save to Contexo",
+    default_icon: {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png",
+    },
   },
   background: {
     service_worker: "src/background/service-worker.ts",

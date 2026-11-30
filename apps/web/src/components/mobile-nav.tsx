@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 
-import { LogoMark } from "@/components/icons";
+import Image from "next/image";
+
 import { Sidebar } from "@/components/sidebar";
 
 export function MobileNav() {
@@ -19,7 +20,13 @@ export function MobileNav() {
           Menu
         </button>
         <span className="flex items-center gap-2 text-sm font-semibold tracking-[0.04em]">
-          <LogoMark className="h-4 w-4" />
+          <Image
+            src="/logo-mark.png"
+            alt="Contexo"
+            width={20}
+            height={20}
+            className="h-5 w-5 object-contain"
+          />
           CONTEXO
         </span>
       </div>

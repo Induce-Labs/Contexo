@@ -30,12 +30,31 @@ type ErrorPayload = {
     message?: string;
     details?: Record<string, unknown>;
   };
+  detail?: Array<{ loc?: unknown[]; msg?: string }> | string;
 };
+
+function errorMessage(payload: ErrorPayload, status: number): string {
+  if (payload.error?.message) {
+    return payload.error.message;
+  }
+  if (Array.isArray(payload.detail)) {
+    const parts = payload.detail
+      .map((item) => (typeof item.msg === "string" ? item.msg : ""))
+      .filter((part) => part.length > 0);
+    if (parts.length > 0) {
+      return parts.join("; ");
+    }
+  }
+  if (typeof payload.detail === "string" && payload.detail.trim()) {
+    return payload.detail;
+  }
+  return `Request failed with status ${status}`;
+}
 
 async function parseError(response: Response): Promise<Error> {
   try {
     const payload = (await response.json()) as ErrorPayload;
-    const message = payload.error?.message ?? `Request failed with status ${response.status}`;
+    const message = errorMessage(payload, response.status);
     const error = new Error(message) as Error & { code?: string; status?: number };
     error.code = payload.error?.code;
     error.status = response.status;

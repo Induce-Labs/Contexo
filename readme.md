@@ -42,6 +42,7 @@ npm run dev:extension
 - [Design](design.md)
 - [TODO](todo.md)
 - [Architecture](docs/architecture.md)
+- [Branding](docs/features/branding.md)
 
 ## Status
 

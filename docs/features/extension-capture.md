@@ -2,28 +2,45 @@
 
 ## Purpose
 
-Save the current webpage, selected text, or image URL from the browser extension into Contexo via FastAPI, with immediate success feedback. On X (Twitter), also save profiles and posts from the native more/share menus.
+Save the current webpage, selected text, or image URL from the browser extension into Contexo via FastAPI, with immediate success feedback. On X (Twitter), also save profiles and posts from the native more/share menus. Page saves enrich title and preview image by host (YouTube, X, LinkedIn, Instagram, Open Graph for other sites).
 
 ## Behaviour
 
-- **Save page** creates a link item from the active tab title/URL. On an open YouTube watch or Shorts page it stores the oEmbed video title and thumbnail, same as the video right-click save. Other pages store the link and page title only (no thumbnail).
+- **Add to Contexo** (page right-click or popup Save page) creates a link item from the active tab. Enrichment by host:
+  - **YouTube watch / Shorts** — oEmbed title + thumbnail (`extracted_text`), same as video right-click.
+  - **YouTube channel / playlist** — canonical URL + title/avatar or cover from oEmbed when available, else Open Graph / DOM; preview stored in `extracted_text`.
+  - **X profile** — `@handle` + avatar URL in `extracted_text` (Links → X).
+  - **X status** — tweet body as a Texts item (status URL as source), same as share-menu save.
+  - **LinkedIn** — post / profile / company / job title + preview from Open Graph or visible DOM (Links → LinkedIn).
+  - **Instagram** — empty-space page save still uses Open Graph for the open URL. Grid tiles use the Instagram-only context menu below (posts → Images, reels → Links).
+  - **Other http(s) pages** — `og:title` / `twitter:title` and `og:image` / `twitter:image` when present; otherwise tab title only.
+- Enrichment failures are soft: the URL + best available title still save; only auth/API errors fail the action.
+- Preview image URLs must be `http(s)`; they are stored in `extracted_text` (same convention as YouTube thumbs / X avatars). No separate thumbnail column.
 - **Save selection** creates a Texts item from the highlighted text and keeps the source URL.
 - **Save image** creates an Images item from the right-clicked image’s `http(s)` URL (metadata URL only; no binary upload).
 - On X, **Save profile to Contexo** creates a Links → X item. **Save tweet to Contexo** (share menu) stores the tweet text as a Texts item and keeps the status URL.
 - On YouTube (watch + Shorts), right-click a `<video>` → **Add to Contexo** creates a Links → YouTube item (Chrome native video menu).
 - Success message: **Added to Contexo**.
-- Duplicate saves return a clear conflict error from the API.
+- Duplicate saves return a clear conflict error from the API; re-saving may upgrade a placeholder title or missing `https://` preview.
 
 ## Context menu save
 
 Chrome right-click menus (MV3 `contextMenus`) are registered on install/startup:
 
-- **Save page to Contexo** — contexts: `page` only (not `link`, so linked images do not also show this item)
+- **Add to Contexo** — contexts: `page` only (not `link`, so linked images do not also show this item). Works when right-clicking empty space or gaps on the page with no selection.
 - **Add to Contexo** — contexts: `selection` (uses `info.selectionText` plus tab URL/title)
 - **Add image to Contexo** — contexts: `image` by default; on `x.com` / `twitter.com` also `link` because photo clicks often hit a link overlay
 - **Add to Contexo** — contexts: `video`, limited to YouTube hosts via `documentUrlPatterns` (same native browser menu as other clippers). Saves a link (`content_type_hint: "link"` → Links → YouTube). Feed/preview videos use the link under the cursor (`linkUrl` or the content script’s last right-clicked `/watch` or `/shorts` URL), not the homepage tab URL. The saved title comes from YouTube oEmbed (`https://www.youtube.com/oembed`), not the tab title. The thumbnail URL (`i.ytimg.com`) is stored in `extracted_text` and shown on the YouTube folder card. Re-saving a link whose title is still “YouTube” or the raw URL replaces that title and fills in a missing thumbnail. Duplicate saves show success (already saved) instead of a red badge. Helpers: `apps/extension/src/shared/youtube.ts`.
+- **Add image to Contexo** / **Add to Contexo** — contexts: `link`, `image`, `video`, limited to Instagram hosts via `documentUrlPatterns`. Profile grid tiles wrap reels/photos in `<a>`, so the page menu never fires. Hovering a photo post (`/p/` or `/{user}/p/`) or a static image enables **Add image to Contexo** and hides the other Instagram item, so the menu names the image save. Reels and other Instagram links keep **Add to Contexo**. On click:
+  - A **reel** tile (`/reel/` or `/{user}/reel/`, including `/reels/`) → Links → Instagram only. Title is always `Reel`. Cover is the image inside the clicked tile. When the open tab is that same reel and the tile has no CDN image, the page preview image is used as the cover. A page save of a reel uses the same title and cover. A different tile on the page does not reuse the open tab’s preview. If no cover was stored, the dashboard still shows that reel’s public media image.
+  - A **profile** page (`/{username}/`) → Links → Instagram. Title is `@username`. The profile photo from the page header is stored in `extracted_text` and shown on the card. If that photo was not stored, the dashboard loads the public profile image.
+  - A **photo** tile or open post (`/p/` or `/{user}/p/`) → **Images** only, even if the CDN file URL cannot be read. `source_url` is the post (click opens that post). The picture URL, when found on the tile, is stored in `extracted_text` and shown on the card. Title is the photo caption, or `Post`. The API also classifies an Instagram `/p/` link as an image, so a long caption cannot leave the post in Links. Titles are shortened to 500 characters. `source_url` accepts up to 65536 characters so a long CDN file URL is not rejected with 422.
+  - Target URL comes from `linkUrl` or the content-script tile cache — never from the open tab URL alone (that caused wrong reel covers and titles).
+  - Content script caches the last Instagram media target (`GET_LAST_INSTAGRAM_TARGET`). Helpers: `apps/extension/src/shared/instagram.ts`.
+  - The generic **Add image to Contexo** item is disabled on Instagram tabs so two Contexo rows do not appear.
+  - The dashboard loads Instagram CDN files through `GET /api/image-proxy`.
 
-When Chrome does not provide `srcUrl` (X overlay case), the content script supplies the last `http(s)` image under the right-click (`GET_LAST_CONTEXT_IMAGE`).
+When Chrome does not provide `srcUrl` (X / Instagram overlay case), the content script supplies the last `http(s)` image under the right-click (`GET_LAST_CONTEXT_IMAGE` / Instagram target image).
 
 Chrome collapses multiple matching extension items into a parent “Contexo” submenu. Contexts stay mutually exclusive on non-X sites so image right-click shows only **Add image to Contexo**.
 
@@ -49,18 +66,29 @@ Save runs on `pointerdown`/`mousedown` (X closes the menu before `click`). A sho
 
 - Content script caches the last non-empty selection because opening the popup often clears `window.getSelection()`.
 - Content script caches the last right-clicked image URL for X overlays.
-- If the content script is missing (common after reloading the unpacked extension), the service worker falls back to `chrome.scripting.executeScript` on the active tab for page capture.
+- Page capture returns Open Graph / site-specific fields (`enrichedTitle`, `previewImageUrl`, optional `pageText`, `enricher`).
+- If the content script is missing (common after reloading the unpacked extension), the service worker falls back to `chrome.scripting.executeScript` on the active tab for page capture (Open Graph only in the fallback path).
 - Selection title is truncated for listing convenience; full text is stored in `extracted_text`.
 
 ## Locations
 
 - Content script: `apps/extension/src/content/main.iife.ts` (CRXJS IIFE — no Vite HMR client on host pages)
 - X menus: `apps/extension/src/content/x-menus.ts`
-- YouTube URL helpers: `apps/extension/src/shared/youtube.ts`
+- Shared helpers: `apps/extension/src/shared/{youtube,linkedin,instagram,x,page-meta}.ts`
 - Service worker save/capture/context menus: `apps/extension/src/background/service-worker.ts`
 - Popup actions: `apps/extension/src/popup/Popup.tsx`
 - Manifest permission: `contextMenus` in `apps/extension/manifest.config.ts`
 - API: `POST /api/v1/items`
+
+## Configuration
+
+- No new environment variables. Uses existing extension API base URL and auth JWT storage.
+
+## Security notes
+
+- Only `http(s)` preview/image URLs are stored; `data:` / `blob:` are rejected.
+- Enrichers read the open tab’s DOM/meta only; they do not execute page-provided scripts or call third-party APIs except YouTube oEmbed.
+- No secrets in client logs; enrichment logs use structured fields (`enricher`, `sourceUrl`, `hasPreview`).
 
 ## Dev notes: `chrome-extension://invalid/`
 
@@ -80,5 +108,9 @@ After changing the unpacked extension: **Reload** on `chrome://extensions`, then
 - Image bytes are not downloaded to object storage in this flow.
 - Screenshots / visible-tab capture are out of scope.
 - Native OS “Share to Contexo” outside Chrome is out of scope.
+- LinkedIn / Instagram do not inject into site-native ⋯ menus; Instagram uses Chrome context menus on link/image/video tiles.
+- LinkedIn / Instagram DOM selectors may need updates when those sites change markup; Open Graph is the primary fallback.
+- Instagram `blob:` / `data:` image sources cannot be saved as Images; only remote `http(s)` CDN URLs.
 - X menu injection depends on current X DOM `data-testid`s and may need updates when X changes markup.
 - IIFE content scripts do not hot-reload in place; refresh the tab after content-script changes.
+- `extracted_text` is overloaded (snippet text vs preview image URL); dashboard distinguishes by `content_type` and whether the value is an `https://` URL.

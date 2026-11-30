@@ -14,7 +14,24 @@ import {
   type ExtensionResponse,
   type PageCapturePayload,
 } from "../shared/messages";
-import { normalizeYouTubeWatchUrl, YOUTUBE_DOCUMENT_URL_PATTERNS } from "../shared/youtube";
+import {
+  INSTAGRAM_DOCUMENT_URL_PATTERNS,
+  canonicalInstagramProfileUrl,
+  isInstagramCdnImageUrl,
+  isInstagramTabUrl,
+  normalizeInstagramMediaUrl,
+  normalizeInstagramPostUrl,
+  normalizeInstagramReelUrl,
+} from "../shared/instagram";
+import { isHttpUrl } from "../shared/page-meta";
+import {
+  detectYouTubePageKind,
+  normalizeYouTubeChannelUrl,
+  normalizeYouTubePlaylistUrl,
+  normalizeYouTubeWatchUrl,
+  YOUTUBE_DOCUMENT_URL_PATTERNS,
+} from "../shared/youtube";
+import { isXTabUrl, normalizeXProfileUrl, normalizeXStatusUrl } from "../shared/x";
 
 const SILENT_REFRESH_TIMEOUT_MS = 15_000;
 const REFRESH_SESSION_ERROR =
@@ -250,10 +267,42 @@ function installSelectionCacheInPage(): void {
 function readPageCaptureFromPage(): PageCapturePayload {
   const w = globalThis as typeof globalThis & { __contexoLastSelection?: string };
   const liveSelection = window.getSelection()?.toString().trim() ?? "";
+  const metaContent = (selectors: string[]): string | null => {
+    for (const selector of selectors) {
+      const el = document.querySelector(selector);
+      const content = el?.getAttribute("content")?.trim();
+      if (content) {
+        return content;
+      }
+    }
+    return null;
+  };
+  const ogTitle = metaContent(['meta[property="og:title"]', 'meta[name="twitter:title"]']);
+  const rawImage = metaContent([
+    'meta[property="og:image"]',
+    'meta[property="og:image:url"]',
+    'meta[name="twitter:image"]',
+    'meta[name="twitter:image:src"]',
+  ]);
+  let previewImageUrl: string | null = null;
+  if (rawImage) {
+    try {
+      const absolute = new URL(rawImage, window.location.href).toString();
+      if (absolute.startsWith("http://") || absolute.startsWith("https://")) {
+        previewImageUrl = absolute;
+      }
+    } catch {
+      previewImageUrl = null;
+    }
+  }
   return {
     title: document.title || window.location.href,
     sourceUrl: window.location.href,
     selectedText: liveSelection || w.__contexoLastSelection || "",
+    enrichedTitle: ogTitle,
+    previewImageUrl,
+    pageText: null,
+    enricher: "og:scripting-fallback",
   };
 }
 
@@ -304,24 +353,8 @@ const CONTEXT_MENU_SAVE_PAGE = "contexo-save-page";
 const CONTEXT_MENU_SAVE_SELECTION = "contexo-save-selection";
 const CONTEXT_MENU_SAVE_IMAGE = "contexo-save-image";
 const CONTEXT_MENU_SAVE_YOUTUBE_VIDEO = "contexo-save-youtube-video";
-
-function isXTabUrl(url: string | undefined): boolean {
-  if (!url) {
-    return false;
-  }
-  try {
-    const host = new URL(url).hostname.toLowerCase();
-    return (
-      host === "x.com" ||
-      host === "twitter.com" ||
-      host === "mobile.twitter.com" ||
-      host.endsWith(".x.com") ||
-      host.endsWith(".twitter.com")
-    );
-  } catch {
-    return false;
-  }
-}
+const CONTEXT_MENU_SAVE_INSTAGRAM = "contexo-save-instagram";
+const CONTEXT_MENU_SAVE_INSTAGRAM_IMAGE = "contexo-save-instagram-image";
 
 function shortTitleFromText(text: string): string {
   const trimmed = text.trim();
@@ -369,31 +402,151 @@ async function ensureSignedInOrPrompt(): Promise<string> {
   }
 }
 
+function bestPageTitle(page: PageCapturePayload, fallback?: string): string {
+  const enriched = page.enrichedTitle?.trim();
+  if (enriched) {
+    return enriched;
+  }
+  const title = page.title?.trim();
+  if (title) {
+    return title;
+  }
+  return fallback || page.sourceUrl;
+}
+
+function logEnrichment(fields: Record<string, unknown>): void {
+  console.info(JSON.stringify({ event: "page_enrichment", ...fields }));
+}
+
 async function savePageFromTab(tabId: number, sourceUrlOverride?: string): Promise<string> {
   const page = await requestPageCapture(tabId);
-  const sourceUrl = sourceUrlOverride || page.sourceUrl;
-  const youtubeUrl = normalizeYouTubeWatchUrl(sourceUrl);
-  if (youtubeUrl) {
-    const details = await fetchYouTubeDetails(youtubeUrl);
-    const title = details.title || youtubeTitleFromTab(page.title) || "YouTube video";
-    return saveLinkUrl(youtubeUrl, title, details.thumbnailUrl ?? undefined);
+  // Prefer the open page URL for host-specific enrichment; linkUrl override is
+  // only used when the capture did not rewrite sourceUrl (e.g. X/YouTube canonical).
+  const capturedUrl = page.sourceUrl;
+  const sourceUrl = sourceUrlOverride && !page.enricher?.startsWith("x:") && !page.enricher?.startsWith("youtube:")
+    ? sourceUrlOverride
+    : capturedUrl;
+
+  const youtubeWatchUrl = normalizeYouTubeWatchUrl(sourceUrlOverride || sourceUrl);
+  if (youtubeWatchUrl) {
+    const details = await fetchYouTubeDetails(youtubeWatchUrl);
+    const title =
+      details.title ||
+      page.enrichedTitle ||
+      youtubeTitleFromTab(page.title) ||
+      "YouTube video";
+    logEnrichment({
+      enricher: "youtube:watch",
+      sourceUrl: youtubeWatchUrl,
+      hasPreview: Boolean(details.thumbnailUrl),
+    });
+    return saveLinkUrl(youtubeWatchUrl, title, details.thumbnailUrl ?? undefined);
   }
-  try {
-    await withFreshAccessToken((token) =>
-      createSavedItem(token, {
-        title: page.title,
-        source_url: sourceUrl,
-        content_type_hint: "link",
-      }),
-    );
-  } catch (error) {
-    const already = alreadySavedMessage(error);
-    if (already) {
-      return already;
+
+  const youtubePlaylistUrl = normalizeYouTubePlaylistUrl(sourceUrl);
+  const youtubeChannelUrl = normalizeYouTubeChannelUrl(sourceUrl);
+  if (youtubePlaylistUrl || youtubeChannelUrl) {
+    const canonical = youtubePlaylistUrl || youtubeChannelUrl!;
+    const kind = detectYouTubePageKind(canonical);
+    let title = page.enrichedTitle || youtubeTitleFromTab(page.title);
+    let thumbnail = page.previewImageUrl && isHttpUrl(page.previewImageUrl) ? page.previewImageUrl : null;
+    try {
+      const details = await fetchYouTubeDetails(canonical);
+      title = details.title || title;
+      thumbnail = details.thumbnailUrl || thumbnail;
+    } catch {
+      // Soft-fail: page meta / DOM preview is enough.
     }
-    throw error;
+    logEnrichment({
+      enricher: `youtube:${kind}`,
+      sourceUrl: canonical,
+      hasPreview: Boolean(thumbnail),
+    });
+    return saveLinkUrl(canonical, title || (kind === "playlist" ? "YouTube playlist" : "YouTube channel"), thumbnail ?? undefined);
   }
-  return "Added to Contexo";
+
+  const xStatusUrl = normalizeXStatusUrl(sourceUrl);
+  if (xStatusUrl) {
+    const text = page.pageText?.trim() || page.enrichedTitle?.trim() || page.title?.trim();
+    if (text) {
+      logEnrichment({ enricher: "x:status", sourceUrl: xStatusUrl, hasPreview: false });
+      return saveTweetText(xStatusUrl, text, page.enrichedTitle || undefined);
+    }
+    // Fall through to link save if tweet body was empty.
+  }
+
+  const xProfileUrl = normalizeXProfileUrl(sourceUrl);
+  if (xProfileUrl) {
+    const handle = xProfileUrl.replace("https://x.com/", "");
+    const avatar =
+      page.previewImageUrl &&
+      isHttpUrl(page.previewImageUrl) &&
+      page.previewImageUrl.includes("/profile_images/")
+        ? page.previewImageUrl
+        : undefined;
+    logEnrichment({ enricher: "x:profile", sourceUrl: xProfileUrl, hasPreview: Boolean(avatar) });
+    return saveLinkUrl(xProfileUrl, `@${handle}`, avatar);
+  }
+
+  const instagramPostUrl = normalizeInstagramPostUrl(sourceUrl);
+  if (instagramPostUrl) {
+    const fromTile = await requestLastInstagramTarget(tabId);
+    const imageUrl =
+      (fromTile.imageUrl && isHttpUrl(fromTile.imageUrl) ? fromTile.imageUrl : null) ||
+      (page.previewImageUrl && isHttpUrl(page.previewImageUrl) ? page.previewImageUrl : null);
+    logEnrichment({
+      enricher: "instagram:post",
+      sourceUrl: instagramPostUrl,
+      hasPreview: Boolean(imageUrl),
+    });
+    return saveInstagramPost(
+      instagramPostUrl,
+      imageUrl,
+      fromTile.title || page.enrichedTitle || "Post",
+    );
+  }
+
+  const instagramReelUrl = normalizeInstagramReelUrl(sourceUrl);
+  if (instagramReelUrl) {
+    const fromTile = await requestLastInstagramTarget(tabId);
+    const tileCover =
+      fromTile.imageUrl && isInstagramCdnImageUrl(fromTile.imageUrl) ? fromTile.imageUrl : null;
+    const pageCover =
+      page.previewImageUrl && isInstagramCdnImageUrl(page.previewImageUrl)
+        ? page.previewImageUrl
+        : null;
+    logEnrichment({
+      enricher: "instagram:reel",
+      sourceUrl: instagramReelUrl,
+      hasPreview: Boolean(tileCover || pageCover),
+    });
+    return saveLinkUrl(instagramReelUrl, "Reel", tileCover || pageCover || undefined);
+  }
+
+  const instagramProfileUrl = canonicalInstagramProfileUrl(sourceUrl);
+  if (instagramProfileUrl) {
+    const handle = instagramProfileUrl.split("/").filter(Boolean).pop() || "";
+    const avatar =
+      page.previewImageUrl && isInstagramCdnImageUrl(page.previewImageUrl)
+        ? page.previewImageUrl
+        : undefined;
+    logEnrichment({
+      enricher: "instagram:profile",
+      sourceUrl: instagramProfileUrl,
+      hasPreview: Boolean(avatar),
+    });
+    return saveLinkUrl(instagramProfileUrl, `@${handle}`, avatar);
+  }
+
+  const title = bestPageTitle(page);
+  const preview =
+    page.previewImageUrl && isHttpUrl(page.previewImageUrl) ? page.previewImageUrl : undefined;
+  logEnrichment({
+    enricher: page.enricher || "generic",
+    sourceUrl,
+    hasPreview: Boolean(preview),
+  });
+  return saveLinkUrl(sourceUrl, title, preview);
 }
 
 async function saveSelectionText(
@@ -501,7 +654,7 @@ async function saveLinkUrl(sourceUrl: string, title?: string, avatarUrl?: string
   try {
     await withFreshAccessToken((token) =>
       createSavedItem(token, {
-        title: title?.trim() || sourceUrl,
+        title: shortTitleFromText(title?.trim() || sourceUrl),
         source_url: sourceUrl,
         extracted_text: avatar ?? null,
         content_type_hint: "link",
@@ -665,6 +818,155 @@ async function requestLastContextImage(tabId: number): Promise<string | null> {
   return null;
 }
 
+function instagramPostTitle(raw: string | null | undefined): string {
+  const text = raw?.replace(/\s+/g, " ").trim() ?? "";
+  const quoted = text.match(/on Instagram:\s*"([^"]+)"/i);
+  if (quoted?.[1]) {
+    const caption = quoted[1].trim();
+    return caption.length > 80 ? `${caption.slice(0, 77)}...` : caption;
+  }
+  if (!text || /^instagram$/i.test(text) || /instagram photos/i.test(text) || /^photo by /i.test(text)) {
+    return "Post";
+  }
+  return text.length > 80 ? `${text.slice(0, 77)}...` : text;
+}
+
+async function saveInstagramPost(
+  postUrl: string,
+  imageUrl: string | null,
+  title: string,
+): Promise<string> {
+  const preview =
+    imageUrl && isHttpUrl(imageUrl) && !normalizeInstagramPostUrl(imageUrl) && imageUrl.length <= 7000
+      ? imageUrl
+      : null;
+  try {
+    await withFreshAccessToken((token) =>
+      createSavedItem(token, {
+        title: instagramPostTitle(title),
+        source_url: normalizeInstagramPostUrl(postUrl) || postUrl,
+        extracted_text: preview,
+        content_type_hint: "image",
+      }),
+    );
+  } catch (error) {
+    const already = alreadySavedMessage(error);
+    if (already) {
+      return already;
+    }
+    throw error;
+  }
+  return "Added to Contexo";
+}
+
+async function requestLastInstagramTarget(
+  tabId: number,
+): Promise<{
+  mediaUrl: string | null;
+  imageUrl: string | null;
+  kind: "reel" | "post" | null;
+  title: string | null;
+}> {
+  try {
+    const response = (await chrome.tabs.sendMessage(tabId, {
+      type: "GET_LAST_INSTAGRAM_TARGET",
+    })) as ExtensionResponse;
+    if (response?.ok === true && "instagramMediaUrl" in response) {
+      return {
+        mediaUrl:
+          typeof response.instagramMediaUrl === "string" ? response.instagramMediaUrl : null,
+        imageUrl:
+          typeof response.instagramImageUrl === "string" ? response.instagramImageUrl : null,
+        kind:
+          response.instagramKind === "reel" || response.instagramKind === "post"
+            ? response.instagramKind
+            : null,
+        title:
+          "instagramTitle" in response && typeof response.instagramTitle === "string"
+            ? response.instagramTitle
+            : null,
+      };
+    }
+  } catch {
+    // Content script may be missing until the Instagram tab is refreshed.
+  }
+  return { mediaUrl: null, imageUrl: null, kind: null, title: null };
+}
+
+async function saveInstagramFromContext(
+  info: chrome.contextMenus.OnClickData,
+  tabId: number,
+): Promise<string> {
+  const fromContent = await requestLastInstagramTarget(tabId);
+  const linkCandidate =
+    typeof info.linkUrl === "string" && info.linkUrl.startsWith("http") ? info.linkUrl : null;
+  // Reel target is the clicked tile only. An open photo post may also use the tab URL.
+  const mediaUrl =
+    normalizeInstagramMediaUrl(linkCandidate || "") ||
+    fromContent.mediaUrl ||
+    normalizeInstagramPostUrl(info.pageUrl || "") ||
+    null;
+
+  // Cover/photo from the clicked tile / image only — not page og:image.
+  const tileImage =
+    (typeof info.srcUrl === "string" && isHttpUrl(info.srcUrl) ? info.srcUrl : null) ||
+    (fromContent.imageUrl && isHttpUrl(fromContent.imageUrl) ? fromContent.imageUrl : null);
+
+  const isReel = Boolean(
+    (mediaUrl && normalizeInstagramReelUrl(mediaUrl)) || fromContent.kind === "reel",
+  );
+  const isPost = Boolean(mediaUrl && normalizeInstagramPostUrl(mediaUrl));
+
+  if (isReel && mediaUrl) {
+    let cover = tileImage && isInstagramCdnImageUrl(tileImage) ? tileImage : undefined;
+    const openReel = normalizeInstagramReelUrl(info.pageUrl || "");
+    if (!cover && openReel && openReel === normalizeInstagramReelUrl(mediaUrl)) {
+      const page = await requestPageCapture(tabId);
+      if (page.previewImageUrl && isInstagramCdnImageUrl(page.previewImageUrl)) {
+        cover = page.previewImageUrl;
+      }
+    }
+    logEnrichment({
+      enricher: "instagram:reel",
+      sourceUrl: mediaUrl,
+      hasPreview: Boolean(cover),
+    });
+    return saveLinkUrl(mediaUrl, "Reel", cover);
+  }
+
+  // Photo posts always go to Images, even when the CDN file URL is missing.
+  // Click opens the post; the picture is stored when we could read it.
+  if (isPost && mediaUrl) {
+    logEnrichment({
+      enricher: "instagram:post",
+      sourceUrl: mediaUrl,
+      hasPreview: Boolean(tileImage),
+    });
+    return saveInstagramPost(mediaUrl, tileImage, fromContent.title || "Post");
+  }
+
+  const profileUrl = canonicalInstagramProfileUrl(linkCandidate || info.pageUrl || "");
+  if (profileUrl) {
+    const handle = profileUrl.split("/").filter(Boolean).pop() || "";
+    const avatar = tileImage && isInstagramCdnImageUrl(tileImage) ? tileImage : undefined;
+    logEnrichment({
+      enricher: "instagram:profile",
+      sourceUrl: profileUrl,
+      hasPreview: Boolean(avatar),
+    });
+    return saveLinkUrl(profileUrl, `@${handle}`, avatar);
+  }
+
+  if (tileImage && isInstagramCdnImageUrl(tileImage)) {
+    logEnrichment({ enricher: "instagram:image", sourceUrl: tileImage, hasPreview: true });
+    return saveImageFromSrcUrl(tileImage, tabId);
+  }
+
+  throw new Error(
+    "Could not tell which Instagram photo or reel was clicked. Reload the tab and right-click the tile again.",
+  );
+}
+
 async function resolveImageSrcUrl(
   info: chrome.contextMenus.OnClickData,
   tabId: number,
@@ -693,11 +995,23 @@ async function saveSelection(): Promise<string> {
 async function syncImageMenuContexts(tabUrl?: string): Promise<void> {
   // On X, photos are often covered by a link overlay, so Chrome reports "link"
   // instead of "image". Enable both there only to avoid a Contexo submenu elsewhere.
-  const contexts: chrome.contextMenus.ContextType[] = isXTabUrl(tabUrl)
-    ? ["image", "link"]
-    : ["image"];
+  // Instagram uses contexo-save-instagram for link/image/video — hide the generic
+  // image item there so two Contexo rows do not appear.
   try {
-    await chrome.contextMenus.update(CONTEXT_MENU_SAVE_IMAGE, { contexts });
+    if (isInstagramTabUrl(tabUrl)) {
+      await chrome.contextMenus.update(CONTEXT_MENU_SAVE_IMAGE, {
+        contexts: ["editable"],
+        enabled: false,
+      });
+      return;
+    }
+    const contexts: chrome.contextMenus.ContextType[] = isXTabUrl(tabUrl)
+      ? ["image", "link"]
+      : ["image"];
+    await chrome.contextMenus.update(CONTEXT_MENU_SAVE_IMAGE, {
+      contexts,
+      enabled: true,
+    });
   } catch {
     // Menu may not exist yet during first install race.
   }
@@ -708,9 +1022,10 @@ function registerContextMenus(): void {
     // Keep contexts mutually exclusive so Chrome does not collapse multiple
     // Contexo items into a "Contexo" submenu (e.g. linked images match both
     // "link" and "image"). Use "page" only for save-page — not "link".
+    // Instagram grid tiles are links; they use contexo-save-instagram instead.
     chrome.contextMenus.create({
       id: CONTEXT_MENU_SAVE_PAGE,
-      title: "Save page to Contexo",
+      title: "Add to Contexo",
       contexts: ["page"],
     });
     chrome.contextMenus.create({
@@ -736,6 +1051,21 @@ function registerContextMenus(): void {
       title: "Add to Contexo",
       contexts: ["video"],
       documentUrlPatterns: [...YOUTUBE_DOCUMENT_URL_PATTERNS],
+    });
+    // Instagram profile grid wraps reels/photos in <a>; page context never fires.
+    // Photo posts toggle the image-titled item on so the menu says "Add image to Contexo".
+    chrome.contextMenus.create({
+      id: CONTEXT_MENU_SAVE_INSTAGRAM_IMAGE,
+      title: "Add image to Contexo",
+      contexts: ["link", "image", "video"],
+      documentUrlPatterns: [...INSTAGRAM_DOCUMENT_URL_PATTERNS],
+      enabled: false,
+    });
+    chrome.contextMenus.create({
+      id: CONTEXT_MENU_SAVE_INSTAGRAM,
+      title: "Add to Contexo",
+      contexts: ["link", "image", "video"],
+      documentUrlPatterns: [...INSTAGRAM_DOCUMENT_URL_PATTERNS],
     });
   });
 }
@@ -794,8 +1124,22 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
         return;
       }
       if (info.menuItemId === CONTEXT_MENU_SAVE_IMAGE) {
+        // Instagram uses CONTEXT_MENU_SAVE_INSTAGRAM for link overlays; skip double-save.
+        if (isInstagramTabUrl(tabUrl)) {
+          await saveInstagramFromContext(info, tabId);
+          await flashBadge("✓");
+          return;
+        }
         const srcUrl = await resolveImageSrcUrl(info, tabId);
         await saveImageFromSrcUrl(srcUrl, tabId);
+        await flashBadge("✓");
+        return;
+      }
+      if (
+        info.menuItemId === CONTEXT_MENU_SAVE_INSTAGRAM ||
+        info.menuItemId === CONTEXT_MENU_SAVE_INSTAGRAM_IMAGE
+      ) {
+        await saveInstagramFromContext(info, tabId);
         await flashBadge("✓");
         return;
       }
@@ -867,6 +1211,23 @@ chrome.runtime.onMessage.addListener(
     _sender: chrome.runtime.MessageSender,
     sendResponse: (response: ExtensionResponse) => void,
   ) => {
+    if (message.type === "SET_INSTAGRAM_MENU") {
+      const showImage = message.mode === "image";
+      chrome.contextMenus.update(
+        CONTEXT_MENU_SAVE_INSTAGRAM_IMAGE,
+        { enabled: showImage },
+        () => {
+          chrome.contextMenus.update(CONTEXT_MENU_SAVE_INSTAGRAM, { enabled: !showImage }, () => {
+            sendResponse({
+              ok: true,
+              message: showImage ? "Add image to Contexo" : "Add to Contexo",
+            });
+          });
+        },
+      );
+      return true;
+    }
+
     if (message.type === "SIGN_IN") {
       void beginSignIn()
         .then((statusMessage) => {

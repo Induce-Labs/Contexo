@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
@@ -21,6 +22,7 @@ _LINKEDIN_HOSTS = {"linkedin.com", "www.linkedin.com"}
 _YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}
 _X_HOSTS = {"x.com", "www.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"}
 _INSTAGRAM_HOSTS = {"instagram.com", "www.instagram.com", "m.instagram.com", "instagr.am"}
+_INSTAGRAM_POST_PATH = re.compile(r"/p/([A-Za-z0-9_-]+)")
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,20 @@ def detect_source_section(source_url: str | None) -> tuple[str | None, str | Non
     return host, "others"
 
 
+def is_instagram_post_url(source_url: str | None) -> bool:
+    """True for Instagram photo posts (/p/{code} and /{user}/p/{code}), not reels."""
+    if not source_url or not source_url.strip():
+        return False
+    try:
+        parsed = urlparse(source_url.strip())
+    except ValueError:
+        return False
+    host = _normalize_host(parsed.netloc)
+    if not host or not (host in _INSTAGRAM_HOSTS or host.endswith(".instagram.com")):
+        return False
+    return _INSTAGRAM_POST_PATH.search(parsed.path) is not None
+
+
 def classify_saved_item(
     *,
     source_url: str | None = None,
@@ -100,6 +116,11 @@ def classify_saved_item(
             content_type = "image"
         else:
             content_type = "link"
+
+    # Photo posts belong in Images. Reels stay links (no /p/ in the path).
+    # Selected text on a post page keeps the text hint.
+    if content_type == "link" and is_instagram_post_url(source_url):
+        content_type = "image"
 
     category_id = CATEGORY_BY_CONTENT_TYPE[content_type]
     source_domain = None

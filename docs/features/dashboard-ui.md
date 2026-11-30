@@ -6,7 +6,7 @@ Present Contexo’s authenticated web dashboard as a content library and connect
 
 ## Behaviour
 
-- Shell: full-viewport layout (no outer padded canvas), left sidebar (logo + Workspace nav), top search/header actions
+- Shell: full-viewport layout (no outer padded canvas), left sidebar (`/logo-mark.png` + Workspace nav), top search/header actions
 - Sidebar sections only: **Categories**, **Recents**, **Connections** (active = black pill)
 - Categories landing: four predefined pastel notched cards (name, count, previews, open action)
 - Category detail: Back + breadcrumbs, Grid/List toggle, Folders panel (Links shows LinkedIn/YouTube/X/Instagram/Websites/Others as system folders)

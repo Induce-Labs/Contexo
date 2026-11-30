@@ -5,6 +5,14 @@ export type PageCapturePayload = {
   title: string;
   sourceUrl: string;
   selectedText: string;
+  /** Best title from Open Graph / site DOM when available. */
+  enrichedTitle?: string | null;
+  /** Preview / avatar / cover image URL (http(s) only). */
+  previewImageUrl?: string | null;
+  /** Tweet / status body when capturing an X status page. */
+  pageText?: string | null;
+  /** Detected enricher used by the content script (for logging). */
+  enricher?: string | null;
 };
 
 export type ConnectedUser = {
@@ -17,10 +25,18 @@ export type ExtensionAuthMessage =
   | { type: "EXTENSION_AUTH"; accessToken: string }
   | { type: "EXTENSION_AUTH_FAILED"; error: string };
 
+export type InstagramTargetPayload = {
+  mediaUrl: string | null;
+  imageUrl: string | null;
+  kind: "reel" | "post" | null;
+};
+
 export type ExtensionRequest =
   | { type: "GET_PAGE_CAPTURE" }
   | { type: "GET_LAST_CONTEXT_IMAGE" }
   | { type: "GET_LAST_YOUTUBE_URL" }
+  | { type: "GET_LAST_INSTAGRAM_TARGET" }
+  | { type: "SET_INSTAGRAM_MENU"; mode: "image" | "link" }
   | { type: "ENSURE_CAPTURE" }
   | { type: "SAVE_PAGE" }
   | { type: "SAVE_SELECTION" }
@@ -36,6 +52,13 @@ export type ExtensionResponse =
   | { ok: true; data: PageCapturePayload }
   | { ok: true; imageUrl: string | null }
   | { ok: true; youtubeUrl: string | null; youtubeTitle: string | null }
+  | {
+      ok: true;
+      instagramMediaUrl: string | null;
+      instagramImageUrl: string | null;
+      instagramKind: "reel" | "post" | null;
+      instagramTitle: string | null;
+    }
   | { ok: true; message: string }
   | { ok: true; user: ConnectedUser | null }
   | { ok: false; error: string };
