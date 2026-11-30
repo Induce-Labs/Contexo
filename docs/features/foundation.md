@@ -6,9 +6,10 @@ Establish the monorepo boundaries and runnable skeletons for the web dashboard, 
 
 ## Behaviour
 
-- Web dashboard shows Categories (default), Recents, and Connections with empty-state UI matching Phase 1 IA
-- Category cards show name, item count, and preview area; Links detail shows source section placeholders
+- Web dashboard shows Categories (default), Recents, and Connections in the Phase 1 mock shell (sidebar + search header)
+- Category cards show name, item count, and preview area with notched pastel treatment; Links detail shows source filters and folder/item panels
 - Grid/List toggle preference is stored in `localStorage` for category navigation consistency
+- See [dashboard-ui.md](./dashboard-ui.md) for the visual shell details
 - API exposes `GET /api/v1/health`
 - Extension popup can reach the API health endpoint; full save capture is not yet wired
 

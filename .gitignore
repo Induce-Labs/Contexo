@@ -42,3 +42,4 @@ htmlcov/
 # Neon local config secrets if generated
 neon.ts.local
 .neon
+.vercel

@@ -1,0 +1,209 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+
+import { getAccessJwt } from "@/lib/auth/access-token";
+import { authClient } from "@/lib/auth/client";
+
+type Phase = "loading" | "signing_in" | "handing_off" | "done" | "error";
+
+type ChromeRuntimeLike = {
+  sendMessage: (
+    extensionId: string,
+    message: unknown,
+    responseCallback?: (response: unknown) => void,
+  ) => void;
+  lastError?: { message?: string };
+};
+
+function getChromeRuntime(): ChromeRuntimeLike | null {
+  const chromeApi = (globalThis as { chrome?: { runtime?: ChromeRuntimeLike } }).chrome;
+  return chromeApi?.runtime ?? null;
+}
+
+function isExtensionId(value: string | null): value is string {
+  return typeof value === "string" && /^[a-p]{32}$/.test(value);
+}
+
+function sendExtensionMessage(
+  extensionId: string,
+  message: unknown,
+): Promise<{ ok?: boolean; error?: string }> {
+  const runtime = getChromeRuntime();
+  if (!runtime?.sendMessage) {
+    return Promise.reject(
+      new Error(
+        "Chrome extension messaging is unavailable. Reload the unpacked extension and try again.",
+      ),
+    );
+  }
+
+  return new Promise((resolve, reject) => {
+    runtime.sendMessage(extensionId, message, (response: unknown) => {
+      if (runtime.lastError?.message) {
+        reject(new Error(runtime.lastError.message));
+        return;
+      }
+      resolve((response as { ok?: boolean; error?: string } | undefined) ?? {});
+    });
+  });
+}
+
+function closeQuietly(): void {
+  try {
+    window.close();
+  } catch {
+    // Tab close can be blocked by the browser.
+  }
+}
+
+export default function ExtensionAuthPage() {
+  const router = useRouter();
+  const [phase, setPhase] = useState<Phase>("loading");
+  const [error, setError] = useState<string | null>(null);
+  const [extensionId, setExtensionId] = useState<string | null>(null);
+  const [silent, setSilent] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const rawId = params.get("extension_id");
+    const isSilent = params.get("silent") === "1";
+    setSilent(isSilent);
+
+    if (!isExtensionId(rawId)) {
+      setPhase("error");
+      setError("Open Sign in from the Contexo extension popup.");
+      return;
+    }
+    const id = rawId;
+    setExtensionId(id);
+
+    let cancelled = false;
+
+    async function run(): Promise<void> {
+      try {
+        const { data } = await authClient.getSession();
+        if (cancelled) return;
+
+        if (!data?.session) {
+          if (isSilent) {
+            try {
+              await sendExtensionMessage(id, {
+                type: "EXTENSION_AUTH_FAILED",
+                error: "No Contexo web session available for silent refresh.",
+              });
+            } catch {
+              // Waiter falls back to timeout. Local extension session is kept.
+            }
+            setPhase("error");
+            setError("No web session for silent extension refresh.");
+            closeQuietly();
+            return;
+          }
+
+          setPhase("signing_in");
+          const next = `/auth/extension?extension_id=${encodeURIComponent(id)}`;
+          router.replace(`/auth/sign-in?next=${encodeURIComponent(next)}`);
+          return;
+        }
+
+        setPhase("handing_off");
+        const accessToken = await getAccessJwt();
+        if (cancelled) return;
+
+        const payload = await sendExtensionMessage(id, {
+          type: "EXTENSION_AUTH",
+          accessToken,
+        });
+        if (!payload.ok) {
+          throw new Error(payload.error || "Extension rejected the sign-in handoff.");
+        }
+
+        if (!cancelled) {
+          setPhase("done");
+          if (isSilent) {
+            closeQuietly();
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          if (isSilent) {
+            try {
+              await sendExtensionMessage(id, {
+                type: "EXTENSION_AUTH_FAILED",
+                error: err instanceof Error ? err.message : "Extension sign-in failed.",
+              });
+            } catch {
+              // Waiter falls back to timeout.
+            }
+            closeQuietly();
+          }
+          setPhase("error");
+          setError(err instanceof Error ? err.message : "Extension sign-in failed.");
+        }
+      }
+    }
+
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
+  if (silent && (phase === "loading" || phase === "handing_off" || phase === "done")) {
+    return (
+      <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-center px-6 py-12">
+        <p className="text-sm text-muted">Refreshing Contexo extension session…</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-center px-6 py-12">
+      <h1 className="text-2xl font-semibold tracking-tight text-foreground">Extension sign-in</h1>
+
+      {phase === "loading" || phase === "signing_in" || phase === "handing_off" ? (
+        <p className="mt-4 text-sm text-muted">
+          {phase === "handing_off"
+            ? "Connecting the Contexo extension…"
+            : "Preparing Contexo sign-in…"}
+        </p>
+      ) : null}
+
+      {phase === "done" ? (
+        <div className="mt-4 space-y-4">
+          <p className="text-sm text-muted">
+            You&apos;re signed in. The extension is connected
+            {extensionId ? " and ready to save" : ""}.
+          </p>
+          <Link
+            href="/categories"
+            className="inline-flex rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white"
+          >
+            Open dashboard
+          </Link>
+          <p className="text-xs text-muted">You can close this tab and return to the extension popup.</p>
+        </div>
+      ) : null}
+
+      {phase === "error" && error ? (
+        <div className="mt-4 space-y-3">
+          <p className="text-sm text-red-700" role="alert">
+            {error}
+          </p>
+          {!silent ? (
+            <button
+              type="button"
+              className="rounded-md border border-border bg-surface px-3 py-2 text-sm font-semibold text-foreground"
+              onClick={() => window.location.reload()}
+            >
+              Try again
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

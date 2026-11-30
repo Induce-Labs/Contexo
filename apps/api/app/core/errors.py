@@ -50,6 +50,16 @@ class ForbiddenError(AppError):
         super().__init__(message, code="forbidden", status_code=403)
 
 
+class ConflictError(AppError):
+    def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
+        super().__init__(
+            message,
+            code="conflict",
+            status_code=409,
+            details=details,
+        )
+
+
 class ErrorBody(BaseModel):
     code: str
     message: str

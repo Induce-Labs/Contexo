@@ -22,6 +22,9 @@ SENSITIVE_KEYS = frozenset(
         "database_url",
         "api_key",
         "client_secret",
+        "encrypted_payload",
+        "session_id",
+        "jwks",
     }
 )
 

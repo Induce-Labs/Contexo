@@ -45,4 +45,4 @@ npm run dev:extension
 
 ## Status
 
-Foundation, Neon **development** schema, and Auth (email/password + Google shared provider, dashboard protection, FastAPI JWT `/me`) are in place. Extension account linking, production Auth hardening, and later product APIs wait for an explicit go-ahead.
+Foundation, Neon **development** schema, Auth (email/password + Google, dashboard protection, FastAPI JWT), extension Chrome Identity sign-in, and page/selection capture are in place. Remaining Phase 1 items are tracked in `todo.md`.

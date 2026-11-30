@@ -40,14 +40,14 @@ Authentication: Next.js holds the Neon Auth cookie session; FastAPI verifies sho
 
 ## Dashboard IA
 
-Sidebar sections only: **Categories**, **Recents**, **Connections**. See `design.md` and the Phase 1 PRD.
+Sidebar sections only: **Categories**, **Recents**, **Connections**. See `design.md`, `docs/features/dashboard-ui.md`, and the Phase 1 PRD.
 
 ## Known limitations
 
 - Phase 1 core schema is applied on the Neon `development` branch
-- Capture, folders, search, and provider sync APIs are not implemented yet
-- Extension account linking is currently token-based (manual paste) for local development
-- RLS deferred; FastAPI must enforce ownership on every protected operation
+- Extension capture (page/selection) is implemented against FastAPI item create; provider sync APIs are not implemented yet
+- Extension signs in via web tab `/auth/extension` JWT handoff; dashboard opens from the same cookie session
+- Authorization model documented in docs/features/authorization.md; FastAPI enforces ownership on protected item/folder/search/connection/asset routes; RLS deferred
 
 ## Future improvements
 

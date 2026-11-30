@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 const STORAGE_KEY = "contexo.categoryView";
+export const CATEGORY_VIEW_EVENT = "contexo:category-view";
 
-type ViewMode = "grid" | "list";
+export type ViewMode = "grid" | "list";
 
-function readStoredView(): ViewMode {
+export function readStoredView(): ViewMode {
   if (typeof window === "undefined") {
     return "grid";
   }
@@ -15,20 +16,17 @@ function readStoredView(): ViewMode {
 }
 
 export function CategoryViewToggle() {
-  const [view, setView] = useState<ViewMode>("grid");
-
-  useEffect(() => {
-    setView(readStoredView());
-  }, []);
+  const [view, setView] = useState<ViewMode>(() => readStoredView());
 
   function selectView(next: ViewMode) {
     setView(next);
     window.localStorage.setItem(STORAGE_KEY, next);
+    window.dispatchEvent(new CustomEvent(CATEGORY_VIEW_EVENT, { detail: next }));
   }
 
   return (
     <div
-      className="inline-flex rounded-md border border-border bg-surface p-0.5"
+      className="inline-flex rounded-full bg-accent-soft p-1"
       role="group"
       aria-label="Category view"
     >
@@ -37,8 +35,8 @@ export function CategoryViewToggle() {
           key={mode}
           type="button"
           onClick={() => selectView(mode)}
-          className={`rounded px-3 py-1.5 text-xs font-medium capitalize ${
-            view === mode ? "bg-accent text-white" : "text-muted hover:text-foreground"
+          className={`rounded-full px-4 py-2 text-xs font-semibold capitalize transition-colors ${
+            view === mode ? "bg-[#E6E0FB] text-foreground" : "text-muted-strong hover:text-foreground"
           }`}
           aria-pressed={view === mode}
         >

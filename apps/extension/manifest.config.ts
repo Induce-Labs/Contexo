@@ -13,6 +13,21 @@ export default defineManifest({
     service_worker: "src/background/service-worker.ts",
     type: "module",
   },
-  permissions: ["activeTab", "storage"],
-  host_permissions: ["http://localhost:8000/*"],
+  content_scripts: [
+    {
+      matches: ["http://*/*", "https://*/*"],
+      js: ["src/content/main.iife.ts"],
+      run_at: "document_idle",
+    },
+  ],
+  permissions: ["activeTab", "contextMenus", "scripting", "storage", "tabs"],
+  host_permissions: [
+    "http://localhost:8000/*",
+    "http://localhost:3000/*",
+    "http://*/*",
+    "https://*/*",
+  ],
+  externally_connectable: {
+    matches: ["http://localhost:3000/*", "https://contexo-seven.vercel.app/*"],
+  },
 });

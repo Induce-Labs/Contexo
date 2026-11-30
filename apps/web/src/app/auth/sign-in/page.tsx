@@ -1,10 +1,11 @@
-﻿"use client";
+"use client";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useState } from "react";
 
 import { authClient } from "@/lib/auth/client";
+import { safeInternalPath } from "@/lib/auth/redirects";
 
 import { signInWithEmail } from "./actions";
 
@@ -14,9 +15,13 @@ export default function SignInPage() {
   const [googleError, setGoogleError] = useState<string | null>(null);
   const [googlePending, setGooglePending] = useState(false);
   const [oauthErrorMessage, setOauthErrorMessage] = useState<string | null>(null);
+  const [nextPath, setNextPath] = useState("/categories");
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const next = safeInternalPath(params.get("next"));
+    setNextPath(next);
+
     const oauthError = params.get("error");
     const oauthErrorDescription = params.get("error_description");
     const message =
@@ -30,7 +35,7 @@ export default function SignInPage() {
       try {
         const { data } = await authClient.getSession();
         if (data?.session && !oauthError) {
-          router.replace("/categories");
+          router.replace(next);
         }
       } catch {
         // Ignore session probe failures; user can still sign in manually.
@@ -42,10 +47,11 @@ export default function SignInPage() {
     setGooglePending(true);
     setGoogleError(null);
     try {
+      const errorCallback = `/auth/sign-in?next=${encodeURIComponent(nextPath)}`;
       const { error } = await authClient.signIn.social({
         provider: "google",
-        callbackURL: "/categories",
-        errorCallbackURL: "/auth/sign-in",
+        callbackURL: nextPath,
+        errorCallbackURL: errorCallback,
       });
       if (error) {
         setGoogleError(error.message || "Google sign-in failed.");
@@ -65,6 +71,7 @@ export default function SignInPage() {
       </p>
 
       <form action={formAction} className="mt-8 flex flex-col gap-4">
+        <input type="hidden" name="next" value={nextPath} />
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="font-medium text-foreground">Email</span>
           <input
@@ -112,7 +119,10 @@ export default function SignInPage() {
 
       <p className="mt-6 text-sm text-muted">
         No account yet?{" "}
-        <Link href="/auth/sign-up" className="font-medium text-accent hover:underline">
+        <Link
+          href={`/auth/sign-up?next=${encodeURIComponent(nextPath)}`}
+          className="font-medium text-accent hover:underline"
+        >
           Create one
         </Link>
       </p>

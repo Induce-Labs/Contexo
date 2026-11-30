@@ -1,9 +1,4 @@
-const DEFAULT_API_BASE_URL = "http://localhost:8000/api/v1";
-
-function getApiBaseUrl(): string {
-  // Extension build can override via Vite env later; keep localhost for local Phase 1.
-  return DEFAULT_API_BASE_URL;
-}
+import { getApiBaseUrl } from "./config";
 
 export type HealthResponse = {
   status: string;
@@ -11,24 +6,55 @@ export type HealthResponse = {
   environment: string;
 };
 
-export async function checkApiHealth(): Promise<HealthResponse> {
-  const response = await fetch(`${getApiBaseUrl()}/health`, {
-    method: "GET",
-    headers: { Accept: "application/json" },
-  });
-
-  if (!response.ok) {
-    throw new Error(`Health check failed with status ${response.status}`);
-  }
-
-  return (await response.json()) as HealthResponse;
-}
-
 export type MeResponse = {
   user_id: string;
   email: string | null;
   name: string | null;
 };
+
+export type ItemResponse = {
+  id: string;
+  category_id: string;
+  content_type: string;
+  title: string | null;
+  source_url: string | null;
+  source_domain: string | null;
+  source_section: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type ErrorPayload = {
+  error?: {
+    code?: string;
+    message?: string;
+    details?: Record<string, unknown>;
+  };
+};
+
+async function parseError(response: Response): Promise<Error> {
+  try {
+    const payload = (await response.json()) as ErrorPayload;
+    const message = payload.error?.message ?? `Request failed with status ${response.status}`;
+    const error = new Error(message) as Error & { code?: string; status?: number };
+    error.code = payload.error?.code;
+    error.status = response.status;
+    return error;
+  } catch {
+    return new Error(`Request failed with status ${response.status}`);
+  }
+}
+
+export async function checkApiHealth(): Promise<HealthResponse> {
+  const response = await fetch(`${getApiBaseUrl()}/health`, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok) {
+    throw await parseError(response);
+  }
+  return (await response.json()) as HealthResponse;
+}
 
 export async function fetchMe(accessToken: string): Promise<MeResponse> {
   const response = await fetch(`${getApiBaseUrl()}/me`, {
@@ -39,7 +65,33 @@ export async function fetchMe(accessToken: string): Promise<MeResponse> {
     },
   });
   if (!response.ok) {
-    throw new Error(`Auth check failed with status ${response.status}`);
+    throw await parseError(response);
   }
   return (await response.json()) as MeResponse;
+}
+
+export async function createSavedItem(
+  accessToken: string,
+  payload: {
+    title?: string | null;
+    source_url?: string | null;
+    extracted_text?: string | null;
+    mime_type?: string | null;
+    content_type_hint?: string | null;
+    has_selected_text?: boolean;
+  },
+): Promise<ItemResponse> {
+  const response = await fetch(`${getApiBaseUrl()}/items`, {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw await parseError(response);
+  }
+  return (await response.json()) as ItemResponse;
 }

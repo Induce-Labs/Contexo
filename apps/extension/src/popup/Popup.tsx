@@ -1,102 +1,200 @@
 import { useEffect, useState } from "react";
 
-import { checkApiHealth, fetchMe, type MeResponse } from "../lib/api";
+import {
+  TOKEN_STORAGE_KEY,
+  USER_STORAGE_KEY,
+  type ConnectedUser,
+  type ExtensionRequest,
+  type ExtensionResponse,
+} from "../shared/messages";
 
 type Status = { kind: "idle" | "ok" | "error"; message: string };
-const TOKEN_STORAGE_KEY = "contexo_access_token";
+
+function isConnectedUser(value: unknown): value is ConnectedUser {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return typeof record.user_id === "string" && record.user_id.length > 0;
+}
+
+async function sendWorkerMessage(message: ExtensionRequest): Promise<ExtensionResponse> {
+  return (await chrome.runtime.sendMessage(message)) as ExtensionResponse;
+}
+
+function looksLikeRefreshError(message: string): boolean {
+  return /refresh session|reconnect/i.test(message);
+}
 
 export function Popup() {
   const [status, setStatus] = useState<Status>({ kind: "idle", message: "" });
-  const [tokenInput, setTokenInput] = useState("");
-  const [connectedUser, setConnectedUser] = useState<MeResponse | null>(null);
+  const [connectedUser, setConnectedUser] = useState<ConnectedUser | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showReconnect, setShowReconnect] = useState(false);
 
-  useEffect(() => {
-    async function loadStoredToken(): Promise<void> {
-      const result = await chrome.storage.local.get(TOKEN_STORAGE_KEY);
-      const token = result[TOKEN_STORAGE_KEY];
-      if (typeof token !== "string" || token.length === 0) {
+  async function refreshAuthState(options?: { quiet?: boolean }): Promise<void> {
+    setBusy(true);
+    try {
+      const stored = await chrome.storage.local.get([TOKEN_STORAGE_KEY, USER_STORAGE_KEY]);
+      const storedUser = isConnectedUser(stored[USER_STORAGE_KEY])
+        ? stored[USER_STORAGE_KEY]
+        : null;
+      const hasToken =
+        typeof stored[TOKEN_STORAGE_KEY] === "string" && stored[TOKEN_STORAGE_KEY].length > 0;
+      if (storedUser) {
+        setConnectedUser(storedUser);
+      } else if (hasToken) {
+        setConnectedUser({ user_id: "signed-in", email: null, name: null });
+      }
+
+      const response = await sendWorkerMessage({ type: "GET_AUTH_STATE" });
+      if (!response.ok) {
+        if (!options?.quiet) {
+          setStatus({ kind: "error", message: response.error });
+        }
         return;
       }
-      setBusy(true);
-      try {
-        const me = await fetchMe(token);
-        setConnectedUser(me);
+      if (!("user" in response)) {
+        return;
+      }
+      if (response.user) {
+        setConnectedUser(response.user);
+        setShowReconnect(false);
         setStatus({
           kind: "ok",
-          message: `Connected as ${me.email ?? me.user_id}`,
+          message: `Signed in as ${response.user.email ?? response.user.user_id}`,
         });
-      } catch {
-        await chrome.storage.local.remove(TOKEN_STORAGE_KEY);
+      } else if (!storedUser && !hasToken) {
         setConnectedUser(null);
+        setShowReconnect(false);
+        if (!options?.quiet) {
+          setStatus({ kind: "idle", message: "" });
+        }
+      }
+    } catch (error) {
+      if (!options?.quiet) {
         setStatus({
           kind: "error",
-          message: "Stored session expired. Paste a new access token to reconnect.",
+          message: error instanceof Error ? error.message : "Could not load account state",
         });
-      } finally {
-        setBusy(false);
       }
-    }
-    void loadStoredToken();
-  }, []);
-
-  async function onConnectAccount() {
-    const token = tokenInput.trim();
-    if (!token) {
-      setStatus({ kind: "error", message: "Paste an access token from the web app first." });
-      return;
-    }
-    setBusy(true);
-    setStatus({ kind: "idle", message: "" });
-    try {
-      const me = await fetchMe(token);
-      await chrome.storage.local.set({ [TOKEN_STORAGE_KEY]: token });
-      setConnectedUser(me);
-      setTokenInput("");
-      setStatus({
-        kind: "ok",
-        message: `Connected as ${me.email ?? me.user_id}`,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Account connection failed";
-      setStatus({ kind: "error", message });
     } finally {
       setBusy(false);
     }
   }
 
-  async function onDisconnectAccount() {
-    setBusy(true);
-    await chrome.storage.local.remove(TOKEN_STORAGE_KEY);
-    setConnectedUser(null);
-    setStatus({ kind: "ok", message: "Disconnected from Contexo account." });
-    setBusy(false);
-  }
+  useEffect(() => {
+    void refreshAuthState({ quiet: true });
+    // Install selection cache on the active tab so Save selection works even
+    // after an extension reload (when content scripts are not yet injected).
+    void sendWorkerMessage({ type: "ENSURE_CAPTURE" }).catch(() => {
+      // Ignore — save flow has its own scripting fallback.
+    });
 
-  async function onSavePage() {
-    const token = (
-      await chrome.storage.local.get(TOKEN_STORAGE_KEY)
-    )[TOKEN_STORAGE_KEY] as string | undefined;
-    if (!token) {
+    const onStorageChanged: Parameters<typeof chrome.storage.onChanged.addListener>[0] = (
+      changes,
+      area,
+    ) => {
+      if (area !== "local" || (!changes[TOKEN_STORAGE_KEY] && !changes[USER_STORAGE_KEY])) {
+        return;
+      }
+      void refreshAuthState({ quiet: true });
+    };
+    chrome.storage.onChanged.addListener(onStorageChanged);
+    return () => {
+      chrome.storage.onChanged.removeListener(onStorageChanged);
+    };
+  }, []);
+
+  async function onSignIn() {
+    setBusy(true);
+    setStatus({ kind: "idle", message: "Opening Contexo sign-in…" });
+    try {
+      const response = await sendWorkerMessage({ type: "SIGN_IN" });
+      if (!response.ok) {
+        setStatus({ kind: "error", message: response.error });
+        return;
+      }
+      setStatus({
+        kind: "ok",
+        message: "message" in response ? response.message : "Complete sign-in in the browser tab.",
+      });
+    } catch (error) {
       setStatus({
         kind: "error",
-        message: "Connect your account before saving.",
+        message: error instanceof Error ? error.message : "Sign-in failed",
       });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onReconnect() {
+    setShowReconnect(false);
+    await onSignIn();
+  }
+
+  async function onOpenDashboard() {
+    setBusy(true);
+    try {
+      const response = await sendWorkerMessage({ type: "OPEN_DASHBOARD" });
+      if (!response.ok) {
+        setStatus({ kind: "error", message: response.error });
+      }
+    } catch (error) {
+      setStatus({
+        kind: "error",
+        message: error instanceof Error ? error.message : "Could not open dashboard",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onSignOut() {
+    setBusy(true);
+    try {
+      const response = await sendWorkerMessage({ type: "SIGN_OUT" });
+      if (!response.ok) {
+        setStatus({ kind: "error", message: response.error });
+        return;
+      }
+      setConnectedUser(null);
+      setShowReconnect(false);
+      setStatus({ kind: "ok", message: "Signed out of Contexo." });
+    } catch (error) {
+      setStatus({
+        kind: "error",
+        message: error instanceof Error ? error.message : "Sign-out failed",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onSave(kind: "SAVE_PAGE" | "SAVE_SELECTION") {
+    if (!connectedUser) {
+      setStatus({ kind: "error", message: "Sign in before saving." });
       return;
     }
     setBusy(true);
     setStatus({ kind: "idle", message: "" });
     try {
-      await fetchMe(token);
-      await checkApiHealth();
+      const response = await sendWorkerMessage({ type: kind });
+      if (!response.ok) {
+        setStatus({ kind: "error", message: response.error });
+        setShowReconnect(looksLikeRefreshError(response.error));
+        return;
+      }
+      setShowReconnect(false);
       setStatus({
         kind: "ok",
-        message: "Connected and API reachable. Capture save endpoint is next.",
+        message: "message" in response ? response.message : "Added to Contexo",
       });
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Could not reach the Contexo API";
+      const message = error instanceof Error ? error.message : "Save failed";
       setStatus({ kind: "error", message });
+      setShowReconnect(looksLikeRefreshError(message));
     } finally {
       setBusy(false);
     }
@@ -105,39 +203,63 @@ export function Popup() {
   return (
     <div className="popup">
       <h1 className="brand">Contexo</h1>
-      <p className="hint">Connect your Contexo account before saving pages.</p>
+      <p className="hint">
+        {connectedUser
+          ? "Save from any page, or open your dashboard to organise."
+          : "Sign in from the extension to start saving to Contexo."}
+      </p>
       <div className="actions">
-        <input
-          type="password"
-          value={tokenInput}
-          onChange={(event) => setTokenInput(event.target.value)}
-          disabled={busy || connectedUser !== null}
-          placeholder="Paste web access token"
-          aria-label="Contexo access token"
-        />
+        {connectedUser ? (
+          <>
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={() => void onOpenDashboard()}
+            >
+              Open dashboard
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={() => void onSignOut()}
+            >
+              Sign out
+            </button>
+            {showReconnect ? (
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => void onReconnect()}
+              >
+                Reconnect
+              </button>
+            ) : null}
+          </>
+        ) : (
+          <button type="button" className="primary" disabled={busy} onClick={() => void onSignIn()}>
+            {busy ? "Working…" : "Sign in"}
+          </button>
+        )}
+      </div>
+      <p className="hint">Save immediately. Organisation happens later in the dashboard.</p>
+      <div className="actions">
         <button
           type="button"
           className="primary"
-          disabled={busy || connectedUser !== null}
-          onClick={onConnectAccount}
+          disabled={busy || connectedUser === null}
+          onClick={() => void onSave("SAVE_PAGE")}
         >
-          Connect account
+          Save page
         </button>
         <button
           type="button"
           className="secondary"
           disabled={busy || connectedUser === null}
-          onClick={onDisconnectAccount}
+          onClick={() => void onSave("SAVE_SELECTION")}
         >
-          Disconnect
-        </button>
-      </div>
-      <p className="hint">Save the current page. Organisation happens later in the dashboard.</p>
-      <div className="actions">
-        <button type="button" className="primary" disabled={busy || connectedUser === null} onClick={onSavePage}>
-          {busy ? "Working…" : "Save page"}
-        </button>
-        <button type="button" className="secondary" disabled title="Selected-text capture next">
           Save selection
         </button>
       </div>

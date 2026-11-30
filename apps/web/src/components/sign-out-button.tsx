@@ -11,7 +11,7 @@ function SignOutSubmitButton() {
     <button
       type="submit"
       disabled={pending}
-      className="rounded-md px-3 py-2 text-left text-sm font-medium text-muted hover:bg-white/70 hover:text-foreground disabled:opacity-60"
+      className="w-full rounded-xl px-3 py-2 text-left text-sm font-medium text-muted-strong hover:bg-accent-soft hover:text-foreground disabled:opacity-60"
     >
       {pending ? "Signing out…" : "Sign out"}
     </button>

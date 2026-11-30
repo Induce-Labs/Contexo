@@ -60,7 +60,7 @@ Canonical saved content (extension captures, uploads, synced items).
 - `title TEXT`
 - `source_url TEXT`
 - `source_domain TEXT`
-- `source_section TEXT` (Links: `linkedin`, `youtube`, `x`, `websites`, `others`)
+- `source_section TEXT` (Links: `linkedin`, `youtube`, `x`, `instagram`, `websites`, `others`)
 - `extracted_text TEXT` (search/index source material)
 - `search_vector tsvector` generated from title + extracted_text
 - `metadata JSONB NOT NULL DEFAULT '{}'`

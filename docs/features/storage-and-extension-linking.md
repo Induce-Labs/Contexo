@@ -11,8 +11,8 @@ Complete three Phase 1 foundations: Neon Object Storage SDK wiring, extension-to
   - `GET /api/v1/assets` lists only the authenticated user's assets
   - `GET /api/v1/assets/{asset_id}/download-url` returns a presigned GET URL only for the asset owner
 - Object keys are namespaced by authenticated user id (`<user_id>/<uuid>-<safe-filename>`) to reduce cross-user leakage risk.
-- Extension popup now supports account linking by storing a user-provided access token in extension storage and validating it via `GET /api/v1/me`.
-- Save actions in the extension require a linked account first.
+- Extension account linking uses Chrome Identity sign-in against the web `/auth/extension` bridge (see `docs/features/extension-auth.md`). The service worker stores the resulting JWT and validates it via `GET /api/v1/me`.
+- Save actions in the extension require a signed-in account first.
 
 ## Locations
 
@@ -52,16 +52,14 @@ Complete three Phase 1 foundations: Neon Object Storage SDK wiring, extension-to
 - No storage credentials are exposed to the web app or extension.
 - Asset access is enforced server-side with ownership checks before presigned URL generation.
 - Tests cover unauthenticated access and cross-user access denial for download URLs.
-- Extension stores access token in extension storage for now; this is an interim linking mechanism and should be replaced by a dedicated extension auth flow.
+- Extension stores the JWT from Chrome Identity in extension storage after bridge sign-in.
 
 ## Known limitations
 
-- Extension token linking is manual (paste token) and not yet an OAuth/session exchange flow.
 - RLS is still optional defense-in-depth and remains separate from FastAPI authorization enforcement.
 - Asset upload endpoint does not yet verify object existence post-upload.
 
 ## Future improvements
 
-- Replace manual token paste with signed extension auth exchange.
 - Add object-existence verification and upload completion callbacks.
 - Expand authorization test coverage to item/folder/connection routes as those APIs are added.

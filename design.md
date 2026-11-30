@@ -89,20 +89,21 @@ type, plus any user folders within that category.
     consistent while navigating between categories (P1-VIEW-01).
 -   Do not add advanced filtering or analytics in this phase.
 
-### Links category — source sections
+### Links category — source folders
 
-Inside **Links**, organise items into system-generated source sections
-such as:
+Inside **Links**, system sources appear as folders (not filter pills or
+content sections):
 
 -   LinkedIn
 -   YouTube
 -   X
+-   Instagram
 -   Websites
 -   Others (unrecognised sources)
 
-Source sections are automatic. Do not create a new source section for
-every unknown website (P1-LINK-01, P1-LINK-02). Users may create their
-own folders alongside these source sections.
+These folders are automatic. Do not create a new source folder for every
+unknown website (P1-LINK-01, P1-LINK-02). Users may create their own
+folders alongside these system source folders.
 
 ### Folders within categories
 
@@ -181,20 +182,18 @@ monitoring dashboards in this initial design.
 
 ## 5. Visual style
 
-Use a restrained, neutral interface.
+Use a restrained, neutral interface aligned with the approved dashboard mock.
 
--   Background: near-white or very light neutral.
--   Sidebar: slightly distinct light surface.
--   Main content: clean and uncluttered.
--   Text: dark charcoal for headings; muted grey for secondary labels.
--   Borders: subtle light grey.
--   Accent: Contexo's existing brand color, used sparingly for active
-    navigation and primary actions.
--   Cards: simple rectangular surfaces with modest rounded corners.
+-   Background: light grey canvas (`#f3f3f3`) with a large rounded white/grey app frame.
+-   Sidebar: white surface with black pill active navigation.
+-   Main content: clean and uncluttered; search header with soft pill controls.
+-   Text: near-black headings; muted grey secondary labels.
+-   Borders: subtle light grey; soft shadows instead of heavy outlines.
+-   Accent: black for active nav, filters, and primary circular actions.
+-   Category cards: pastel format colors with a concave bottom-right notch and circular open control.
 -   Icons: consistent, simple line icons.
 
-Do not carry over the AETHER reference's lavender analytics styling,
-pastel KPI cards, chart treatments, or promotional card.
+Avoid analytics KPI charts, promotional banners, and canvas/visual-library layouts.
 
 ## 6. Responsive behavior
 
@@ -230,14 +229,14 @@ ContexoApp
 
 ## 8. Phase 1 design checklist
 
--   [ ] Sidebar with logo, Categories, Recents, and Connections.
--   [ ] Categories is the default page.
--   [ ] Categories page shows predefined category cards only (no Recents
+-   [x] Sidebar with logo, Categories, Recents, and Connections.
+-   [x] Categories is the default page.
+-   [x] Categories page shows predefined category cards only (no Recents
     block on this page).
--   [ ] Category cards show name, item count, and item previews.
--   [ ] Category detail supports Grid and List views with persistent
+-   [x] Category cards show name, item count, and item previews.
+-   [x] Category detail supports Grid and List views with persistent
     selection.
--   [ ] Links category shows automatic source sections; unrecognised
+-   [x] Links category shows automatic source folders; unrecognised
     sources go to Others.
 -   [ ] Users can create folders/subfolders within categories and organise
     items (including multi-folder references).

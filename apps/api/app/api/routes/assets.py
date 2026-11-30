@@ -7,8 +7,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 
 from app.core.auth import AuthenticatedUser, get_current_user
+from app.core.authorization import require_owned_row
 from app.core.db import get_connection
-from app.core.errors import ForbiddenError, NotFoundError
+from app.core.errors import NotFoundError
 from app.core.storage import (
     build_object_key,
     create_presigned_download_url,
@@ -120,16 +121,12 @@ def get_download_url(
             )
             row = cur.fetchone()
 
-    if not row:
-        raise NotFoundError("Asset not found")
-    if row["user_id"] != user.user_id:
-        raise ForbiddenError("You do not have access to this asset")
-
+    owned = require_owned_row(row, requester_user_id=user.user_id, resource_label="asset")
     expires_in = get_presign_ttl_seconds()
     download_url = create_presigned_download_url(
         client=get_storage_client(),
         bucket=get_storage_bucket(),
-        object_key=row["storage_key"],
+        object_key=owned["storage_key"],
         expires_in=expires_in,
     )
     return DownloadUrlResponse(

@@ -11,6 +11,8 @@ Authenticate Contexo users with Neon Auth (Managed Better Auth), protect the das
 - Dashboard routes (`/categories`, `/recents`, `/connections`) require a session; unauthenticated users redirect to `/auth/sign-in`
 - Sign-out from the sidebar
 - FastAPI `GET /api/v1/me` requires `Authorization: Bearer <JWT>` and upserts `profiles`
+- Browser extension signs in via a normal tab to `/auth/extension` and receives a JWT handoff (see `docs/features/extension-auth.md`)
+- Web + extension API calls use `getAccessJwt()` so FastAPI receives an EdDSA JWT, not the opaque session token
 
 ## Locations
 
@@ -28,7 +30,7 @@ Authenticate Contexo users with Neon Auth (Managed Better Auth), protect the das
 | * | `/api/auth/*` (Next.js) | Cookie session | Neon Auth handler proxy |
 | GET | `/api/v1/me` | Bearer JWT | Verified Neon Auth identity + profile upsert |
 
-JWT verification uses EdDSA against `NEON_AUTH_JWKS_URL`, with `iss`/`aud` = origin of `NEON_AUTH_BASE_URL` (not the full auth path).
+JWT verification uses EdDSA against `NEON_AUTH_JWKS_URL`, with `iss`/`aud` = origin of `NEON_AUTH_BASE_URL` (not the full auth path). Verification allows 60s clock skew (`leeway`) so freshly issued tokens are not rejected as immature when the API host clock lags Neon Auth.
 
 ## Schema changes
 
@@ -60,14 +62,13 @@ Trusted domain for local: `http://localhost:3000` on the **development** branch.
 
 ## Known limitations
 
-- Extension ↔ Contexo account linking is implemented as an interim token-based flow in the extension popup
 - Production Auth hardening (todo “Managed Better Auth production readiness”) deferred
 - Custom Google OAuth client (own GCP credentials) not required while using Neon shared Google; switch when you need production-owned OAuth branding/control
-- Cross-user resource authz tests still belong with §4 + resource APIs
+- JWTs expire ~15 minutes server-side; the extension stays signed in until popup Sign out and silently refreshes the JWT while the web cookie is valid
 
 ## Future improvements
 
-- Extension token exchange / signed-in session
+- Silent JWT refresh for extension while web session cookie remains valid
 - Production trusted domains + disable localhost
 - Optional email verification
 - Promote Auth settings to `production` branch intentionally

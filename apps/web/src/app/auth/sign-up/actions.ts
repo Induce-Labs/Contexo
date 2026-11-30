@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 
+import { safeInternalPath } from "@/lib/auth/redirects";
 import { auth } from "@/lib/auth/server";
 
 export async function signUpWithEmail(
@@ -11,6 +12,7 @@ export async function signUpWithEmail(
   const name = String(formData.get("name") ?? "").trim();
   const email = String(formData.get("email") ?? "").trim();
   const password = String(formData.get("password") ?? "");
+  const next = safeInternalPath(String(formData.get("next") ?? ""));
 
   if (!name || !email || !password) {
     return { error: "Name, email, and password are required." };
@@ -29,5 +31,5 @@ export async function signUpWithEmail(
     return { error: error.message || "Failed to create account." };
   }
 
-  redirect("/categories");
+  redirect(next);
 }

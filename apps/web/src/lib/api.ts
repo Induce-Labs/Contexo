@@ -38,20 +38,28 @@ type ErrorPayload = {
   };
 };
 
-export async function apiGet<T>(
+async function apiRequest<T>(
   path: string,
-  opts?: { accessToken?: string },
+  opts?: {
+    accessToken?: string;
+    method?: string;
+    body?: unknown;
+  },
 ): Promise<T> {
   const url = `${getApiBaseUrl()}${path.startsWith("/") ? path : `/${path}`}`;
   const headers: HeadersInit = { Accept: "application/json" };
   if (opts?.accessToken) {
     headers.Authorization = `Bearer ${opts.accessToken}`;
   }
+  if (opts?.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
 
   const response = await fetch(url, {
-    method: "GET",
+    method: opts?.method ?? "GET",
     headers,
     cache: "no-store",
+    body: opts?.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
 
   if (!response.ok) {
@@ -72,7 +80,25 @@ export async function apiGet<T>(
     });
   }
 
+  if (response.status === 204) {
+    return undefined as T;
+  }
   return (await response.json()) as T;
+}
+
+export async function apiGet<T>(
+  path: string,
+  opts?: { accessToken?: string },
+): Promise<T> {
+  return apiRequest<T>(path, opts);
+}
+
+export async function apiPost<T>(
+  path: string,
+  body: unknown,
+  opts?: { accessToken?: string },
+): Promise<T> {
+  return apiRequest<T>(path, { ...opts, method: "POST", body });
 }
 
 export type HealthResponse = {
@@ -87,10 +113,110 @@ export type MeResponse = {
   name: string | null;
 };
 
+export type ItemResponse = {
+  id: string;
+  category_id: string;
+  content_type: string;
+  title: string | null;
+  source_url: string | null;
+  source_domain: string | null;
+  source_section: string | null;
+  extracted_text?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type FolderResponse = {
+  id: string;
+  category_id: string;
+  parent_folder_id: string | null;
+  name: string;
+  item_count?: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SourceSectionResponse = {
+  id: string;
+  name: string;
+  item_count: number;
+};
+
 export function fetchHealth(): Promise<HealthResponse> {
   return apiGet<HealthResponse>("/health");
 }
 
 export function fetchMe(accessToken: string): Promise<MeResponse> {
   return apiGet<MeResponse>("/me", { accessToken });
+}
+
+export function fetchCategoryItems(
+  accessToken: string,
+  categoryId: string,
+  sourceSection?: string,
+): Promise<{ items: ItemResponse[] }> {
+  const params = new URLSearchParams({ category_id: categoryId, limit: "100" });
+  if (sourceSection) {
+    params.set("source_section", sourceSection);
+  }
+  return apiGet<{ items: ItemResponse[] }>(`/items?${params.toString()}`, { accessToken });
+}
+
+export function fetchLinkSourceSections(
+  accessToken: string,
+): Promise<{ category_id: string; items: SourceSectionResponse[] }> {
+  return apiGet("/categories/links/source-sections", { accessToken });
+}
+
+export function fetchCategoryFolders(
+  accessToken: string,
+  categoryId: string,
+): Promise<{ items: FolderResponse[] }> {
+  const params = new URLSearchParams({ category_id: categoryId, limit: "100" });
+  return apiGet<{ items: FolderResponse[] }>(`/folders?${params.toString()}`, { accessToken });
+}
+
+export function fetchFolder(
+  accessToken: string,
+  folderId: string,
+): Promise<FolderResponse> {
+  return apiGet<FolderResponse>(`/folders/${folderId}`, { accessToken });
+}
+
+export function fetchFolderItems(
+  accessToken: string,
+  folderId: string,
+): Promise<{ items: ItemResponse[] }> {
+  return apiGet<{ items: ItemResponse[] }>(`/folders/${folderId}/items`, { accessToken });
+}
+
+export function createFolder(
+  accessToken: string,
+  payload: { category_id: string; name: string; parent_folder_id?: string | null },
+): Promise<FolderResponse> {
+  return apiPost<FolderResponse>("/folders", payload, { accessToken });
+}
+
+export function addItemToFolder(
+  accessToken: string,
+  folderId: string,
+  itemId: string,
+): Promise<void> {
+  return apiPost<void>(`/folders/${folderId}/items`, { item_id: itemId }, { accessToken });
+}
+
+export function moveItemToFolder(
+  accessToken: string,
+  folderId: string,
+  payload: { item_id: string; from_folder_id?: string | null },
+): Promise<void> {
+  return apiPost<void>(`/folders/${folderId}/move-item`, payload, { accessToken });
+}
+
+export function uploadIntoFolder(
+  accessToken: string,
+  folderId: string,
+  payload: { filename?: string; mime_type?: string; title?: string },
+): Promise<ItemResponse> {
+  return apiPost<ItemResponse>(`/folders/${folderId}/uploads`, payload, { accessToken });
 }

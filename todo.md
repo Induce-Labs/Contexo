@@ -66,7 +66,8 @@ is completed.
 -   [x] Require an authenticated user for the dashboard (extension save,
     uploads, search, and connection management APIs still to be built).
 -   [x] Connect the browser extension to the user's authenticated
-    Contexo account.
+    Contexo account (extension-first tab sign-in + JWT handoff; popup
+    Open dashboard; no manual token paste).
 
 ### Managed Better Auth production readiness
 
@@ -91,50 +92,50 @@ is completed.
 
 ## 4. Authorization and data isolation
 
--   [ ] Define ownership rules for users and their saved items, folders,
+-   [x] Define ownership rules for users and their saved items, folders,
     uploads, search results, and connected accounts.
--   [ ] Enforce server-side authorization on every API operation; do not
+-   [x] Enforce server-side authorization on every API operation; do not
     rely only on hiding UI controls.
--   [ ] Ensure a user can read, update, move, add to folders, or delete
+-   [x] Ensure a user can read, update, move, add to folders, or delete
     only resources they own or are explicitly permitted to access.
--   [ ] Ensure search results are restricted to the authenticated user's
+-   [x] Ensure search results are restricted to the authenticated user's
     accessible content.
--   [ ] Ensure uploaded files and stored assets cannot be accessed by
+-   [x] Ensure uploaded files and stored assets cannot be accessed by
     other users without permission.
--   [ ] Ensure connected-account credentials/tokens are protected and
+-   [x] Ensure connected-account credentials/tokens are protected and
     never exposed to the client unnecessarily.
--   [ ] Request only the provider permissions needed for selected
+-   [x] Request only the provider permissions needed for selected
     content and sync operations.
--   [ ] Store the user's selected folders/files and enforce that sync is
+-   [x] Store the user's selected folders/files and enforce that sync is
     limited to those selections.
--   [ ] On disconnect, stop future syncs and preserve already-synced
+-   [x] On disconnect, stop future syncs and preserve already-synced
     Contexo content.
--   [ ] Add authorization tests for cross-user access attempts
+-   [x] Add authorization tests for cross-user access attempts
     (including guessing or changing resource IDs).
--   [ ] Add tests for unauthenticated access to protected endpoints.
--   [ ] Document the authorization model and any access-control
+-   [x] Add tests for unauthenticated access to protected endpoints.
+-   [x] Document the authorization model and any access-control
     assumptions.
 
 ### 4.1 Secrets, logging, and application security
 
-- [ ] Inventory all secrets: Neon database URLs/passwords, Neon API/MCP keys, Neon Auth server/cookie secrets, Google OAuth client secret, object-storage credentials, connected-provider tokens, signing keys, and deployment credentials.
-- [ ] Keep all secrets in server-side environment variables or the deployment platform's secret manager; never hardcode them or commit them to Git.
-- [ ] Add safe `.env.example` placeholders only; ensure `.env`, `.env.local`, and other secret-bearing files are ignored by Git.
-- [ ] Never use `NEXT_PUBLIC_` (or another client-exposure mechanism) for secrets. Keep secrets in server-only modules and prevent them from entering Next.js client bundles, extension bundles, static assets, or source maps.
-- [ ] Ensure the Google OAuth client secret, Neon credentials, auth server/cookie secrets, object-storage keys, and provider access/refresh tokens are never sent to the browser.
-- [ ] Keep the browser extension free of OAuth client secrets, database credentials, and broad storage/API keys; use the supported authenticated session flow and FastAPI for privileged operations.
-- [ ] Do not log secrets, OAuth codes, access/refresh/ID tokens, cookies, session IDs, Authorization headers, database URLs, sensitive request bodies, or private saved content.
-- [ ] Remove credential/token dumps and temporary debug statements from `console.log`, `console.error`, browser DevTools console, server logs, tracing, analytics, and crash reports.
-- [ ] Implement structured server-side logging with request IDs and redaction; log only safe operational metadata.
-- [ ] Return generic production errors to the client; do not expose stack traces, environment values, provider responses, or internal configuration in frontend errors.
+- [x] Inventory all secrets: Neon database URLs/passwords, Neon API/MCP keys, Neon Auth server/cookie secrets, Google OAuth client secret, object-storage credentials, connected-provider tokens, signing keys, and deployment credentials.
+- [x] Keep all secrets in server-side environment variables or the deployment platform's secret manager; never hardcode them or commit them to Git.
+- [x] Add safe `.env.example` placeholders only; ensure `.env`, `.env.local`, and other secret-bearing files are ignored by Git.
+- [x] Never use `NEXT_PUBLIC_` (or another client-exposure mechanism) for secrets. Keep secrets in server-only modules and prevent them from entering Next.js client bundles, extension bundles, static assets, or source maps.
+- [x] Ensure the Google OAuth client secret, Neon credentials, auth server/cookie secrets, object-storage keys, and provider access/refresh tokens are never sent to the browser.
+- [x] Keep the browser extension free of OAuth client secrets, database credentials, and broad storage/API keys; use the supported authenticated session flow and FastAPI for privileged operations.
+- [x] Do not log secrets, OAuth codes, access/refresh/ID tokens, cookies, session IDs, Authorization headers, database URLs, sensitive request bodies, or private saved content.
+- [x] Remove credential/token dumps and temporary debug statements from `console.log`, `console.error`, browser DevTools console, server logs, tracing, analytics, and crash reports.
+- [x] Implement structured server-side logging with request IDs and redaction; log only safe operational metadata.
+- [x] Return generic production errors to the client; do not expose stack traces, environment values, provider responses, or internal configuration in frontend errors.
 - [ ] Disable production debug mode and verify that auth/OAuth callback failures cannot print sensitive values to browser or server consoles.
 - [ ] Use secure `HttpOnly`, `Secure` (production), and appropriate `SameSite` session cookies; avoid storing sensitive tokens in `localStorage` or JavaScript-readable persistent storage.
 - [ ] Enforce HTTPS, exact OAuth redirect URI allowlists, trusted origins, strict CORS allowlists, CSRF protection appropriate to cookie-based requests, and login/API rate limiting.
-- [ ] Verify OAuth state, PKCE, nonce, issuer, audience, and token claims through the supported auth provider flow; do not implement a custom insecure token-validation shortcut.
+- [x] Verify OAuth state, PKCE, nonce, issuer, audience, and token claims through the supported auth provider flow; do not implement a custom insecure token-validation shortcut.
 - [ ] Use separate least-privilege credentials for development, staging, production, and MCP; do not paste production secrets into prompts, tickets, PRs, screenshots, or shared terminal output.
 - [ ] Add secret scanning to Git/CI and review built frontend/extension assets to confirm no secrets are embedded.
-- [ ] Document the secret inventory, environment-variable names (not values), rotation process, and incident response steps.
-- [ ] If a secret is exposed in source, browser assets, logs, or console output, treat it as compromised: revoke/rotate it and review for misuse.
+- [x] Document the secret inventory, environment-variable names (not values), rotation process, and incident response steps.
+- [x] If a secret is exposed in source, browser assets, logs, or console output, treat it as compromised: revoke/rotate it and review for misuse.
 
 ## 5. Dashboard
 
@@ -149,18 +150,18 @@ is completed.
 
 ## 6. Categories, sources, and folders
 
--   [ ] Implement the predefined content-format categories selected for
+-   [x] Implement the predefined content-format categories selected for
     V1.
--   [ ] Automatically classify saved items by content format.
--   [ ] For Links, create system-generated source sections
+-   [x] Automatically classify saved items by content format.
+-   [x] For Links, create system-generated source sections
     (e.g. LinkedIn, YouTube, X, Websites).
--   [ ] Place unrecognised link sources in **Others**.
--   [ ] Do not create a new source section for every unknown website.
--   [ ] Allow users to create custom folders and subfolders within
+-   [x] Place unrecognised link sources in **Others**.
+-   [x] Do not create a new source section for every unknown website.
+-   [x] Allow users to create custom folders and subfolders within
     categories.
--   [ ] Allow users to upload files into folders.
--   [ ] Implement manual organisation and drag-and-drop.
--   [ ] Allow one item to be referenced in multiple folders without
+-   [x] Allow users to upload files into folders.
+-   [x] Implement manual organisation and drag-and-drop.
+-   [x] Allow one item to be referenced in multiple folders without
     duplicating the item.
 -   [x] Implement Grid and List views.
 -   [x] Keep the selected view consistent while navigating categories.
@@ -170,28 +171,28 @@ is completed.
 - [x] Scaffold the extension with Vite, React, TypeScript, and CRXJS.
 - [x] Configure the Manifest V3 manifest and CRXJS development/build workflow.
 - [x] Implement the extension popup UI in `apps/extension`.
-- [ ] Implement the required content script and background/service worker responsibilities, keeping permissions minimal.
+- [x] Implement the required content script and background/service worker responsibilities, keeping permissions minimal.
 - [x] Configure the extension to call the shared FastAPI backend rather than duplicating product logic.
 - [x] Verify local development, production build, and loading the built extension in Chrome.
 
--   [ ] Implement webpage capture/save.
--   [ ] Save immediately when the user clicks Save; do not block on a
+-   [x] Implement webpage capture/save.
+-   [x] Save immediately when the user clicks Save; do not block on a
     folder picker.
--   [ ] Detect the content type and source.
--   [ ] Automatically place the item in the relevant category/source
+-   [x] Detect the content type and source.
+-   [x] Automatically place the item in the relevant category/source
     section.
--   [ ] Show the minimal success message **"Added to Contexo"**.
--   [ ] Implement saving selected/highlighted webpage text separately.
--   [ ] Store selected text under **Texts**.
--   [ ] Retain the source webpage URL for selected text.
--   [ ] Show **"Added to Contexo"** after selected-text capture.
--   [ ] Handle duplicate saves and save failures with clear feedback.
+-   [x] Show the minimal success message **"Added to Contexo"**.
+-   [x] Implement saving selected/highlighted webpage text separately.
+-   [x] Store selected text under **Texts**.
+-   [x] Retain the source webpage URL for selected text.
+-   [x] Show **"Added to Contexo"** after selected-text capture.
+-   [x] Handle duplicate saves and save failures with clear feedback.
 
 ## 8. Item behaviour
 
--   [ ] Clicking a saved item opens its original source URL.
--   [ ] Do not build an in-app item preview/details panel in this phase.
--   [ ] Ensure saved item links open safely and consistently.
+-   [x] Clicking a saved item opens its original source URL.
+-   [x] Do not build an in-app item preview/details panel in this phase.
+-   [x] Ensure saved item links open safely and consistently.
 
 ## 9. Search and indexing
 

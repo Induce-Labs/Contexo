@@ -9,6 +9,12 @@
 | [features/neon-schema.md](./features/neon-schema.md) | Neon project link, migrations, DB readiness |
 | [features/authentication.md](./features/authentication.md) | Neon Auth, dashboard protection, FastAPI JWT |
 | [features/storage-and-extension-linking.md](./features/storage-and-extension-linking.md) | Neon Object Storage wiring, extension account linking, authz tests |
+| [features/extension-auth.md](./features/extension-auth.md) | Extension Chrome Identity sign-in via web `/auth/extension` bridge |
+| [features/authorization.md](./features/authorization.md) | Ownership model, protected APIs, isolation tests |
+| [features/categories-folders.md](./features/categories-folders.md) | Categories, source sections, folders, uploads, organisation |
+| [features/extension-capture.md](./features/extension-capture.md) | Extension page/selection capture and save feedback |
+| [features/dashboard-ui.md](./features/dashboard-ui.md) | Dashboard shell, Categories cards, category-detail layout |
+| [security-secrets.md](./security-secrets.md) | Secret inventory names, storage rules, rotation |
 
 Product sources of truth outside `docs/`:
 

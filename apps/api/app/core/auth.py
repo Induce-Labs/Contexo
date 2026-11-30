@@ -124,6 +124,11 @@ def _public_key_for_token(token: str) -> Ed25519PublicKey:
     raise UnauthorizedError("No matching JWKS signing key for token")
 
 
+# Neon Auth and the API host can disagree by a few seconds on wall clock.
+# Without leeway, freshly issued JWTs fail with ImmatureSignatureError (iat in the future).
+_JWT_CLOCK_SKEW_LEEWAY_SECONDS = 60
+
+
 def verify_access_token(token: str) -> AuthenticatedUser:
     origin = _auth_origin()
     try:
@@ -134,6 +139,7 @@ def verify_access_token(token: str) -> AuthenticatedUser:
             algorithms=["EdDSA"],
             issuer=origin,
             audience=origin,
+            leeway=_JWT_CLOCK_SKEW_LEEWAY_SECONDS,
         )
     except UnauthorizedError:
         raise

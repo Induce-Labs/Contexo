@@ -1,14 +1,21 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f7f7f5;
-  --foreground: #1f1f1f;
-  --sidebar: #efeee9;
-  --muted: #6b6b6b;
-  --border: #e2e0da;
+  --background: #f6f4f3;
+  --foreground: #111111;
+  --sidebar: #f7f5f4;
+  --muted: #8a8a8a;
+  --muted-strong: #5c5c5c;
+  --border: #ebebeb;
   --surface: #ffffff;
-  --accent: #2f5d50;
-  --accent-soft: #e7f0ec;
+  --accent: #e6e0fb;
+  --accent-soft: #f3effc;
+  --card-links: #f5e4cd;
+  --card-images: #cee0fa;
+  --card-texts: #e3e4ea;
+  --card-pdfs: #e6e0fb;
+  --folder: #dcc9a8;
+  --notch-fill: #ffffff;
 }
 
 @theme inline {
@@ -16,10 +23,17 @@
   --color-foreground: var(--foreground);
   --color-sidebar: var(--sidebar);
   --color-muted: var(--muted);
+  --color-muted-strong: var(--muted-strong);
   --color-border: var(--border);
   --color-surface: var(--surface);
-  --color-accent: var(--accent);
-  --color-accent-soft: var(--accent-soft);
+  --color-accent: #e6e0fb;
+  --color-accent-soft: #f3effc;
+  --color-card-links: var(--card-links);
+  --color-card-images: var(--card-images);
+  --color-card-texts: var(--card-texts);
+  --color-card-pdfs: var(--card-pdfs);
+  --color-folder: var(--folder);
+  --color-notch-fill: var(--notch-fill);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
@@ -28,4 +42,38 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-geist-sans), ui-sans-serif, sans-serif;
+}
+
+/* Smooth concave notch for category cards (reveals white panel behind) */
+.notch-corner {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 4.5rem;
+  height: 4.5rem;
+  background: var(--notch-fill);
+  border-top-left-radius: 1.6rem;
+}
+
+.notch-corner::before,
+.notch-corner::after {
+  content: "";
+  position: absolute;
+  width: 1.1rem;
+  height: 1.1rem;
+  background: transparent;
+}
+
+.notch-corner::before {
+  left: -1.05rem;
+  bottom: 0;
+  border-bottom-right-radius: 1.1rem;
+  box-shadow: 0.35rem 0.35rem 0 0.35rem var(--notch-fill);
+}
+
+.notch-corner::after {
+  right: 0;
+  top: -1.05rem;
+  border-bottom-right-radius: 1.1rem;
+  box-shadow: 0.35rem 0.35rem 0 0.35rem var(--notch-fill);
 }
