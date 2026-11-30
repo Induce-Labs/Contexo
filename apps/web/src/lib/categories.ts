@@ -1,12 +1,30 @@
 /**
- * Provisional Phase 1 category list from the PRD discussion.
- * Preview copy mirrors the approved dashboard mock for the Categories landing.
+ * Web category catalog + re-exports of shared taxonomy from @contexo/contracts.
  */
 
-export type CategoryTone = "links" | "images" | "texts" | "pdfs";
+import {
+  LINK_SOURCE_FOLDERS as CONTRACT_LINK_SOURCE_FOLDERS,
+  isLinkSourceSection,
+  type CategoryId,
+} from "@contexo/contracts";
+
+export type { CategoryId, ContentType, LinkSourceSection } from "@contexo/contracts";
+export {
+  CATEGORY_IDS,
+  CONTENT_TYPES,
+  CATEGORY_BY_CONTENT_TYPE,
+  LINK_SOURCE_SECTIONS,
+  LINK_SOURCE_SECTION_LABELS,
+  isCategoryId,
+  isContentType,
+  isLinkSourceSection,
+} from "@contexo/contracts";
+
+/** Alias used by category cards / glass folder tone props. */
+export type CategoryTone = CategoryId;
 
 export type CategoryDefinition = {
-  id: string;
+  id: CategoryId;
   name: string;
   description: string;
   /** Placeholder until live counts come from the API. */
@@ -63,14 +81,7 @@ export const CATEGORIES: CategoryDefinition[] = [
 ];
 
 /** System-generated source folders inside Links (not user-created). */
-export const LINK_SOURCE_FOLDERS = [
-  { id: "linkedin", name: "LinkedIn" },
-  { id: "youtube", name: "YouTube" },
-  { id: "x", name: "X" },
-  { id: "instagram", name: "Instagram" },
-  { id: "websites", name: "Websites" },
-  { id: "others", name: "Others" },
-] as const;
+export const LINK_SOURCE_FOLDERS = CONTRACT_LINK_SOURCE_FOLDERS;
 
 export const LINK_SOURCE_FOLDER_IDS = new Set(
   LINK_SOURCE_FOLDERS.map((folder) => folder.id),
@@ -87,7 +98,7 @@ export const DEMO_LINK_ITEMS = [
 ] as const;
 
 export function isLinkSourceFolderId(id: string): boolean {
-  return LINK_SOURCE_FOLDER_IDS.has(id as (typeof LINK_SOURCE_FOLDERS)[number]["id"]);
+  return isLinkSourceSection(id);
 }
 
 export function getCategoryById(id: string): CategoryDefinition | undefined {

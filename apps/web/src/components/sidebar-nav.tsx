@@ -35,7 +35,7 @@ export function SidebarNav() {
             href={item.href}
             className={`flex items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-medium transition-colors ${
               active
-                ? "bg-[#E6E0FB] text-foreground"
+                ? "bg-accent text-[#111111]"
                 : "text-muted-strong hover:bg-accent-soft hover:text-foreground"
             }`}
             aria-current={active ? "page" : undefined}

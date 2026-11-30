@@ -24,10 +24,10 @@ export function CategoryCard({ category }: { category: CategoryDefinition }) {
       className={`group relative block min-h-[220px] overflow-hidden rounded-[24px] p-5 pb-16 shadow-[0_8px_30px_rgba(0,0,0,0.04)] transition-transform duration-200 hover:-translate-y-0.5 ${toneBackgroundClass(category.tone)}`}
     >
       <div className="flex items-start justify-between gap-3">
-        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-foreground shadow-sm">
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-foreground/10 text-foreground shadow-sm">
           <Icon className="h-3.5 w-3.5" />
         </span>
-        <span className="rounded-full bg-white/80 px-2.5 py-0.5 text-[11px] font-medium text-muted-strong">
+        <span className="rounded-full bg-foreground/10 px-2.5 py-0.5 text-[11px] font-medium text-foreground">
           {category.itemCount} items
         </span>
       </div>
@@ -47,7 +47,7 @@ export function CategoryCard({ category }: { category: CategoryDefinition }) {
       </ul>
 
       <div className="notch-corner" aria-hidden />
-      <span className="absolute bottom-3 right-3 z-10 flex h-12 w-12 items-center justify-center rounded-full bg-[#E6E0FB] text-foreground transition-transform group-hover:scale-105">
+      <span className="absolute bottom-3 right-3 z-10 flex h-12 w-12 items-center justify-center rounded-full bg-accent text-[#111111] transition-transform group-hover:scale-105">
         <ArrowUpRightIcon className="h-4 w-4" />
       </span>
     </Link>

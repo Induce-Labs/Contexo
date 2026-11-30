@@ -14,7 +14,8 @@ Contexo is a personal information collection space. Users capture content from t
 | Web dashboard | `apps/web` | Next.js App Router UI, layouts, client state, Neon Auth browser session |
 | API | `apps/api` | FastAPI modular monolith: authz, data access, extraction, sync, storage |
 | Browser extension | `apps/extension` | Manifest V3 capture UI (Vite + CRXJS); calls FastAPI only |
-| Shared contracts | `packages/contracts` | Shared response/request types (no backend internals) |
+| Shared contracts | `packages/contracts` | Shared response/request types + category taxonomy (no backend internals) |
+| Category modules | See [architecture/category-modules.md](./architecture/category-modules.md) | Links / Images / Texts / PDFs separation so changes stay isolated |
 | Schema | `db/migrations` | Version-controlled PostgreSQL SQL migrations |
 | Docs | `docs/` | Architecture, setup, schema, API, and feature docs |
 

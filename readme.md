@@ -42,7 +42,9 @@ npm run dev:extension
 - [Design](design.md)
 - [TODO](todo.md)
 - [Architecture](docs/architecture.md)
+- [Category modules](docs/architecture/category-modules.md)
 - [Branding](docs/features/branding.md)
+- [Dark mode](docs/features/dark-mode.md)
 
 ## Status
 

@@ -13,17 +13,9 @@ from app.schemas.categories import (
     SourceSectionResponse,
 )
 from app.services import items as items_service
+from app.services.taxonomy import LINK_SOURCE_SECTION_LABELS
 
 router = APIRouter(prefix="/categories", tags=["categories"])
-
-SOURCE_SECTION_LABELS = {
-    "linkedin": "LinkedIn",
-    "youtube": "YouTube",
-    "x": "X",
-    "instagram": "Instagram",
-    "websites": "Websites",
-    "others": "Others",
-}
 
 
 @router.get("", response_model=ListCategoriesResponse)
@@ -68,6 +60,6 @@ def list_link_source_sections(
                 name=label,
                 item_count=counts.get(section_id, 0),
             )
-            for section_id, label in SOURCE_SECTION_LABELS.items()
+            for section_id, label in LINK_SOURCE_SECTION_LABELS.items()
         ],
     )

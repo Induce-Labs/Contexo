@@ -3,8 +3,11 @@
  * Extension-first auth (tab handoff), capture messaging, and FastAPI saves.
  */
 
-import { createSavedItem, fetchMe } from "../lib/api";
+import { fetchMe } from "../lib/api";
 import { getWebAppOrigin } from "../lib/config";
+import { saveImageFromSrcUrlItem, saveInstagramPostItem } from "../save/save-image";
+import { saveLinkUrlItem } from "../save/save-link";
+import { saveSelectionTextItem, saveTweetTextItem } from "../save/save-text";
 import {
   TOKEN_STORAGE_KEY,
   USER_STORAGE_KEY,
@@ -54,20 +57,6 @@ function isConnectedUser(value: unknown): value is ConnectedUser {
 
 function isUnauthorizedError(error: unknown): boolean {
   return error instanceof Error && (error as ApiError).status === 401;
-}
-
-function isConflictError(error: unknown): boolean {
-  return error instanceof Error && (error as ApiError).code === "conflict";
-}
-
-/** Duplicates are a successful save from the user's point of view. */
-function alreadySavedMessage(error: unknown): string | null {
-  if (!isConflictError(error)) {
-    return null;
-  }
-  return error instanceof Error && error.message
-    ? error.message
-    : "Already saved in Contexo";
 }
 
 function isAllowedWebOrigin(origin: string | undefined): boolean {
@@ -356,34 +345,6 @@ const CONTEXT_MENU_SAVE_YOUTUBE_VIDEO = "contexo-save-youtube-video";
 const CONTEXT_MENU_SAVE_INSTAGRAM = "contexo-save-instagram";
 const CONTEXT_MENU_SAVE_INSTAGRAM_IMAGE = "contexo-save-instagram-image";
 
-function shortTitleFromText(text: string): string {
-  const trimmed = text.trim();
-  if (trimmed.length <= 80) {
-    return trimmed;
-  }
-  return `${trimmed.slice(0, 77)}...`;
-}
-
-function titleFromImageUrl(srcUrl: string, pageTitle?: string): string {
-  try {
-    const pathname = new URL(srcUrl).pathname;
-    const segment = pathname.split("/").filter(Boolean).pop();
-    if (segment) {
-      const decoded = decodeURIComponent(segment);
-      if (decoded.length <= 120) {
-        return decoded;
-      }
-      return `${decoded.slice(0, 117)}...`;
-    }
-  } catch {
-    // Fall through to page title / default.
-  }
-  const trimmedPage = pageTitle?.trim();
-  if (trimmedPage) {
-    return trimmedPage.length <= 80 ? trimmedPage : `${trimmedPage.slice(0, 77)}...`;
-  }
-  return "Image";
-}
 
 async function flashBadge(text: string, clearAfterMs = 2500): Promise<void> {
   await chrome.action.setBadgeText({ text });
@@ -554,10 +515,6 @@ async function saveSelectionText(
   selectedText: string,
   sourceUrl?: string,
 ): Promise<string> {
-  const trimmed = selectedText.trim();
-  if (!trimmed) {
-    throw new Error("Select text on the page first, then save the selection.");
-  }
   let pageSourceUrl = sourceUrl;
   try {
     const page = await requestPageCapture(tabId);
@@ -565,30 +522,13 @@ async function saveSelectionText(
   } catch {
     // Context-menu selectionText is enough; page capture is best-effort for URL.
   }
-  try {
-    await withFreshAccessToken((token) =>
-      createSavedItem(token, {
-        title: shortTitleFromText(trimmed),
-        source_url: pageSourceUrl ?? null,
-        extracted_text: trimmed,
-        content_type_hint: "text",
-        has_selected_text: true,
-      }),
-    );
-  } catch (error) {
-    const already = alreadySavedMessage(error);
-    if (already) {
-      return already;
-    }
-    throw error;
-  }
-  return "Added to Contexo";
+  return saveSelectionTextItem(withFreshAccessToken, {
+    selectedText,
+    sourceUrl: pageSourceUrl,
+  });
 }
 
 async function saveImageFromSrcUrl(srcUrl: string, tabId: number): Promise<string> {
-  if (!(srcUrl.startsWith("http://") || srcUrl.startsWith("https://"))) {
-    throw new Error("Only http(s) image URLs can be saved. Data or blob images are not supported.");
-  }
   let pageTitle: string | undefined;
   try {
     const page = await requestPageCapture(tabId);
@@ -596,78 +536,15 @@ async function saveImageFromSrcUrl(srcUrl: string, tabId: number): Promise<strin
   } catch {
     // Title is best-effort; srcUrl is enough to save.
   }
-  try {
-    await withFreshAccessToken((token) =>
-      createSavedItem(token, {
-        title: titleFromImageUrl(srcUrl, pageTitle),
-        source_url: srcUrl,
-        content_type_hint: "image",
-      }),
-    );
-  } catch (error) {
-    const already = alreadySavedMessage(error);
-    if (already) {
-      return already;
-    }
-    throw error;
-  }
-  return "Added to Contexo";
+  return saveImageFromSrcUrlItem(withFreshAccessToken, srcUrl, pageTitle);
 }
 
 async function saveTweetText(sourceUrl: string, extractedText: string, title?: string): Promise<string> {
-  if (!(sourceUrl.startsWith("http://") || sourceUrl.startsWith("https://"))) {
-    throw new Error("Only http(s) URLs can be saved.");
-  }
-  const text = extractedText.trim();
-  if (!text) {
-    throw new Error("This tweet has no text to save.");
-  }
-  try {
-    await withFreshAccessToken((token) =>
-      createSavedItem(token, {
-        title: title?.trim() || text.slice(0, 80),
-        source_url: sourceUrl,
-        extracted_text: text,
-        content_type_hint: "text",
-        has_selected_text: true,
-      }),
-    );
-  } catch (error) {
-    const already = alreadySavedMessage(error);
-    if (already) {
-      return already;
-    }
-    throw error;
-  }
-  return "Added to Contexo";
+  return saveTweetTextItem(withFreshAccessToken, sourceUrl, extractedText, title);
 }
 
 async function saveLinkUrl(sourceUrl: string, title?: string, avatarUrl?: string): Promise<string> {
-  if (!(sourceUrl.startsWith("http://") || sourceUrl.startsWith("https://"))) {
-    throw new Error("Only http(s) URLs can be saved.");
-  }
-  const avatar =
-    typeof avatarUrl === "string" &&
-    (avatarUrl.startsWith("http://") || avatarUrl.startsWith("https://"))
-      ? avatarUrl
-      : undefined;
-  try {
-    await withFreshAccessToken((token) =>
-      createSavedItem(token, {
-        title: shortTitleFromText(title?.trim() || sourceUrl),
-        source_url: sourceUrl,
-        extracted_text: avatar ?? null,
-        content_type_hint: "link",
-      }),
-    );
-  } catch (error) {
-    const already = alreadySavedMessage(error);
-    if (already) {
-      return already;
-    }
-    throw error;
-  }
-  return "Added to Contexo";
+  return saveLinkUrlItem(withFreshAccessToken, sourceUrl, title, avatarUrl);
 }
 
 function youtubeTitleFromTab(tabTitle?: string): string | null {
@@ -818,45 +695,12 @@ async function requestLastContextImage(tabId: number): Promise<string | null> {
   return null;
 }
 
-function instagramPostTitle(raw: string | null | undefined): string {
-  const text = raw?.replace(/\s+/g, " ").trim() ?? "";
-  const quoted = text.match(/on Instagram:\s*"([^"]+)"/i);
-  if (quoted?.[1]) {
-    const caption = quoted[1].trim();
-    return caption.length > 80 ? `${caption.slice(0, 77)}...` : caption;
-  }
-  if (!text || /^instagram$/i.test(text) || /instagram photos/i.test(text) || /^photo by /i.test(text)) {
-    return "Post";
-  }
-  return text.length > 80 ? `${text.slice(0, 77)}...` : text;
-}
-
 async function saveInstagramPost(
   postUrl: string,
   imageUrl: string | null,
   title: string,
 ): Promise<string> {
-  const preview =
-    imageUrl && isHttpUrl(imageUrl) && !normalizeInstagramPostUrl(imageUrl) && imageUrl.length <= 7000
-      ? imageUrl
-      : null;
-  try {
-    await withFreshAccessToken((token) =>
-      createSavedItem(token, {
-        title: instagramPostTitle(title),
-        source_url: normalizeInstagramPostUrl(postUrl) || postUrl,
-        extracted_text: preview,
-        content_type_hint: "image",
-      }),
-    );
-  } catch (error) {
-    const already = alreadySavedMessage(error);
-    if (already) {
-      return already;
-    }
-    throw error;
-  }
-  return "Added to Contexo";
+  return saveInstagramPostItem(withFreshAccessToken, postUrl, imageUrl, title);
 }
 
 async function requestLastInstagramTarget(

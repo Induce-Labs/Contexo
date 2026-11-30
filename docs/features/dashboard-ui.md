@@ -13,6 +13,7 @@ Present Contexo’s authenticated web dashboard as a content library and connect
 - Clicking a saved item opens its original source URL (no in-app details panel)
 - Folder item grids show **3 equal cards per row** on large screens (wraps to the next row); image previews are CSS-scaled landscape tiles — **Download** saves/opens the original `source_url`
 - Sign out is available from the account avatar menu
+- Header theme toggle switches light/dark (see [dark-mode.md](./dark-mode.md))
 - Demo preview content seeds empty Categories/Links views until live API data is present
 
 ## High-level implementation
@@ -28,7 +29,8 @@ Present Contexo’s authenticated web dashboard as a content library and connect
 ## Architecture decisions
 
 - Visual language follows the attached mockups (black active states, soft pastels, notched cards) rather than the earlier green accent in `design.md`
-- Palette: page `#F6F4F3`, sidebar `#F7F5F4`, Links `#F5E4CD`, Images `#CEE0FA`, Texts `#E3E4EA`, PDFs `#E6E0FB`; Categories content sits on a white rounded panel
+- Palette (light): page `#F6F4F3`, sidebar `#F7F5F4`, Links `#F5E4CD`, Images `#CEE0FA`, Texts `#E3E4EA`, PDFs `#E6E0FB`; Categories content sits on a white rounded panel
+- Palette (dark): sidebar `#0A0A0A`, dashboard `#171717` (see [dark-mode.md](./dark-mode.md))
 - Live folder/item APIs still drive the workspace when authenticated data exists; mock content fills empty states so the UI matches the design
 
 ## API / schema / config
@@ -43,16 +45,16 @@ None new (Next.js, React, Tailwind 4, Geist).
 
 - Dashboard remains behind Neon Auth session middleware
 - Search field is presentational until search APIs ship; no client-side secret exposure
-- Theme / notifications controls are UI-only placeholders
+- Theme preference is client-only (`localStorage`); no secrets
 
 ## Known limitations
 
-- Dark mode toggle and notifications are visual placeholders
+- Notifications control remains a visual placeholder
 - Search command palette is not wired
 - Demo folder/item rows appear when the API returns no data
 
 ## Future improvements
 
 - Replace demo seeds with empty states once capture/sync populate real data
-- Wire search, theme preference, and notifications
+- Wire search and notifications
 - Refine mobile layout against design QA

@@ -36,7 +36,7 @@ export function CategoryViewToggle() {
           type="button"
           onClick={() => selectView(mode)}
           className={`rounded-full px-4 py-2 text-xs font-semibold capitalize transition-colors ${
-            view === mode ? "bg-[#E6E0FB] text-foreground" : "text-muted-strong hover:text-foreground"
+            view === mode ? "bg-accent text-[#111111]" : "text-muted-strong hover:text-foreground"
           }`}
           aria-pressed={view === mode}
         >

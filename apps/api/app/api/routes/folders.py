@@ -68,8 +68,8 @@ def list_folders(
             parent_folder_id=parent_folder_id,
             root_only=root_only,
         )
-        # Texts listing may create General + backfill orphan item refs.
-        if category_id == "texts":
+        # Texts/Images listing may create General + backfill orphan item refs.
+        if category_id in {"texts", "images"}:
             conn.commit()
     return ListFoldersResponse(items=[_to_folder(row) for row in rows])
 

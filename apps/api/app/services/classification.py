@@ -7,14 +7,7 @@ from dataclasses import dataclass
 from urllib.parse import urlparse
 
 
-LINK_SOURCE_SECTIONS = ("linkedin", "youtube", "x", "instagram", "websites", "others")
-CONTENT_TYPES = ("link", "image", "text", "pdf")
-CATEGORY_BY_CONTENT_TYPE = {
-    "link": "links",
-    "image": "images",
-    "text": "texts",
-    "pdf": "pdfs",
-}
+from app.services.taxonomy import CATEGORY_BY_CONTENT_TYPE, CONTENT_TYPES
 
 _IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".heic"}
 _PDF_EXTENSIONS = {".pdf"}

@@ -3,6 +3,7 @@
 | Doc | Description |
 |-----|-------------|
 | [architecture.md](./architecture.md) | Frontend / API / extension boundaries and request flow |
+| [architecture/category-modules.md](./architecture/category-modules.md) | Links / Images / Texts / PDFs module ownership and checklist |
 | [setup.md](./setup.md) | Local development setup |
 | [database-schema.md](./database-schema.md) | Phase 1 schema, indexes, deletion behaviour |
 | [features/foundation.md](./features/foundation.md) | Foundation scaffold feature notes |
@@ -14,6 +15,7 @@
 | [features/categories-folders.md](./features/categories-folders.md) | Categories, source sections, folders, uploads, organisation |
 | [features/extension-capture.md](./features/extension-capture.md) | Extension page/selection capture and save feedback |
 | [features/dashboard-ui.md](./features/dashboard-ui.md) | Dashboard shell, Categories cards, category-detail layout |
+| [features/dark-mode.md](./features/dark-mode.md) | Light/dark theme toggle, dark sidebar/dashboard colors |
 | [features/branding.md](./features/branding.md) | Logo, favicon, and extension icon pipeline |
 | [security-secrets.md](./security-secrets.md) | Secret inventory names, storage rules, rotation |
 

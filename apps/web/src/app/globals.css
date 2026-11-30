@@ -18,6 +18,24 @@
   --notch-fill: #ffffff;
 }
 
+.dark {
+  --background: #0a0a0a;
+  --foreground: #f5f5f5;
+  --sidebar: #0a0a0a;
+  --muted: #a3a3a3;
+  --muted-strong: #d4d4d4;
+  --border: #2a2a2a;
+  --surface: #0a0a0a;
+  --accent: #e6e0fb;
+  --accent-soft: #2a2640;
+  --card-links: #1a1a1a;
+  --card-images: #1a1a1a;
+  --card-texts: #1a1a1a;
+  --card-pdfs: #1a1a1a;
+  --folder: #1a1a1a;
+  --notch-fill: #0a0a0a;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -26,8 +44,8 @@
   --color-muted-strong: var(--muted-strong);
   --color-border: var(--border);
   --color-surface: var(--surface);
-  --color-accent: #e6e0fb;
-  --color-accent-soft: #f3effc;
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
   --color-card-links: var(--card-links);
   --color-card-images: var(--card-images);
   --color-card-texts: var(--card-texts);
@@ -44,7 +62,7 @@ body {
   font-family: var(--font-geist-sans), ui-sans-serif, sans-serif;
 }
 
-/* Smooth concave notch for category cards (reveals white panel behind) */
+/* Smooth concave notch for category cards (reveals panel behind) */
 .notch-corner {
   position: absolute;
   right: 0;

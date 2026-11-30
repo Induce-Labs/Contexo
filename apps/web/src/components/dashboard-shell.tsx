@@ -6,12 +6,12 @@ import { Sidebar } from "@/components/sidebar";
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex h-dvh min-h-0 flex-1 overflow-hidden bg-sidebar">
-      <div className="hidden h-full border-r border-border md:flex">
+    <div className="grid h-dvh min-h-0 grid-cols-1 overflow-hidden bg-sidebar md:grid-cols-[220px_minmax(0,1fr)]">
+      <div className="hidden h-full min-h-0 border-r border-border md:block">
         <Sidebar />
       </div>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+      <div className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-background">
         <MobileNav />
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pb-8 pt-5 md:px-8 md:pt-6">
           <DashboardHeader />

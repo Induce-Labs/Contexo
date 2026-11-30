@@ -33,10 +33,14 @@ Implement Phase 1 content-format categories, automatic classification, Links sou
 
 ## Locations
 
+- Taxonomy (TS source of truth): `packages/contracts/src/taxonomy.ts` (Python mirror: `apps/api/app/services/taxonomy.py`)
 - Classification: `apps/api/app/services/classification.py`
+- Category hooks / link dedup: `apps/api/app/services/{category_hooks,link_dedup}.py`
 - Items/folders services + routes: `apps/api/app/services/{items,folders}.py`, `apps/api/app/api/routes/{items,folders,categories}.py`
-- Web workspace UI: `apps/web/src/components/category-workspace.tsx`
+- Web workspace switch: `apps/web/src/components/category-workspace.tsx` → `components/categories/{links,images,texts,pdfs}/`
+- Item cards: `apps/web/src/components/items/` (`ItemCardRouter` + per-category folders)
 - Category detail page: `apps/web/src/app/(dashboard)/categories/[categoryId]/page.tsx`
+- Module ownership: [docs/architecture/category-modules.md](../architecture/category-modules.md)
 
 ## API endpoints
 

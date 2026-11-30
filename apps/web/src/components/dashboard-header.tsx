@@ -2,12 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { BellIcon, MoonIcon, SearchIcon } from "@/components/icons";
+import { BellIcon, MoonIcon, SearchIcon, SunIcon } from "@/components/icons";
 import { SignOutButton } from "@/components/sign-out-button";
+import { getActiveTheme, toggleTheme, type ThemeMode } from "@/lib/theme";
 
 export function DashboardHeader() {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [theme, setThemeState] = useState<ThemeMode>("light");
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setThemeState(getActiveTheme());
+  }, []);
 
   useEffect(() => {
     function onPointerDown(event: PointerEvent) {
@@ -19,6 +25,12 @@ export function DashboardHeader() {
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, []);
 
+  function onToggleTheme() {
+    setThemeState(toggleTheme());
+  }
+
+  const isDark = theme === "dark";
+
   return (
     <header className="flex items-center gap-4 px-2 pb-6 pt-1 md:px-0">
       <label className="relative flex min-w-0 flex-1 items-center">
@@ -28,20 +40,19 @@ export function DashboardHeader() {
         <input
           type="search"
           placeholder="Search or type a command"
-          className="h-12 w-full rounded-full border border-border bg-surface pl-11 pr-16 text-sm text-foreground outline-none placeholder:text-muted focus:border-foreground/20"
+          className="h-12 w-full rounded-full border border-border bg-surface pl-11 pr-4 text-sm text-foreground outline-none placeholder:text-muted focus:border-foreground/20"
         />
-        <kbd className="pointer-events-none absolute right-4 hidden rounded-md border border-border bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-muted sm:inline">
-          ⌘ F
-        </kbd>
       </label>
 
       <div className="flex shrink-0 items-center gap-2">
         <button
           type="button"
+          onClick={onToggleTheme}
           className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-surface text-foreground"
-          aria-label="Toggle theme"
+          aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+          aria-pressed={isDark}
         >
-          <MoonIcon className="h-4 w-4" />
+          {isDark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
         </button>
         <button
           type="button"
@@ -56,21 +67,15 @@ export function DashboardHeader() {
           <button
             type="button"
             onClick={() => setMenuOpen((open) => !open)}
-            className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border border-border bg-[#f0ebe3]"
+            className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border border-border bg-surface text-foreground"
             aria-label="Account menu"
             aria-expanded={menuOpen}
           >
             <svg viewBox="0 0 40 40" className="h-full w-full" aria-hidden>
-              <circle cx="20" cy="20" fill="#f0ebe3" r="20" />
+              <circle cx="20" cy="20" fill="#c4a484" r="20" opacity="0.35" />
               <circle cx="20" cy="15" fill="#c4a484" r="6" />
-              <path
-                d="M8 34c1.5-7 6-11 12-11s10.5 4 12 11"
-                fill="#1f1f1f"
-              />
-              <path
-                d="M12 14c1.5-3 4-5 8-5s6.5 2 8 5"
-                fill="#1a1a1a"
-              />
+              <path d="M8 34c1.5-7 6-11 12-11s10.5 4 12 11" fill="currentColor" />
+              <path d="M12 14c1.5-3 4-5 8-5s6.5 2 8 5" fill="currentColor" opacity="0.85" />
             </svg>
           </button>
           {menuOpen ? (

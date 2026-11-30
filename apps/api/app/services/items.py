@@ -9,7 +9,9 @@ import psycopg
 
 from app.core.authorization import require_owned_row
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError
+from app.services.category_hooks import on_item_created
 from app.services.classification import classify_saved_item
+from app.services.link_dedup import try_upgrade_or_conflict_existing_url_item
 
 
 def get_item_for_user(
@@ -105,82 +107,16 @@ def create_item_for_user(
         elif source_url:
             # Match only the same content type. An Instagram photo post is an image
             # item, so an existing Links row with the same URL is left unchanged.
-            cur.execute(
-                """
-                SELECT id, title, extracted_text, content_type
-                FROM saved_items
-                WHERE user_id = %s
-                  AND content_type = %s
-                  AND source_url = %s
-                LIMIT 1
-                """,
-                (user_id, classification.content_type, source_url),
+            upgraded = try_upgrade_or_conflict_existing_url_item(
+                cur,
+                user_id=user_id,
+                content_type=classification.content_type,
+                source_url=source_url,
+                title=title,
+                extracted_text=extracted_text,
             )
-            existing = cur.fetchone()
-            if existing:
-                incoming = (title or "").strip()
-                stored = (existing.get("title") or "").strip()
-                incoming_thumb = (extracted_text or "").strip()
-                stored_text = (existing.get("extracted_text") or "").strip()
-                stored_lower = stored.lower()
-                title_is_placeholder = (
-                    stored_lower
-                    in {
-                        "",
-                        "youtube",
-                        "youtube video",
-                        "youtube channel",
-                        "youtube playlist",
-                        "linkedin",
-                        "instagram",
-                        "link",
-                    }
-                    or stored_lower.startswith("http://")
-                    or stored_lower.startswith("https://")
-                )
-                title_is_real = bool(
-                    incoming
-                    and incoming.lower()
-                    not in {
-                        "youtube",
-                        "youtube video",
-                        "youtube channel",
-                        "youtube playlist",
-                        "linkedin",
-                        "instagram",
-                        "link",
-                    }
-                    and not incoming.lower().startswith("http")
-                )
-                replace_title = title_is_real and title_is_placeholder
-                replace_thumb = incoming_thumb.startswith("https://") and not stored_text.startswith(
-                    "https://"
-                )
-                if replace_title or replace_thumb:
-                    cur.execute(
-                        """
-                        UPDATE saved_items
-                        SET title = %s,
-                            extracted_text = %s,
-                            updated_at = now()
-                        WHERE id = %s AND user_id = %s
-                        RETURNING id, user_id, category_id, content_type, title, source_url,
-                                  source_domain, source_section, extracted_text, created_at, updated_at
-                        """,
-                        (
-                            incoming if replace_title else stored or incoming,
-                            incoming_thumb if replace_thumb else (stored_text or None),
-                            existing["id"],
-                            user_id,
-                        ),
-                    )
-                    updated = cur.fetchone()
-                    if updated:
-                        return dict(updated)
-                raise ConflictError(
-                    "This page is already saved in Contexo",
-                    details={"item_id": str(existing["id"])},
-                )
+            if upgraded is not None:
+                return upgraded
         cur.execute(
             """
             INSERT INTO saved_items (
@@ -206,23 +142,7 @@ def create_item_for_user(
         if not row:
             raise NotFoundError("Item was not created")
 
-    if classification.category_id == "texts":
-        # Late import avoids folders <-> items circular dependency.
-        from app.services.folders import add_text_item_to_general_folder
-
-        add_text_item_to_general_folder(
-            conn,
-            user_id=user_id,
-            item_id=row["id"],
-        )
-    elif classification.category_id == "images":
-        from app.services.folders import add_image_item_to_general_folder
-
-        add_image_item_to_general_folder(
-            conn,
-            user_id=user_id,
-            item_id=row["id"],
-        )
+    on_item_created(conn, user_id=user_id, item_row=dict(row))
     return row
 
 
