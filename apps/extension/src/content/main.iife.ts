@@ -15,7 +15,7 @@ import {
   isLinkedInHost,
   linkedInProfileSlug,
 } from "../shared/linkedin";
-import { isHttpUrl, readOpenGraphPreview } from "../shared/page-meta";
+import { isHttpUrl, readOpenGraphPreview, readPageTextExcerpt, readSiteIcon } from "../shared/page-meta";
 import {
   detectYouTubePageKind,
   isYouTubeHost,
@@ -1069,12 +1069,17 @@ function boot(): void {
       enricher = "og:fallback";
     }
 
+    const faviconUrl = readSiteIcon(document);
+    if (!pageText) {
+      pageText = readPageTextExcerpt(document);
+    }
     return {
       title: baseTitle,
       sourceUrl,
       selectedText: liveSelection || lastSelectedText,
       enrichedTitle: enrichedTitle || null,
       previewImageUrl: previewImageUrl && isHttpUrl(previewImageUrl) ? previewImageUrl : null,
+      faviconUrl,
       pageText,
       enricher,
     };

@@ -9,6 +9,8 @@ export type PageCapturePayload = {
   enrichedTitle?: string | null;
   /** Preview / avatar / cover image URL (http(s) only). */
   previewImageUrl?: string | null;
+  /** Site favicon / apple-touch-icon (http(s) only). Used when a page has no preview image. */
+  faviconUrl?: string | null;
   /** Tweet / status body when capturing an X status page. */
   pageText?: string | null;
   /** Detected enricher used by the content script (for logging). */

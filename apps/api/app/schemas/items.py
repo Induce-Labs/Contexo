@@ -25,11 +25,27 @@ class SearchResponse(BaseModel):
     items: list[ItemResponse]
 
 
+class UpdateItemTitleRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=500)
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def clean_title(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("Title cannot be empty.")
+        return cleaned
+
+
 class CreateItemRequest(BaseModel):
     title: str | None = Field(default=None, max_length=500)
     # Instagram CDN file URLs are often longer than a normal page URL.
     source_url: str | None = Field(default=None, max_length=65536)
     extracted_text: str | None = None
+    # Page, PDF, or file text for search. Preview image URLs stay in extracted_text.
+    indexed_text: str | None = None
     mime_type: str | None = Field(default=None, max_length=255)
     content_type_hint: str | None = Field(default=None, max_length=32)
     has_selected_text: bool = False
@@ -43,3 +59,13 @@ class CreateItemRequest(BaseModel):
                 return f"{cleaned[:497]}..."
             return cleaned
         return value
+
+    @field_validator("indexed_text", mode="before")
+    @classmethod
+    def cap_indexed_text(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        cleaned = " ".join(value.split()).replace("\x00", "")
+        if not cleaned:
+            return None
+        return cleaned[:20000]

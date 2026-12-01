@@ -21,8 +21,10 @@ export function InstagramProfileCard({
   const stored = getLinkThumbnail(item);
   // Saved header photo wins. The public-page lookup is only a fill-in when nothing was stored.
   const photo = stored || enrichedPhoto || null;
-  const savedHandle = item.title?.trim().match(/^@([A-Za-z0-9._]{1,30})$/)?.[1];
-  const username = `@${savedHandle || igHandle}`;
+  const savedTitle = item.title?.trim() ?? "";
+  const savedHandle = savedTitle.match(/^@([A-Za-z0-9._]{1,30})$/)?.[1];
+  const automatic = `@${savedHandle || igHandle}`;
+  const username = savedTitle && savedTitle !== automatic ? savedTitle : automatic;
   return (
     <li className="min-w-0">
       <button

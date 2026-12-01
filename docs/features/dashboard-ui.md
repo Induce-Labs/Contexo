@@ -12,7 +12,7 @@ Present Contexo’s authenticated web dashboard as a content library and connect
 - Category detail: Back + breadcrumbs, Grid/List toggle, Folders panel (Links shows LinkedIn/YouTube/X/Instagram/Websites/Others as system folders)
 - Clicking a saved item opens its original source URL (no in-app details panel)
 - Folder item grids show **3 equal cards per row** on large screens (wraps to the next row); image previews are CSS-scaled landscape tiles — **Download** saves/opens the original `source_url`
-- Sign out is available from the account avatar menu
+- The header **My profile** control shows the signed-in name and email, plus sign out.
 - Header theme toggle switches light/dark (see [dark-mode.md](./dark-mode.md))
 - Demo preview content seeds empty Categories/Links views until live API data is present
 
@@ -44,13 +44,13 @@ None new (Next.js, React, Tailwind 4, Geist).
 ## Security notes
 
 - Dashboard remains behind Neon Auth session middleware
-- Search field is presentational until search APIs ship; no client-side secret exposure
+- Header search submits to `/search` and calls the owner-scoped search API. See [search.md](./search.md).
 - Theme preference is client-only (`localStorage`); no secrets
 
 ## Known limitations
 
 - Notifications control remains a visual placeholder
-- Search command palette is not wired
+- Search is keyword full-text search, not a command palette
 - Demo folder/item rows appear when the API returns no data
 
 ## Future improvements

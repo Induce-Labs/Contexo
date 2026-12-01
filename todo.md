@@ -193,21 +193,24 @@ is completed.
 -   [x] Clicking a saved item opens its original source URL.
 -   [x] Do not build an in-app item preview/details panel in this phase.
 -   [x] Ensure saved item links open safely and consistently.
+-   [x] Remove a saved item, and remove a custom folder without deleting the items in it.
+-   [x] Rename a saved item.
+-   [x] Select all items in a folder, then adjust that selection and remove the chosen items together.
 
 ## 9. Search and indexing
 
--   [ ] Implement search across item titles.
--   [ ] Implement search across source names and websites.
--   [ ] Extract and index text from saved webpages where available.
--   [ ] Extract and index PDF text where supported.
--   [ ] Index saved text snippets.
--   [ ] Include uploaded files in search where text extraction is
+-   [x] Implement search across item titles.
+-   [x] Implement search across source names and websites.
+-   [x] Extract and index text from saved webpages where available.
+-   [x] Extract and index PDF text where supported.
+-   [x] Index saved text snippets.
+-   [x] Include uploaded files in search where text extraction is
     supported.
--   [ ] Include synced content from connected providers where access and
+-   [x] Include synced content from connected providers where access and
     indexing are supported.
--   [ ] Restrict all search results to the user's authorised content.
--   [ ] Re-index content when it is updated.
--   [ ] Handle indexing delay and failures without losing the saved
+-   [x] Restrict all search results to the user's authorised content.
+-   [x] Re-index content when it is updated.
+-   [x] Handle indexing delay and failures without losing the saved
     item.
 
 ## 10. Connected apps and sync
@@ -280,17 +283,17 @@ limits, and retryable sync failures.
 
 ## 15. Database, authentication, and authorization foundation
 
-- [ ] Use **Neon PostgreSQL (Lakebase Postgres)** as the Contexo V1 database.
-- [ ] Use **Neon Auth (Managed Better Auth)** as the authentication provider.
-- [ ] Use **Neon Object Storage** for uploaded and captured assets, after confirming project-region availability.
-- [ ] Use **PostgreSQL full-text search** for V1 search.
-- [ ] Define user ownership fields and relationships using Neon Auth's documented user ID type (do not assume UUID).
-- [ ] Enforce FastAPI server-side authorization on every protected resource/API operation.
+- [x] Use **Neon PostgreSQL (Lakebase Postgres)** as the Contexo V1 database.
+- [x] Use **Neon Auth (Managed Better Auth)** as the authentication provider.
+- [x] Use **Neon Object Storage** for uploaded and captured assets, after confirming project-region availability.
+- [x] Use **PostgreSQL full-text search** for V1 search.
+- [x] Define user ownership fields and relationships using Neon Auth's documented user ID type (do not assume UUID).
+- [x] Enforce FastAPI server-side authorization on every protected resource/API operation.
 - [ ] Use RLS only as additional protection after defining a valid connection-role and per-request identity strategy; test that privileged connections cannot bypass the intended policies.
-- [ ] Keep Neon database, auth, Google OAuth client secret, and object-storage credentials server-side only; never include them in the web app bundle, browser extension bundle, or client-visible configuration.
+- [x] Keep Neon database, auth, Google OAuth client secret, and object-storage credentials server-side only; never include them in the web app bundle, browser extension bundle, or client-visible configuration.
 - [ ] Store connected-provider OAuth credentials/tokens securely on the server and redact them from logs and error reporting.
-- [ ] Test FastAPI authorization and cross-user access attempts; test RLS policies separately only if RLS is enabled.
-- [ ] Document the ownership and access-control model.
+- [x] Test FastAPI authorization and cross-user access attempts; test RLS policies separately only if RLS is enabled.
+- [x] Document the ownership and access-control model.
 
 ## Neon documentation references
 

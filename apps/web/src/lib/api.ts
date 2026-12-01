@@ -101,6 +101,18 @@ export async function apiPost<T>(
   return apiRequest<T>(path, { ...opts, method: "POST", body });
 }
 
+export async function apiPatch<T>(
+  path: string,
+  body: unknown,
+  opts?: { accessToken?: string },
+): Promise<T> {
+  return apiRequest<T>(path, { ...opts, method: "PATCH", body });
+}
+
+export async function apiDelete(path: string, opts?: { accessToken?: string }): Promise<void> {
+  await apiRequest<void>(path, { ...opts, method: "DELETE" });
+}
+
 export type HealthResponse = {
   status: string;
   service: string;
@@ -211,6 +223,32 @@ export function moveItemToFolder(
   payload: { item_id: string; from_folder_id?: string | null },
 ): Promise<void> {
   return apiPost<void>(`/folders/${folderId}/move-item`, payload, { accessToken });
+}
+
+export function deleteSavedItem(accessToken: string, itemId: string): Promise<void> {
+  return apiDelete(`/items/${itemId}`, { accessToken });
+}
+
+export function searchSavedItems(
+  accessToken: string,
+  query: string,
+): Promise<{ query: string; items: ItemResponse[] }> {
+  const params = new URLSearchParams({ q: query });
+  return apiGet<{ query: string; items: ItemResponse[] }>(`/search?${params.toString()}`, {
+    accessToken,
+  });
+}
+
+export function renameSavedItem(
+  accessToken: string,
+  itemId: string,
+  title: string,
+): Promise<ItemResponse> {
+  return apiPatch<ItemResponse>(`/items/${itemId}`, { title }, { accessToken });
+}
+
+export function deleteFolder(accessToken: string, folderId: string): Promise<void> {
+  return apiDelete(`/folders/${folderId}`, { accessToken });
 }
 
 export function uploadIntoFolder(

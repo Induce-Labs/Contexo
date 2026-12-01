@@ -2,10 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { DeleteControl } from "@/components/items/DeleteControl";
+import { RenameControl } from "@/components/items/RenameControl";
 import { ItemCardRouter } from "@/components/items/ItemCardRouter";
 import { imageDownloadUrl, filenameFromUrl } from "@/components/items/images/ImageCard";
 import { useLinkEnrichers } from "@/components/items/links/hooks/useLinkEnrichers";
 import {
+  deleteSavedItem,
+  renameSavedItem,
   fetchCategoryItems,
   fetchFolder,
   fetchFolderItems,
@@ -57,6 +61,11 @@ export function FolderContents({
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(true);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [choosing, setChoosing] = useState(false);
+  const [removingSelected, setRemovingSelected] = useState(false);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
 
   const onEnricherError = useCallback((message: string) => {
     setStatus(message);
@@ -79,6 +88,8 @@ export function FolderContents({
     async function load() {
       setBusy(true);
       setStatus("");
+      setChoosing(false);
+      setSelectedIds(new Set());
       try {
         const accessToken = await getAccessJwt();
         if (mode === "folder") {
@@ -121,12 +132,127 @@ export function FolderContents({
     };
   }, [mode, categoryId, folderId, sourceId, initialName]);
 
+  const selectedCount = items.filter((item) => selectedIds.has(item.id)).length;
+  const allSelected = items.length > 0 && selectedCount === items.length;
+  const selectionBusy = removingSelected || deletingId !== null;
+
+  function toggleSelected(itemId: string) {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(itemId)) {
+        next.delete(itemId);
+      } else {
+        next.add(itemId);
+      }
+      if (next.size === 0) {
+        setChoosing(false);
+      }
+      return next;
+    });
+  }
+
+  function toggleSelectAll() {
+    if (choosing && allSelected) {
+      setSelectedIds(new Set());
+      setChoosing(false);
+      return;
+    }
+    setChoosing(true);
+    setSelectedIds(new Set(items.map((item) => item.id)));
+  }
+
   function openItem(item: ItemResponse) {
     if (!item.source_url) {
       setStatus("This item has no source URL to open.");
       return;
     }
     window.open(item.source_url, "_blank", "noopener,noreferrer");
+  }
+
+  async function onDeleteItem(item: ItemResponse) {
+    const label = item.title?.trim() || "this item";
+    if (!window.confirm(`Remove “${label}” from Contexo? This deletes the saved item.`)) {
+      return;
+    }
+    setDeletingId(item.id);
+    setStatus("");
+    try {
+      const accessToken = await getAccessJwt();
+      await deleteSavedItem(accessToken, item.id);
+      setItems((current) => current.filter((entry) => entry.id !== item.id));
+      setSelectedIds((current) => {
+        if (!current.has(item.id)) {
+          return current;
+        }
+        const next = new Set(current);
+        next.delete(item.id);
+        return next;
+      });
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not delete this item.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  async function onRenameItem(item: ItemResponse, title: string) {
+    setRenamingId(item.id);
+    setStatus("");
+    try {
+      const accessToken = await getAccessJwt();
+      const updated = await renameSavedItem(accessToken, item.id, title);
+      setItems((current) => current.map((entry) => (entry.id === item.id ? updated : entry)));
+    } finally {
+      setRenamingId(null);
+    }
+  }
+
+  async function onRemoveSelected() {
+    const chosen = items.filter((item) => selectedIds.has(item.id));
+    if (chosen.length === 0) {
+      return;
+    }
+    const noun = chosen.length === 1 ? "this saved item" : `${chosen.length} saved items`;
+    if (!window.confirm(`Remove ${noun} from Contexo? This deletes them.`)) {
+      return;
+    }
+    setRemovingSelected(true);
+    setStatus("");
+    const removed = new Set<string>();
+    const failures: string[] = [];
+    try {
+      const accessToken = await getAccessJwt();
+      for (const item of chosen) {
+        const label = item.title?.trim() || item.id;
+        try {
+          await deleteSavedItem(accessToken, item.id);
+          removed.add(item.id);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "delete failed";
+          failures.push(`${label}: ${message}`);
+        }
+      }
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not remove the selected items.");
+      return;
+    } finally {
+      if (removed.size > 0) {
+        setItems((current) => current.filter((entry) => !removed.has(entry.id)));
+        setSelectedIds((current) => {
+          const next = new Set(current);
+          for (const id of removed) {
+            next.delete(id);
+          }
+          return next;
+        });
+      }
+      setRemovingSelected(false);
+    }
+    if (failures.length > 0) {
+      setStatus(
+        `Removed ${removed.size} of ${chosen.length}. ${failures.length} failed: ${failures.join("; ")}`,
+      );
+    }
   }
 
   async function onDownloadImage(item: ItemResponse) {
@@ -154,10 +280,44 @@ export function FolderContents({
 
   return (
     <section className="rounded-[24px] border border-border bg-surface p-6 shadow-[0_8px_30px_rgba(0,0,0,0.03)]">
-      <h2 className="text-lg font-semibold tracking-tight text-foreground">{folderName}</h2>
-      <p className="mt-1 text-sm text-muted">
-        {busy ? "…" : `${items.length} ${items.length === 1 ? "item" : "items"}`}
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold tracking-tight text-foreground">{folderName}</h2>
+          <p className="mt-1 text-sm text-muted">
+            {busy ? "…" : `${items.length} ${items.length === 1 ? "item" : "items"}`}
+            {!busy && selectedCount > 0 ? ` · ${selectedCount} selected` : ""}
+          </p>
+        </div>
+        {!busy && items.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex h-9 cursor-pointer items-center gap-2 rounded-full border border-border bg-surface px-3 text-sm font-medium text-foreground">
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-foreground"
+                checked={allSelected}
+                ref={(node) => {
+                  if (node) {
+                    node.indeterminate = selectedCount > 0 && !allSelected;
+                  }
+                }}
+                disabled={selectionBusy}
+                onChange={toggleSelectAll}
+              />
+              Select all
+            </label>
+            {selectedCount > 0 ? (
+              <button
+                type="button"
+                disabled={selectionBusy}
+                onClick={() => void onRemoveSelected()}
+                className="h-9 rounded-full border border-border bg-surface px-3 text-sm font-semibold text-foreground hover:border-foreground/30 disabled:opacity-60"
+              >
+                {removingSelected ? "Removing…" : `Remove ${selectedCount}`}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
 
       {busy ? <p className="mt-5 text-sm text-muted">Loading…</p> : null}
       {status ? (
@@ -171,10 +331,34 @@ export function FolderContents({
       ) : null}
 
       {!busy && items.length > 0 ? (
-        <ul className="mt-5 grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-5 grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {items.map((item) => (
+            <div key={item.id} className="min-w-0">
+            <div className="mb-2 flex min-w-0 items-start justify-between gap-2">
+            {choosing ? (
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-muted-strong">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-foreground"
+                  checked={selectedIds.has(item.id)}
+                  disabled={selectionBusy}
+                  aria-label={`Select ${item.title?.trim() || "item"}`}
+                  onChange={() => toggleSelected(item.id)}
+                />
+                {selectedIds.has(item.id) ? "Selected" : "Select"}
+              </label>
+            ) : (
+              <span />
+            )}
+            <RenameControl
+              itemId={item.id}
+              currentName={item.title?.trim() || ""}
+              disabled={selectionBusy || renamingId === item.id}
+              onRename={(title) => onRenameItem(item, title)}
+            />
+            </div>
+            <div className={`relative rounded-xl ${selectedIds.has(item.id) ? "ring-2 ring-foreground" : ""}`}>
             <ItemCardRouter
-              key={item.id}
               item={item}
               onOpen={openItem}
               enrichment={{
@@ -190,8 +374,15 @@ export function FolderContents({
                 onDownloadImage: (next) => void onDownloadImage(next),
               }}
             />
+            <DeleteControl
+              label={`Remove ${item.title?.trim() || "item"}`}
+              disabled={deletingId === item.id || removingSelected}
+              onDelete={() => void onDeleteItem(item)}
+            />
+            </div>
+            </div>
           ))}
-        </ul>
+        </div>
       ) : null}
     </section>
   );

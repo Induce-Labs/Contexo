@@ -32,6 +32,7 @@ export default function SignUpPage() {
             type="text"
             required
             autoComplete="name"
+            suppressHydrationWarning
             className="rounded-md border border-border bg-surface px-3 py-2 text-foreground outline-none focus:border-accent"
           />
         </label>
@@ -42,6 +43,7 @@ export default function SignUpPage() {
             type="email"
             required
             autoComplete="email"
+            suppressHydrationWarning
             className="rounded-md border border-border bg-surface px-3 py-2 text-foreground outline-none focus:border-accent"
           />
         </label>
@@ -53,6 +55,7 @@ export default function SignUpPage() {
             required
             minLength={8}
             autoComplete="new-password"
+            suppressHydrationWarning
             className="rounded-md border border-border bg-surface px-3 py-2 text-foreground outline-none focus:border-accent"
           />
         </label>
@@ -66,6 +69,7 @@ export default function SignUpPage() {
         <button
           type="submit"
           disabled={isPending}
+          suppressHydrationWarning
           className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white disabled:opacity-60"
         >
           {isPending ? "Creating account…" : "Create account"}

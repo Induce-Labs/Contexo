@@ -8,7 +8,13 @@ from fastapi import APIRouter, Depends, Query
 
 from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.db import get_connection
-from app.schemas.items import CreateItemRequest, ItemResponse, ListItemsResponse, SearchResponse
+from app.schemas.items import (
+    CreateItemRequest,
+    ItemResponse,
+    ListItemsResponse,
+    SearchResponse,
+    UpdateItemTitleRequest,
+)
 from app.services import items as items_service
 
 router = APIRouter(tags=["items"])
@@ -61,6 +67,7 @@ def create_item(
             title=payload.title,
             source_url=payload.source_url,
             extracted_text=payload.extracted_text,
+            indexed_text=payload.indexed_text,
             mime_type=payload.mime_type,
             content_type_hint=payload.content_type_hint,
             has_selected_text=payload.has_selected_text,
@@ -76,6 +83,23 @@ def get_item(
 ) -> ItemResponse:
     with get_connection() as conn:
         row = items_service.get_item_for_user(conn, item_id=item_id, user_id=user.user_id)
+    return _to_item(row)
+
+
+@router.patch("/items/{item_id}", response_model=ItemResponse)
+def update_item_title(
+    item_id: UUID,
+    payload: UpdateItemTitleRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> ItemResponse:
+    with get_connection() as conn:
+        row = items_service.update_item_title_for_user(
+            conn,
+            item_id=item_id,
+            user_id=user.user_id,
+            title=payload.title,
+        )
+        conn.commit()
     return _to_item(row)
 
 

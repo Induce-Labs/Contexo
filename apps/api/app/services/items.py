@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
 from app.core.authorization import require_owned_row
-from app.core.errors import ConflictError, ForbiddenError, NotFoundError
+from app.core.errors import AppError, ConflictError, ForbiddenError, NotFoundError
 from app.services.category_hooks import on_item_created
 from app.services.classification import classify_saved_item
 from app.services.link_dedup import try_upgrade_or_conflict_existing_url_item
@@ -67,6 +68,30 @@ def list_items_for_user(
         return list(cur.fetchall())
 
 
+def _clean_indexed_text(value: str | None) -> str | None:
+    if not value:
+        return None
+    cleaned = " ".join(value.split()).replace("\x00", "")
+    if not cleaned:
+        return None
+    return cleaned[:20000]
+
+
+def _index_metadata(content_type: str, indexed_text: str | None) -> str:
+    """Indexing is synchronous. A missing PDF body does not block the save."""
+    if content_type == "pdf" and not indexed_text:
+        return json.dumps(
+            {
+                "index_status": "partial",
+                "index_error": (
+                    "PDF body text was not provided, so only the title and source are searchable. "
+                    "The saved item was kept."
+                ),
+            }
+        )
+    return json.dumps({"index_status": "ready", "index_error": None})
+
+
 def create_item_for_user(
     conn: psycopg.Connection,
     *,
@@ -74,6 +99,7 @@ def create_item_for_user(
     title: str | None,
     source_url: str | None,
     extracted_text: str | None = None,
+    indexed_text: str | None = None,
     mime_type: str | None = None,
     content_type_hint: str | None = None,
     has_selected_text: bool = False,
@@ -84,6 +110,7 @@ def create_item_for_user(
         content_type_hint=content_type_hint,
         has_selected_text=has_selected_text or bool(extracted_text and not source_url),
     )
+    indexed_text = _clean_indexed_text(indexed_text)
     with conn.cursor() as cur:
         if classification.content_type == "text" and extracted_text:
             cur.execute(
@@ -116,14 +143,31 @@ def create_item_for_user(
                 extracted_text=extracted_text,
             )
             if upgraded is not None:
+                if indexed_text:
+                    cur.execute(
+                        """
+                        UPDATE saved_items
+                        SET indexed_text = %s,
+                            metadata = metadata || %s::jsonb,
+                            updated_at = now()
+                        WHERE id = %s AND user_id = %s
+                          AND coalesce(indexed_text, '') = ''
+                        """,
+                        (
+                            indexed_text,
+                            _index_metadata(classification.content_type, indexed_text),
+                            upgraded["id"],
+                            user_id,
+                        ),
+                    )
                 return upgraded
         cur.execute(
             """
             INSERT INTO saved_items (
                 user_id, category_id, content_type, title, source_url,
-                source_domain, source_section, extracted_text
+                source_domain, source_section, extracted_text, indexed_text, metadata
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
             RETURNING id, user_id, category_id, content_type, title, source_url,
                       source_domain, source_section, extracted_text, created_at, updated_at
             """,
@@ -136,6 +180,8 @@ def create_item_for_user(
                 classification.source_domain,
                 classification.source_section,
                 extracted_text,
+                indexed_text,
+                _index_metadata(classification.content_type, indexed_text),
             ),
         )
         row = cur.fetchone()
@@ -143,6 +189,37 @@ def create_item_for_user(
             raise NotFoundError("Item was not created")
 
     on_item_created(conn, user_id=user_id, item_row=dict(row))
+    return row
+
+
+def update_item_title_for_user(
+    conn: psycopg.Connection,
+    *,
+    item_id: UUID,
+    user_id: str,
+    title: str,
+) -> dict[str, Any]:
+    """Rename a saved item. Ownership is required; search_vector updates from title."""
+    get_item_for_user(conn, item_id=item_id, user_id=user_id)
+    cleaned = " ".join(title.split())
+    if not cleaned:
+        raise AppError("Title cannot be empty", code="invalid_title", status_code=422)
+    if len(cleaned) > 500:
+        raise AppError("Title must be 500 characters or fewer", code="invalid_title", status_code=422)
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE saved_items
+            SET title = %s, updated_at = now()
+            WHERE id = %s AND user_id = %s
+            RETURNING id, user_id, category_id, content_type, title, source_url,
+                      source_domain, source_section, extracted_text, created_at, updated_at
+            """,
+            (cleaned, item_id, user_id),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise ForbiddenError("You do not have access to this item")
     return row
 
 
@@ -159,6 +236,11 @@ def delete_item_for_user(
             raise ForbiddenError("You do not have access to this item")
 
 
+def _like_pattern(query: str) -> str:
+    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 def search_items_for_user(
     conn: psycopg.Connection,
     *,
@@ -167,23 +249,43 @@ def search_items_for_user(
     limit: int,
     offset: int,
 ) -> list[dict[str, Any]]:
-    if not query.strip():
-        raise NotFoundError("Search query is required")
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT id, user_id, category_id, content_type, title, source_url,
-                   source_domain, source_section, extracted_text, created_at, updated_at,
-                   ts_rank(search_vector, plainto_tsquery('english', %s)) AS rank
-            FROM saved_items
-            WHERE user_id = %s
-              AND search_vector @@ plainto_tsquery('english', %s)
-            ORDER BY rank DESC, created_at DESC
-            LIMIT %s OFFSET %s
-            """,
-            (query, user_id, query, limit, offset),
-        )
-        return list(cur.fetchall())
+    """Owner-scoped full-text search. Every saved item is eligible, including future synced rows."""
+    cleaned = " ".join(query.split())
+    if not cleaned:
+        raise AppError("Search query is required", code="invalid_query", status_code=422)
+    pattern = _like_pattern(cleaned)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, user_id, category_id, content_type, title, source_url,
+                       source_domain, source_section, extracted_text, created_at, updated_at,
+                       ts_rank(
+                           search_vector,
+                           websearch_to_tsquery('english', %s)
+                       ) AS rank
+                FROM saved_items
+                WHERE user_id = %s
+                  AND (
+                    search_vector @@ websearch_to_tsquery('english', %s)
+                    OR search_vector @@ plainto_tsquery('simple', %s)
+                    OR source_domain ILIKE %s ESCAPE '\\'
+                    OR coalesce(title, '') ILIKE %s ESCAPE '\\'
+                    OR coalesce(source_section, '') ILIKE %s ESCAPE '\\'
+                  )
+                ORDER BY rank DESC, created_at DESC
+                LIMIT %s OFFSET %s
+                """,
+                (cleaned, user_id, cleaned, cleaned, pattern, pattern, pattern, limit, offset),
+            )
+            return list(cur.fetchall())
+    except psycopg.Error as exc:
+        raise AppError(
+            f"Search query could not be parsed: {exc}",
+            code="invalid_query",
+            status_code=422,
+            details={"query": cleaned},
+        ) from exc
 
 
 def count_items_by_category(

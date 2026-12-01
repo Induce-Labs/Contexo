@@ -15,6 +15,7 @@
 | [features/categories-folders.md](./features/categories-folders.md) | Categories, source sections, folders, uploads, organisation |
 | [features/extension-capture.md](./features/extension-capture.md) | Extension page/selection capture and save feedback |
 | [features/dashboard-ui.md](./features/dashboard-ui.md) | Dashboard shell, Categories cards, category-detail layout |
+| [features/search.md](./features/search.md) | Full-text search across the signed-in user's saved items |
 | [features/dark-mode.md](./features/dark-mode.md) | Light/dark theme toggle, dark sidebar/dashboard colors |
 | [features/branding.md](./features/branding.md) | Logo, favicon, and extension icon pipeline |
 | [security-secrets.md](./security-secrets.md) | Secret inventory names, storage rules, rotation |

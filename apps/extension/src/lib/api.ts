@@ -95,6 +95,7 @@ export async function createSavedItem(
     title?: string | null;
     source_url?: string | null;
     extracted_text?: string | null;
+    indexed_text?: string | null;
     mime_type?: string | null;
     content_type_hint?: string | null;
     has_selected_text?: boolean;

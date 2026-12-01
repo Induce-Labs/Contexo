@@ -290,13 +290,52 @@ function readPageCaptureFromPage(): PageCapturePayload {
       previewImageUrl = null;
     }
   }
+  let faviconUrl: string | null = null;
+  let bestScore = -1;
+  for (const el of Array.from(document.querySelectorAll("link[rel][href]"))) {
+    const rel = (el.getAttribute("rel") || "").toLowerCase();
+    if (rel.includes("mask-icon")) continue;
+    const tokens = rel.split(/\s+/);
+    if (
+      !tokens.includes("icon") &&
+      !tokens.includes("apple-touch-icon") &&
+      !tokens.includes("apple-touch-icon-precomposed")
+    ) {
+      continue;
+    }
+    const href = el.getAttribute("href")?.trim();
+    if (!href) continue;
+    let absolute: string;
+    try {
+      absolute = new URL(href, window.location.href).toString();
+    } catch {
+      continue;
+    }
+    if (!absolute.startsWith("http://") && !absolute.startsWith("https://")) continue;
+    const sizes = el.getAttribute("sizes") || "";
+    const parsed = sizes
+      .split(/\s+/)
+      .map((part) => Number.parseInt(part, 10))
+      .filter((size) => Number.isFinite(size) && size > 0);
+    let score = parsed.length > 0 ? Math.max(...parsed) : 0;
+    if (rel.includes("apple-touch-icon")) score += 180;
+    const type = (el.getAttribute("type") || "").toLowerCase();
+    if (type.includes("svg") || absolute.toLowerCase().endsWith(".svg")) score += 1000;
+    if (score > bestScore) {
+      bestScore = score;
+      faviconUrl = absolute;
+    }
+  }
+  const rawPageText = document.body?.innerText ?? "";
+  const pageText = rawPageText.replace(/\s+/g, " ").trim();
   return {
     title: document.title || window.location.href,
     sourceUrl: window.location.href,
     selectedText: liveSelection || w.__contexoLastSelection || "",
     enrichedTitle: ogTitle,
     previewImageUrl,
-    pageText: null,
+    faviconUrl,
+    pageText: pageText.length >= 20 ? pageText.slice(0, 8000) : null,
     enricher: "og:scripting-fallback",
   };
 }
@@ -537,13 +576,17 @@ async function savePageFromTab(tabId: number, sourceUrlOverride?: string): Promi
 
   const title = bestPageTitle(page);
   const preview =
-    page.previewImageUrl && isHttpUrl(page.previewImageUrl) ? page.previewImageUrl : undefined;
+    page.previewImageUrl && isHttpUrl(page.previewImageUrl)
+      ? page.previewImageUrl
+      : page.faviconUrl && isHttpUrl(page.faviconUrl)
+        ? page.faviconUrl
+        : undefined;
   logEnrichment({
     enricher: page.enricher || "generic",
     sourceUrl,
     hasPreview: Boolean(preview),
   });
-  return saveLinkUrl(sourceUrl, title, preview);
+  return saveLinkUrl(sourceUrl, title, preview, page.pageText ?? undefined);
 }
 
 async function saveSelectionText(
@@ -579,8 +622,13 @@ async function saveTweetText(sourceUrl: string, extractedText: string, title?: s
   return saveTweetTextItem(withFreshAccessToken, sourceUrl, extractedText, title);
 }
 
-async function saveLinkUrl(sourceUrl: string, title?: string, avatarUrl?: string): Promise<string> {
-  return saveLinkUrlItem(withFreshAccessToken, sourceUrl, title, avatarUrl);
+async function saveLinkUrl(
+  sourceUrl: string,
+  title?: string,
+  avatarUrl?: string,
+  indexedText?: string,
+): Promise<string> {
+  return saveLinkUrlItem(withFreshAccessToken, sourceUrl, title, avatarUrl, indexedText);
 }
 
 function youtubeTitleFromTab(tabTitle?: string): string | null {

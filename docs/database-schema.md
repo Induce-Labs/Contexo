@@ -61,8 +61,9 @@ Canonical saved content (extension captures, uploads, synced items).
 - `source_url TEXT`
 - `source_domain TEXT`
 - `source_section TEXT` (Links: `linkedin`, `youtube`, `x`, `instagram`, `websites`, `others`)
-- `extracted_text TEXT` (search/index source material)
-- `search_vector tsvector` generated from title + extracted_text
+- `extracted_text TEXT` (preview URL, or the saved text snippet)
+- `indexed_text TEXT` (page or PDF body text for search; optional)
+- `search_vector tsvector` generated from title, source domain, source section, indexed text, and non-URL extracted text
 - `metadata JSONB NOT NULL DEFAULT '{}'`
 - `created_at`, `updated_at TIMESTAMPTZ`
 

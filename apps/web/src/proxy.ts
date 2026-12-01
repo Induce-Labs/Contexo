@@ -12,5 +12,7 @@ export const config = {
     "/recents/:path*",
     "/connections",
     "/connections/:path*",
+    "/search",
+    "/search/:path*",
   ],
 };

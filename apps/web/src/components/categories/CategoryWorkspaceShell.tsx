@@ -10,8 +10,10 @@ import {
   type ViewMode,
 } from "@/components/category-view-toggle";
 import { PlusIcon } from "@/components/icons";
+import { DeleteControl } from "@/components/items/DeleteControl";
 import {
   createFolder,
+  deleteFolder,
   fetchCategoryFolders,
   fetchLinkSourceSections,
   type FolderResponse,
@@ -53,6 +55,7 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
   const [parentFolderId, setParentFolderId] = useState<string>("");
   const [status, setStatus] = useState<string>("");
   const [busy, setBusy] = useState(false);
+  const [deletingFolderId, setDeletingFolderId] = useState<string | null>(null);
   const [apiReady, setApiReady] = useState(false);
 
   useEffect(() => {
@@ -130,6 +133,27 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
     setParentFolderId("");
   }
 
+  async function onDeleteFolder(folder: DisplayFolder) {
+    if (folder.kind !== "user" || !token) return;
+    if (
+      !window.confirm(
+        `Delete the folder “${folder.name}”? Saved items stay in Contexo. Only this folder is removed.`,
+      )
+    ) {
+      return;
+    }
+    setDeletingFolderId(folder.id);
+    setStatus("");
+    try {
+      await deleteFolder(token, folder.id);
+      await refresh(token);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not delete folder");
+    } finally {
+      setDeletingFolderId(null);
+    }
+  }
+
   async function onCreateFolder() {
     if (!token || !folderName.trim()) return;
     setBusy(true);
@@ -187,18 +211,26 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
                   ? `/categories/${categoryId}/sources/${folder.id}`
                   : `/categories/${categoryId}/folders/${folder.id}`;
               return (
-                <Link
-                  key={`${folder.kind}-${folder.id}`}
-                  href={href}
-                  className="rounded-[20px] border border-border px-5 py-4 text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
-                >
-                  <FolderGlyph tone={tone} />
-                  <p className="text-sm font-semibold text-foreground">{folder.name}</p>
-                  <p className="mt-1 text-xs text-muted">
-                    {folder.itemCount} {folder.itemCount === 1 ? "item" : "items"}
-                    {folder.kind === "source" ? " · system" : ""}
-                  </p>
-                </Link>
+                <div key={`${folder.kind}-${folder.id}`} className="relative">
+                  <Link
+                    href={href}
+                    className="block rounded-[20px] border border-border px-5 py-4 text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
+                  >
+                    <FolderGlyph tone={tone} />
+                    <p className="text-sm font-semibold text-foreground">{folder.name}</p>
+                    <p className="mt-1 text-xs text-muted">
+                      {folder.itemCount} {folder.itemCount === 1 ? "item" : "items"}
+                      {folder.kind === "source" ? " · system" : ""}
+                    </p>
+                  </Link>
+                  {folder.kind === "user" ? (
+                    <DeleteControl
+                      label={`Delete folder ${folder.name}`}
+                      disabled={deletingFolderId === folder.id}
+                      onDelete={() => void onDeleteFolder(folder)}
+                    />
+                  ) : null}
+                </div>
               );
             })}
           </div>

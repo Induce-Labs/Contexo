@@ -14,9 +14,10 @@ Save the current webpage, selected text, or image URL from the browser extension
   - **LinkedIn profile** (`/in/{slug}/`) — canonical URL, display name, and avatar from visible DOM (preferred over generic `og:image`). Links → LinkedIn with square dashboard card.
   - **LinkedIn** (post / company / job) — title + preview from Open Graph or visible DOM (Links → LinkedIn).
   - **Instagram** — empty-space page save still uses Open Graph for the open URL. Grid tiles use the Instagram-only context menu below (posts → Images, reels → Links). Profile page save uses the header avatar, not a grid tile.
-  - **Other http(s) pages** — `og:title` / `twitter:title` and `og:image` / `twitter:image` when present; otherwise tab title only.
+  - **Other http(s) pages** — `og:title` / `twitter:title` and `og:image` / `twitter:image` when present. If there is no preview image, the page icon is stored in `extracted_text` (SVG preferred, then the largest `apple-touch-icon` / `rel=icon`; `mask-icon` is skipped) so the dashboard can show a sharp logo.
 - Enrichment failures are soft: the URL + best available title still save; only auth/API errors fail the action.
 - Preview image URLs must be `http(s)`; they are stored in `extracted_text` (same convention as YouTube thumbs / X avatars). No separate thumbnail column.
+- Visible page text (up to 8,000 characters) is stored in `indexed_text` for search. A failed text read does not block the save.
 - **Save selection** creates a Texts item from the highlighted text and keeps the source URL.
 - **Save image** creates an Images item from the right-clicked image’s `http(s)` URL (metadata URL only; no binary upload).
 - On X, **Save profile to Contexo** creates a Links → X item. **Save tweet to Contexo** (share menu) stores the tweet text as a Texts item and keeps the status URL.

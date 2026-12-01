@@ -79,6 +79,7 @@ export default function SignInPage() {
             type="email"
             required
             autoComplete="email"
+            suppressHydrationWarning
             className="rounded-md border border-border bg-surface px-3 py-2 text-foreground outline-none focus:border-accent"
           />
         </label>
@@ -89,6 +90,7 @@ export default function SignInPage() {
             type="password"
             required
             autoComplete="current-password"
+            suppressHydrationWarning
             className="rounded-md border border-border bg-surface px-3 py-2 text-foreground outline-none focus:border-accent"
           />
         </label>
@@ -102,6 +104,7 @@ export default function SignInPage() {
         <button
           type="submit"
           disabled={isPending}
+          suppressHydrationWarning
           className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white disabled:opacity-60"
         >
           {isPending ? "Signing in…" : "Sign in"}
@@ -112,6 +115,7 @@ export default function SignInPage() {
         type="button"
         onClick={onGoogleSignIn}
         disabled={googlePending}
+        suppressHydrationWarning
         className="mt-3 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm font-semibold text-foreground disabled:opacity-60"
       >
         {googlePending ? "Redirecting…" : "Continue with Google"}

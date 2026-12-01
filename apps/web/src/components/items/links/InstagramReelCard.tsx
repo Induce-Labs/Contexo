@@ -22,7 +22,10 @@ export function InstagramReelCard({
   if (!baseTitle) {
     return null;
   }
-  const reelCaption = caption || baseTitle;
+  const storedTitle = item.title?.trim() ?? "";
+  const storedIsPlaceholder =
+    !storedTitle || storedTitle === "Reel" || /^(?:\(\d+\)\s*)?instagram$/i.test(storedTitle);
+  const reelCaption = storedIsPlaceholder ? caption || baseTitle : storedTitle;
   const cover = coverBroken ? null : enrichedCover || instagramReelCover(item);
   return (
     <li className="min-w-0">

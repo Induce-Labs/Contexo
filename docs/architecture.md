@@ -37,7 +37,7 @@ Authentication: Next.js holds the Neon Auth cookie session; FastAPI verifies sho
 - Database: Neon PostgreSQL (to be provisioned)
 - Auth: Neon Auth / Managed Better Auth (to be provisioned)
 - Storage: Neon Object Storage (region must be confirmed)
-- Search: PostgreSQL full-text search (later in Phase 1)
+- Search: PostgreSQL full-text search on `saved_items.search_vector`, owner-filtered in FastAPI
 
 ## Dashboard IA
 
