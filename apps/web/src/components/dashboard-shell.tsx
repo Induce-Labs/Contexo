@@ -14,7 +14,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-background">
         <MobileNav />
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pb-8 pt-5 md:px-8 md:pt-6">
-          <DashboardHeader />
+          <Suspense fallback={<div className="h-12 w-full rounded-full border border-border bg-surface" />}>
+            <DashboardHeader />
+          </Suspense>
           <main className="flex-1">
             <Suspense fallback={<div className="text-sm text-muted">Loading…</div>}>
               {children}

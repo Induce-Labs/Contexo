@@ -1,6 +1,8 @@
 import type { ItemResponse } from "@/lib/api";
 import { displayImageSrc, getLinkThumbnail } from "@/lib/item-fields";
 
+import { itemFormatBadge } from "../item-format-badge";
+import { MediaBadge } from "../shared/MediaBadge";
 import { linkedInProfileFromItem, looksLikeLinkedInProfilePic } from "./link-preview";
 
 export function LinkedInProfileCard({
@@ -23,13 +25,14 @@ export function LinkedInProfileCard({
   const savedTitle = item.title?.trim() ?? "";
   const name = savedTitle && savedTitle !== profile.name ? savedTitle : profile.name;
   return (
-    <li className="min-w-0">
+    <li className="flex h-full min-w-0 list-none flex-col">
       <button
         type="button"
         onClick={() => onOpen(item)}
-        className="flex w-full flex-col overflow-hidden rounded-xl border border-border bg-surface p-3 text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
+        className="flex h-full w-full min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-surface text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
       >
-        <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-[#ececec]">
+        <div className="relative aspect-video w-full overflow-hidden bg-[#ececec]">
+          <MediaBadge label={itemFormatBadge(item)} />
           {photo ? (
             // eslint-disable-next-line @next/next/no-img-element -- LinkedIn profile photo, proxied when CDN
             <img
@@ -45,8 +48,10 @@ export function LinkedInProfileCard({
             </div>
           )}
         </div>
-        <p className="mt-2 truncate text-sm font-semibold text-foreground">{name}</p>
-        <p className="truncate text-xs text-muted">{handle}</p>
+        <div className="flex min-h-14 flex-1 flex-col justify-center px-3 py-2">
+          <p className="break-words text-sm font-semibold leading-5 text-foreground">{name}</p>
+          <p className="break-words text-xs text-muted">{handle}</p>
+        </div>
       </button>
     </li>
   );

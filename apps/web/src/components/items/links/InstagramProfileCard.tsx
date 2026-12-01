@@ -1,6 +1,9 @@
 import type { ItemResponse } from "@/lib/api";
 import { displayImageSrc, getLinkThumbnail } from "@/lib/item-fields";
 
+import { itemFormatBadge } from "../item-format-badge";
+import { CardCaption } from "../shared/CardCaption";
+import { MediaBadge } from "../shared/MediaBadge";
 import { instagramProfileHandleFromItem } from "./link-preview";
 
 export function InstagramProfileCard({
@@ -26,13 +29,14 @@ export function InstagramProfileCard({
   const automatic = `@${savedHandle || igHandle}`;
   const username = savedTitle && savedTitle !== automatic ? savedTitle : automatic;
   return (
-    <li className="min-w-0">
+    <li className="flex h-full min-w-0 list-none flex-col">
       <button
         type="button"
         onClick={() => onOpen(item)}
-        className="flex w-full flex-col overflow-hidden rounded-xl border border-border bg-surface p-3 text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
+        className="flex h-full w-full min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-surface text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
       >
-        <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-[#ececec]">
+        <div className="relative aspect-video w-full overflow-hidden bg-[#ececec]">
+          <MediaBadge label={itemFormatBadge(item)} />
           {photo ? (
             // eslint-disable-next-line @next/next/no-img-element -- Instagram profile photo, proxied when CDN
             <img
@@ -49,7 +53,7 @@ export function InstagramProfileCard({
             </div>
           )}
         </div>
-        <p className="mt-2 truncate text-sm font-semibold text-foreground">{username}</p>
+        <CardCaption>{username}</CardCaption>
       </button>
     </li>
   );

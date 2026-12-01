@@ -12,7 +12,7 @@ export function ImagesWorkspace({ categoryName }: { categoryName: string }) {
     tone: "images",
     description: `Folders in ${categoryName}.`,
     emptyMessage:
-      "No images yet. Right-click an image in the browser and choose Add image to Contexo to create the General folder.",
+      "No images yet. Right-click an image in the browser and choose Add image to Contexo.",
     allowsUploads: true,
     includeLinkSources: false,
     buildDisplayFolders: ({ rootFolders }) =>

@@ -28,8 +28,6 @@ export type ItemCardEnrichment = {
   brokenCovers: Record<string, true>;
   markCoverBroken: (itemId: string) => void;
   markProfileThumbBad: (itemId: string) => void;
-  downloadingId: string | null;
-  onDownloadImage: (item: ItemResponse) => void;
 };
 
 /**
@@ -46,14 +44,7 @@ export function ItemCardRouter({
   enrichment: ItemCardEnrichment;
 }) {
   if (item.content_type === "image") {
-    return (
-      <ImageCard
-        item={item}
-        onOpen={onOpen}
-        downloading={enrichment.downloadingId === item.id}
-        onDownload={enrichment.onDownloadImage}
-      />
-    );
+    return <ImageCard item={item} onOpen={onOpen} />;
   }
 
   if (item.content_type === "text") {

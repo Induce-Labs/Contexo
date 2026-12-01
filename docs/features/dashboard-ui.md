@@ -44,7 +44,7 @@ None new (Next.js, React, Tailwind 4, Geist).
 ## Security notes
 
 - Dashboard remains behind Neon Auth session middleware
-- Header search submits to `/search` and calls the owner-scoped search API. See [search.md](./search.md).
+- Header search updates `/search` as you type and calls the owner-scoped search API. See [search.md](./search.md).
 - Theme preference is client-only (`localStorage`); no secrets
 
 ## Known limitations

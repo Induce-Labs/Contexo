@@ -1,6 +1,9 @@
+import https from "node:https";
+
 import { NextResponse } from "next/server";
 
 const SLUG = /^[A-Za-z0-9_-]{2,100}$/;
+const MAX_REDIRECTS = 3;
 
 function isLinkedInHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
@@ -9,11 +12,7 @@ function isLinkedInHost(hostname: string): boolean {
 
 function isAllowedPhotoHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
-  return (
-    host === "media.licdn.com" ||
-    host.endsWith(".licdn.com") ||
-    isLinkedInHost(host)
-  );
+  return host === "media.licdn.com" || host.endsWith(".licdn.com") || isLinkedInHost(host);
 }
 
 function decodeEntities(value: string): string {
@@ -63,53 +62,58 @@ function profileName(html: string, slug: string): string {
   return slug.replace(/-/g, " ");
 }
 
-async function fetchProfile(slug: string): Promise<{ name: string; photo: string | null }> {
-  const pageUrl = `https://www.linkedin.com/in/${slug}/`;
-  let lastError: Error | null = null;
-
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    try {
-      const response = await fetch(pageUrl, {
-        redirect: "follow",
+/**
+ * LinkedIn answers bots with status 999. Node fetch rejects that status
+ * (`init["status"] must be in the range of 200 to 599`) before the body can be read.
+ */
+function requestHtml(url: string, redirectsLeft: number): Promise<{ status: number; html: string }> {
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      url,
+      {
         headers: {
           Accept: "text/html",
           "Accept-Language": "en-US,en;q=0.9",
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         },
-      });
-      let finalHost = "";
-      try {
-        finalHost = new URL(response.url).hostname;
-      } catch {
-        finalHost = "";
-      }
-      if (!isLinkedInHost(finalHost)) {
-        throw new Error(
-          `LinkedIn profile ${slug} left linkedin.com and ended on ${finalHost || "an unknown host"}.`,
-        );
-      }
-      const html = await response.text();
-      if (!response.ok) {
-        throw new Error(
-          `LinkedIn profile ${slug} failed with status ${response.status}: ${html.slice(0, 200)}`,
-        );
-      }
-      return { name: profileName(html, slug), photo: profilePhoto(html) };
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error));
-      console.warn(
-        JSON.stringify({
-          event: "linkedin_profile_failed",
-          attempt,
-          slug,
-          message: lastError.message,
-        }),
-      );
-    }
-  }
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const location = res.headers.location;
+        if (status >= 300 && status < 400 && location && redirectsLeft > 0) {
+          let next: URL;
+          try {
+            next = new URL(location, url);
+          } catch {
+            reject(new Error(`LinkedIn redirected to an invalid URL: ${location}`));
+            return;
+          }
+          if (!isLinkedInHost(next.hostname)) {
+            reject(
+              new Error(
+                `LinkedIn profile left linkedin.com and ended on ${next.hostname}.`,
+              ),
+            );
+            return;
+          }
+          res.resume();
+          void requestHtml(next.toString(), redirectsLeft - 1).then(resolve, reject);
+          return;
+        }
 
-  throw lastError ?? new Error(`LinkedIn profile lookup failed for ${slug}.`);
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => {
+          chunks.push(chunk);
+        });
+        res.on("end", () => {
+          resolve({ status, html: Buffer.concat(chunks).toString("utf8") });
+        });
+        res.on("error", reject);
+      },
+    );
+    req.on("error", reject);
+  });
 }
 
 export async function GET(request: Request): Promise<Response> {
@@ -126,16 +130,40 @@ export async function GET(request: Request): Promise<Response> {
     );
   }
 
+  const pageUrl = `https://www.linkedin.com/in/${slug}/`;
   try {
-    const profile = await fetchProfile(slug);
-    return NextResponse.json(profile, {
-      headers: { "Cache-Control": "private, max-age=3600" },
-    });
+    const { status, html } = await requestHtml(pageUrl, MAX_REDIRECTS);
+    // 999 (and similar bot walls) are expected. Do not throw into the folder UI.
+    if (status === 999 || status < 200 || status >= 400) {
+      console.warn(
+        JSON.stringify({
+          event: "linkedin_profile_blocked",
+          slug,
+          status,
+          htmlLength: html.length,
+        }),
+      );
+      return NextResponse.json(
+        { name: slug.replace(/-/g, " "), photo: null },
+        { headers: { "Cache-Control": "private, max-age=300" } },
+      );
+    }
+    return NextResponse.json(
+      { name: profileName(html, slug), photo: profilePhoto(html) },
+      { headers: { "Cache-Control": "private, max-age=3600" } },
+    );
   } catch (error) {
     const message = error instanceof Error ? error.message : "LinkedIn profile lookup failed.";
+    console.warn(
+      JSON.stringify({
+        event: "linkedin_profile_failed",
+        slug,
+        message,
+      }),
+    );
     return NextResponse.json(
-      { error: { code: "profile_unavailable", message } },
-      { status: 502 },
+      { name: slug.replace(/-/g, " "), photo: null },
+      { headers: { "Cache-Control": "private, max-age=300" } },
     );
   }
 }

@@ -10,8 +10,8 @@ export function PdfsWorkspace({ categoryName }: { categoryName: string }) {
     categoryId: "pdfs",
     categoryName,
     tone: "pdfs",
-    description: `Folders in ${categoryName}.`,
-    emptyMessage: "No folders yet.",
+    description: `Folders in ${categoryName}, starting with General.`,
+    emptyMessage: "General is ready. Add PDFs or create another folder.",
     allowsUploads: true,
     includeLinkSources: false,
     buildDisplayFolders: ({ rootFolders }) =>

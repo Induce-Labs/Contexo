@@ -12,8 +12,8 @@ export function LinksWorkspace({ categoryName }: { categoryName: string }) {
     categoryId: "links",
     categoryName,
     tone: "links",
-    description: "System source folders plus any folders you create.",
-    emptyMessage: "No folders yet.",
+    description: "System source folders, General, and any folders you create.",
+    emptyMessage: "General is ready. Create another folder anytime.",
     allowsUploads: true,
     includeLinkSources: true,
     buildDisplayFolders: ({ rootFolders, sections }) => {

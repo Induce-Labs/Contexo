@@ -10,7 +10,7 @@ import {
   type ViewMode,
 } from "@/components/category-view-toggle";
 import { PlusIcon } from "@/components/icons";
-import { DeleteControl } from "@/components/items/DeleteControl";
+import { ItemActionsMenu } from "@/components/items/ItemActionsMenu";
 import {
   createFolder,
   deleteFolder,
@@ -135,6 +135,10 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
 
   async function onDeleteFolder(folder: DisplayFolder) {
     if (folder.kind !== "user" || !token) return;
+    if (folder.name.trim().toLowerCase() === "general") {
+      setStatus("The General folder cannot be removed.");
+      return;
+    }
     if (
       !window.confirm(
         `Delete the folder “${folder.name}”? Saved items stay in Contexo. Only this folder is removed.`,
@@ -223,11 +227,13 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
                       {folder.kind === "source" ? " · system" : ""}
                     </p>
                   </Link>
-                  {folder.kind === "user" ? (
-                    <DeleteControl
-                      label={`Delete folder ${folder.name}`}
+                  {folder.kind === "user" && folder.name.trim().toLowerCase() !== "general" ? (
+                    <ItemActionsMenu
+                      itemId={folder.id}
+                      currentName={folder.name}
+                      showRename={false}
                       disabled={deletingFolderId === folder.id}
-                      onDelete={() => void onDeleteFolder(folder)}
+                      onRemove={() => void onDeleteFolder(folder)}
                     />
                   ) : null}
                 </div>

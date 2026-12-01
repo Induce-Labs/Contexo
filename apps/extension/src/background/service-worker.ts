@@ -358,9 +358,9 @@ async function captureViaScripting(tabId: number): Promise<PageCapturePayload> {
 
 async function requestPageCapture(tabId: number): Promise<PageCapturePayload> {
   try {
-    const response = (await chrome.tabs.sendMessage(tabId, {
-      type: "GET_PAGE_CAPTURE",
-    })) as ExtensionResponse;
+  const response = (await chrome.tabs.sendMessage(tabId, {
+    type: "GET_PAGE_CAPTURE",
+  })) as ExtensionResponse;
     if (response?.ok === true && "data" in response) {
       return response.data;
     }

@@ -6,7 +6,7 @@ Search the signed-in user's saved items by title, source name, website, saved te
 
 ## Behaviour
 
-- The header search box submits to `/search?q=...`.
+- The header search box updates `/search?q=...` as you type (about 250ms debounce, `router.replace` so history is not filled). Clearing the box returns to the page you were on before searching (Categories by default). Enter still runs the search immediately.
 - `GET /api/v1/search?q=` returns only rows with that user's `user_id`. Captured items, uploads, and any future synced rows live in `saved_items` and are all eligible. Provider connections themselves are not part of this feature.
 - The index is a generated `search_vector` (GIN): title, `source_domain`, `source_section`, `indexed_text`, and `extracted_text` when that field is not an `http(s)` URL (preview image URLs stay out of the text index; text snippets stay in).
 - Renames and other updates to those columns rebuild the vector in the same write. There is no background job, so a saved item is not dropped if indexing is partial.

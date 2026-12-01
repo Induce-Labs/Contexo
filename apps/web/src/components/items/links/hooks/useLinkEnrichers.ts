@@ -207,7 +207,6 @@ export function useLinkEnrichers(
     void (async () => {
       const found: Record<string, string> = {};
       const attempted: Record<string, true> = {};
-      const failures: string[] = [];
       await Promise.all(
         pending.map(async ({ id, slug }) => {
           attempted[id] = true;
@@ -220,9 +219,14 @@ export function useLinkEnrichers(
               error?: { message?: string };
             };
             if (!response.ok) {
-              failures.push(
-                body.error?.message ||
-                  `LinkedIn profile lookup failed for ${slug} with status ${response.status}.`,
+              // LinkedIn often blocks anonymous lookups. Never print that on the folder.
+              console.warn(
+                JSON.stringify({
+                  event: "linkedin_profile_lookup_failed",
+                  slug,
+                  status: response.status,
+                  message: body.error?.message ?? null,
+                }),
               );
               return;
             }
@@ -230,10 +234,12 @@ export function useLinkEnrichers(
               found[id] = body.photo;
             }
           } catch (error) {
-            failures.push(
-              error instanceof Error
-                ? error.message
-                : `LinkedIn profile lookup failed for ${slug}.`,
+            console.warn(
+              JSON.stringify({
+                event: "linkedin_profile_lookup_failed",
+                slug,
+                message: error instanceof Error ? error.message : "LinkedIn profile lookup failed.",
+              }),
             );
           }
         }),
@@ -243,15 +249,12 @@ export function useLinkEnrichers(
         setLinkedInPhotos((current) => ({ ...current, ...found }));
       }
       setLiProfileLookupDone((current) => ({ ...current, ...attempted }));
-      if (failures.length > 0) {
-        onError(failures[0]);
-      }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [items, onError, linkedInPhotos, liProfileLookupDone]);
+  }, [items, linkedInPhotos, liProfileLookupDone]);
 
   useEffect(() => {
     const pending = items.flatMap((item) => {

@@ -73,7 +73,11 @@ export function SearchResults() {
       {!busy && query && !status && items.length === 0 ? (
         <p className="text-sm text-muted">No saved items match that search.</p>
       ) : null}
-      {!query ? <p className="text-sm text-muted">Type a search in the header and press Enter.</p> : null}
+      {!query ? (
+        <p className="text-sm text-muted">
+          Type in the header search box. Matching items appear as you type. Clear the box to go back.
+        </p>
+      ) : null}
 
       {items.length > 0 ? (
         <ul className="mt-5 flex flex-col gap-3">

@@ -1,31 +1,99 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { AccountMenu } from "@/components/account-menu";
 import { MoonIcon, SearchIcon, SunIcon } from "@/components/icons";
 import { getActiveTheme, toggleTheme, type ThemeMode } from "@/lib/theme";
 
+const SEARCH_DEBOUNCE_MS = 250;
+const DEFAULT_RETURN_PATH = "/categories";
+
+function currentLocationHref(pathname: string, searchParams: URLSearchParams): string {
+  const query = searchParams.toString();
+  return query ? `${pathname}?${query}` : pathname;
+}
+
 export function DashboardHeader() {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [theme, setThemeState] = useState<ThemeMode>("light");
   const [query, setQuery] = useState("");
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const returnPathRef = useRef(DEFAULT_RETURN_PATH);
+  const wasOnSearchRef = useRef(false);
 
   useEffect(() => {
     setThemeState(getActiveTheme());
-    if (window.location.pathname === "/search") {
-      setQuery(new URLSearchParams(window.location.search).get("q") ?? "");
-    }
   }, []);
+
+  useEffect(() => {
+    if (pathname === "/search") {
+      setQuery(searchParams.get("q") ?? "");
+      wasOnSearchRef.current = true;
+      return;
+    }
+    returnPathRef.current = currentLocationHref(pathname, searchParams);
+    if (wasOnSearchRef.current) {
+      setQuery("");
+      wasOnSearchRef.current = false;
+    }
+  }, [pathname, searchParams]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current);
+      }
+    };
+  }, []);
+
+  function leaveSearch() {
+    const target = returnPathRef.current || DEFAULT_RETURN_PATH;
+    router.replace(target.startsWith("/search") ? DEFAULT_RETURN_PATH : target);
+  }
+
+  function goToSearch(next: string, mode: "replace" | "push") {
+    const trimmed = next.trim();
+    if (!trimmed) {
+      leaveSearch();
+      return;
+    }
+    if (pathname !== "/search") {
+      returnPathRef.current = currentLocationHref(pathname, searchParams);
+    }
+    const href = `/search?q=${encodeURIComponent(trimmed)}`;
+    if (mode === "replace") {
+      router.replace(href);
+      return;
+    }
+    router.push(href);
+  }
+
+  function onQueryChange(next: string) {
+    setQuery(next);
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+    }
+    debounceRef.current = setTimeout(() => {
+      goToSearch(next, "replace");
+    }, SEARCH_DEBOUNCE_MS);
+  }
 
   function onSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
     const next = query.trim();
     if (!next) {
+      leaveSearch();
       return;
     }
-    router.push(`/search?q=${encodeURIComponent(next)}`);
+    goToSearch(next, "push");
   }
 
   function onToggleTheme() {
@@ -43,7 +111,7 @@ export function DashboardHeader() {
         <input
           type="search"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => onQueryChange(event.target.value)}
           placeholder="Search your saved items"
           aria-label="Search your saved items"
           className="h-12 w-full rounded-full border border-border bg-surface pl-11 pr-4 text-sm text-foreground outline-none placeholder:text-muted focus:border-foreground/20"

@@ -120,6 +120,36 @@ export function instagramReelTitle(item: ItemResponse): string | null {
   return raw;
 }
 
+/** Caption shown on a reel card (saved title when real, else oEmbed caption). */
+export function displayedReelCaption(
+  item: ItemResponse,
+  enrichedCaption?: string | null,
+): string | null {
+  const baseTitle = instagramReelTitle(item);
+  if (!baseTitle) {
+    return null;
+  }
+  const storedTitle = item.title?.trim() ?? "";
+  const storedIsPlaceholder =
+    !storedTitle ||
+    storedTitle === "Reel" ||
+    /^https?:\/\//i.test(storedTitle) ||
+    /^(?:\(\d+\)\s*)?instagram$/i.test(storedTitle);
+  return storedIsPlaceholder ? enrichedCaption || baseTitle : storedTitle;
+}
+
+/** Title the ⋯ Rename field should edit (visible caption, not the Reel badge). */
+export function displayedItemTitle(
+  item: ItemResponse,
+  reelCaptions: Record<string, string>,
+): string {
+  const reelCaption = displayedReelCaption(item, reelCaptions[item.id]);
+  if (reelCaption) {
+    return reelCaption;
+  }
+  return item.title?.trim() || "";
+}
+
 export function instagramProfileHandleFromItem(item: ItemResponse): string | null {
   if (item.content_type !== "link" || item.source_section !== "instagram" || !item.source_url) {
     return null;

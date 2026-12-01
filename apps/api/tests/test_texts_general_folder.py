@@ -1,9 +1,15 @@
 from uuid import uuid4
 
+import pytest
+
+from app.core.errors import ForbiddenError
 from app.services.folders import (
+    GENERAL_FOLDER_NAME,
     TEXTS_GENERAL_FOLDER_NAME,
+    delete_folder_for_user,
     ensure_texts_general_folder_for_user,
     ensure_texts_general_folder_with_orphans,
+    list_folders_for_user,
 )
 
 
@@ -11,6 +17,7 @@ class _FakeCursor:
     def __init__(self, conn: "_FakeConn") -> None:
         self.conn = conn
         self._result = None
+        self.rowcount = 0
 
     def __enter__(self) -> "_FakeCursor":
         return self
@@ -21,33 +28,40 @@ class _FakeCursor:
     def execute(self, sql: str, params: tuple | list | None = None) -> None:
         query = " ".join(sql.split())
         params = tuple(params or ())
-        if "FROM saved_items" in query and "COUNT(*)" in query:
-            count = sum(
-                1
-                for item in self.conn.items
-                if item["user_id"] == params[0] and item["category_id"] == "texts"
-            )
-            self._result = {"count": count}
+        if "FROM folders" in query and "WHERE id = %s" in query and "COUNT" not in query:
+            folder_id = params[0]
+            for folder in self.conn.folders:
+                if folder["id"] == folder_id:
+                    self._result = folder
+                    return
+            self._result = None
             return
         if "FROM folders" in query and "lower(name)" in query:
             for folder in self.conn.folders:
                 if (
                     folder["user_id"] == params[0]
-                    and folder["category_id"] == "texts"
+                    and folder["category_id"] == params[1]
                     and folder["parent_folder_id"] is None
-                    and folder["name"].lower() == str(params[1]).lower()
+                    and folder["name"].lower() == str(params[2]).lower()
                 ):
                     self._result = folder
                     return
             self._result = None
             return
         if query.startswith("INSERT INTO folders"):
+            # (user_id, category_id, name) for General ensure
+            # or (user_id, category_id, parent_folder_id, name) for create
+            if len(params) == 3:
+                user_id, category_id, name = params
+                parent = None
+            else:
+                user_id, category_id, parent, name = params
             row = {
                 "id": uuid4(),
-                "user_id": params[0],
-                "category_id": "texts",
-                "parent_folder_id": None,
-                "name": params[1],
+                "user_id": user_id,
+                "category_id": category_id,
+                "parent_folder_id": parent,
+                "name": name,
                 "created_at": "now",
                 "updated_at": "now",
             }
@@ -55,9 +69,9 @@ class _FakeCursor:
             self._result = row
             return
         if query.startswith("INSERT INTO folder_items") and "SELECT" in query:
-            folder_id, user_id = params
+            folder_id, user_id, category_id = params
             for item in self.conn.items:
-                if item["user_id"] != user_id or item["category_id"] != "texts":
+                if item["user_id"] != user_id or item["category_id"] != category_id:
                     continue
                 already = any(ref["item_id"] == item["id"] for ref in self.conn.folder_items)
                 if already:
@@ -69,10 +83,49 @@ class _FakeCursor:
             self.conn.folder_items.append({"folder_id": params[0], "item_id": params[1]})
             self._result = None
             return
+        if query.startswith("DELETE FROM folders"):
+            folder_id, user_id = params
+            before = len(self.conn.folders)
+            self.conn.folders = [
+                folder
+                for folder in self.conn.folders
+                if not (folder["id"] == folder_id and folder["user_id"] == user_id)
+            ]
+            self.rowcount = before - len(self.conn.folders)
+            self._result = None
+            return
+        if "FROM folders f" in query and "item_count" in query:
+            user_id = params[0]
+            # Simplified list for tests: return all folders for the user/category.
+            rows = []
+            for folder in self.conn.folders:
+                if folder["user_id"] != user_id:
+                    continue
+                if folder["category_id"] != params[2]:
+                    continue
+                count = sum(
+                    1 for ref in self.conn.folder_items if ref["folder_id"] == folder["id"]
+                )
+                rows.append({**folder, "item_count": count})
+            rows.sort(
+                key=lambda row: (
+                    0 if row["name"].lower() == GENERAL_FOLDER_NAME.lower() else 1,
+                    row["created_at"],
+                )
+            )
+            self._result = rows
+            return
         raise AssertionError(f"Unexpected SQL in fake cursor: {query}")
 
     def fetchone(self):
+        if isinstance(self._result, list):
+            return None
         return self._result
+
+    def fetchall(self):
+        if isinstance(self._result, list):
+            return self._result
+        return []
 
 
 class _FakeConn:
@@ -106,8 +159,19 @@ def test_orphans_create_general_and_attach() -> None:
     assert any(ref["item_id"] == item_id for ref in conn.folder_items)
 
 
-def test_no_texts_means_no_general_folder() -> None:
+def test_empty_category_still_gets_general_folder() -> None:
     conn = _FakeConn()
-    folder = ensure_texts_general_folder_with_orphans(conn, user_id="user-1")
-    assert folder is None
-    assert conn.folders == []
+    rows = list_folders_for_user(
+        conn, user_id="user-1", limit=50, offset=0, category_id="texts"
+    )
+    assert len(conn.folders) == 1
+    assert conn.folders[0]["name"] == GENERAL_FOLDER_NAME
+    assert rows[0]["name"] == GENERAL_FOLDER_NAME
+
+
+def test_cannot_delete_general_folder() -> None:
+    conn = _FakeConn()
+    folder = ensure_texts_general_folder_for_user(conn, user_id="user-1")
+    with pytest.raises(ForbiddenError, match="General folder cannot be removed"):
+        delete_folder_for_user(conn, folder_id=folder["id"], user_id="user-1")
+    assert len(conn.folders) == 1

@@ -1,8 +1,10 @@
 import type { ItemResponse } from "@/lib/api";
 import { isLowResIconServiceUrl, isSiteIconUrl, siteIconUrl } from "@/lib/site-icon";
 
+import { itemFormatBadge } from "../item-format-badge";
+import { CardCaption } from "../shared/CardCaption";
 import { LinkMediaFrame } from "../shared/LinkMediaFrame";
-import { genericLinkPreview, instagramMediaBadge } from "./link-preview";
+import { genericLinkPreview } from "./link-preview";
 
 export function GenericLinkCard({
   item,
@@ -12,7 +14,7 @@ export function GenericLinkCard({
   onOpen: (item: ItemResponse) => void;
 }) {
   const preview = genericLinkPreview(item);
-  const igBadge = instagramMediaBadge(item);
+  const formatBadge = itemFormatBadge(item);
   const storedThumb = preview?.thumbnail ?? "";
   const storedIsPageImage = Boolean(preview) && !isSiteIconUrl(storedThumb);
   const storedSharpIcon =
@@ -29,22 +31,20 @@ export function GenericLinkCard({
     const title =
       preview?.title || item.title?.trim() || item.source_domain || "Link";
     return (
-      <li className="min-w-0">
+      <li className="flex h-full min-w-0 list-none flex-col">
         <button
           type="button"
           onClick={() => onOpen(item)}
-          className="relative flex w-full flex-col overflow-hidden rounded-xl border border-border bg-surface text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
+          className="relative flex h-full w-full min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-surface text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
         >
           <LinkMediaFrame
             src={logoSrc}
             alt={title}
-            badge={igBadge}
+            badge={formatBadge}
             fit="logo"
-            fallback={igBadge || item.source_domain || "Link"}
+            fallback={formatBadge || item.source_domain || "Link"}
           />
-          <p className="line-clamp-2 break-words px-3 py-2 text-sm font-semibold text-foreground">
-            {title}
-          </p>
+          <CardCaption>{title}</CardCaption>
         </button>
       </li>
     );
@@ -52,42 +52,38 @@ export function GenericLinkCard({
 
   if (preview) {
     return (
-      <li className="min-w-0">
+      <li className="flex h-full min-w-0 list-none flex-col">
         <button
           type="button"
           onClick={() => onOpen(item)}
-          className="relative flex w-full flex-col overflow-hidden rounded-xl border border-border bg-surface text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
+          className="relative flex h-full w-full min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-surface text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
         >
           <LinkMediaFrame
             src={preview.thumbnail}
             alt={preview.title}
-            badge={igBadge}
+            badge={formatBadge}
             fallback={preview.title}
           />
-          <p className="line-clamp-2 break-words px-3 py-2 text-sm font-semibold text-foreground">
-            {preview.title}
-          </p>
+          <CardCaption>{preview.title}</CardCaption>
         </button>
       </li>
     );
   }
 
   return (
-    <li className="min-w-0">
+    <li className="flex h-full min-w-0 list-none flex-col">
       <button
         type="button"
         onClick={() => onOpen(item)}
-        className="relative flex w-full flex-col overflow-hidden rounded-xl border border-border bg-surface text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
+        className="relative flex h-full w-full min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-surface text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
       >
         <LinkMediaFrame
           src={null}
           alt={item.title || item.source_domain || "Link"}
-          badge={igBadge}
-          fallback={igBadge || item.source_domain || "Link"}
+          badge={formatBadge}
+          fallback={formatBadge || item.source_domain || "Link"}
         />
-        <p className="line-clamp-2 break-words px-3 py-2 text-sm font-semibold text-foreground">
-          {item.title || item.source_domain || "Untitled"}
-        </p>
+        <CardCaption>{item.title || item.source_domain || "Untitled"}</CardCaption>
       </button>
     </li>
   );

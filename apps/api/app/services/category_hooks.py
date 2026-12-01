@@ -30,3 +30,9 @@ def on_item_created(
         from app.services.folders import add_image_item_to_general_folder
 
         add_image_item_to_general_folder(conn, user_id=user_id, item_id=item_id)
+        return
+
+    if category_id == "pdfs":
+        from app.services.folders import add_pdf_item_to_general_folder
+
+        add_pdf_item_to_general_folder(conn, user_id=user_id, item_id=item_id)

@@ -47,12 +47,13 @@ def list_folders_for_user(
     parent_folder_id: UUID | None = None,
     root_only: bool = False,
 ) -> list[dict[str, Any]]:
-    if category_id == "texts":
-        # Create General only when the user already has Texts items, and
-        # attach any orphaned text items so the dashboard can show them.
-        ensure_texts_general_folder_with_orphans(conn, user_id=user_id)
-    elif category_id == "images":
-        ensure_images_general_folder_with_orphans(conn, user_id=user_id)
+    # Every category keeps a root General folder, even when it is empty.
+    if category_id in VALID_CATEGORY_IDS:
+        _ensure_general_folder_for_category(conn, user_id=user_id, category_id=category_id)
+        if category_id in ("texts", "images", "pdfs"):
+            _attach_unfiled_items_to_general(
+                conn, user_id=user_id, category_id=category_id
+            )
 
     clauses = ["f.user_id = %s"]
     where_params: list[object] = [user_id]
@@ -81,7 +82,7 @@ def list_folders_for_user(
             WHERE {" AND ".join(clauses)}
             ORDER BY
                 CASE
-                    WHEN f.name = %s AND f.category_id IN ('texts', 'images') THEN 0
+                    WHEN lower(f.name) = lower(%s) AND f.parent_folder_id IS NULL THEN 0
                     ELSE 1
                 END,
                 f.created_at DESC
@@ -152,27 +153,13 @@ def ensure_images_general_folder_for_user(
     return _ensure_general_folder_for_category(conn, user_id=user_id, category_id="images")
 
 
-def _ensure_general_folder_with_orphans(
+def _attach_unfiled_items_to_general(
     conn: psycopg.Connection,
     *,
     user_id: str,
     category_id: str,
-) -> dict[str, Any] | None:
-    """Ensure General exists when category items exist; attach unfiled items."""
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT COUNT(*)::int AS count
-            FROM saved_items
-            WHERE user_id = %s AND category_id = %s
-            """,
-            (user_id, category_id),
-        )
-        count_row = cur.fetchone()
-        item_count = int(count_row["count"]) if count_row else 0
-        if item_count == 0:
-            return None
-
+) -> dict[str, Any]:
+    """Attach items that are not in any folder to the category General folder."""
     folder = _ensure_general_folder_for_category(
         conn, user_id=user_id, category_id=category_id
     )
@@ -194,12 +181,24 @@ def _ensure_general_folder_with_orphans(
     return folder
 
 
+def _ensure_general_folder_with_orphans(
+    conn: psycopg.Connection,
+    *,
+    user_id: str,
+    category_id: str,
+) -> dict[str, Any]:
+    """Ensure General exists and attach unfiled items for the category."""
+    return _attach_unfiled_items_to_general(
+        conn, user_id=user_id, category_id=category_id
+    )
+
+
 def ensure_texts_general_folder_with_orphans(
     conn: psycopg.Connection,
     *,
     user_id: str,
-) -> dict[str, Any] | None:
-    """Ensure General exists when Texts items exist; attach unfiled text items."""
+) -> dict[str, Any]:
+    """Ensure Texts General exists and attach unfiled text items."""
     return _ensure_general_folder_with_orphans(
         conn, user_id=user_id, category_id="texts"
     )
@@ -209,10 +208,21 @@ def ensure_images_general_folder_with_orphans(
     conn: psycopg.Connection,
     *,
     user_id: str,
-) -> dict[str, Any] | None:
-    """Ensure General exists when Images items exist; attach unfiled image items."""
+) -> dict[str, Any]:
+    """Ensure Images General exists and attach unfiled image items."""
     return _ensure_general_folder_with_orphans(
         conn, user_id=user_id, category_id="images"
+    )
+
+
+def ensure_pdfs_general_folder_with_orphans(
+    conn: psycopg.Connection,
+    *,
+    user_id: str,
+) -> dict[str, Any]:
+    """Ensure PDFs General exists and attach unfiled PDF items."""
+    return _ensure_general_folder_with_orphans(
+        conn, user_id=user_id, category_id="pdfs"
     )
 
 
@@ -246,6 +256,30 @@ def add_image_item_to_general_folder(
     )
 
 
+def ensure_pdfs_general_folder_for_user(
+    conn: psycopg.Connection,
+    *,
+    user_id: str,
+) -> dict[str, Any]:
+    """Return the user's root PDFs/General folder, creating it if needed."""
+    return _ensure_general_folder_for_category(conn, user_id=user_id, category_id="pdfs")
+
+
+def add_pdf_item_to_general_folder(
+    conn: psycopg.Connection,
+    *,
+    user_id: str,
+    item_id: UUID,
+) -> None:
+    folder = ensure_pdfs_general_folder_for_user(conn, user_id=user_id)
+    add_item_to_folder_for_user(
+        conn,
+        folder_id=folder["id"],
+        item_id=item_id,
+        user_id=user_id,
+    )
+
+
 def create_folder_for_user(
     conn: psycopg.Connection,
     *,
@@ -259,6 +293,12 @@ def create_folder_for_user(
         raise AppError("Folder name is required", code="validation_error", status_code=422)
     if category_id not in VALID_CATEGORY_IDS:
         raise AppError("Invalid category_id", code="validation_error", status_code=422)
+    if parent_folder_id is None and cleaned.lower() == GENERAL_FOLDER_NAME.lower():
+        raise AppError(
+            "General is a built-in folder. Choose a different name.",
+            code="validation_error",
+            status_code=422,
+        )
     if parent_folder_id is not None:
         parent = get_folder_for_user(conn, folder_id=parent_folder_id, user_id=user_id)
         if parent["category_id"] != category_id:
@@ -398,7 +438,12 @@ def delete_folder_for_user(
     folder_id: UUID,
     user_id: str,
 ) -> None:
-    get_folder_for_user(conn, folder_id=folder_id, user_id=user_id)
+    folder = get_folder_for_user(conn, folder_id=folder_id, user_id=user_id)
+    if (
+        folder.get("parent_folder_id") is None
+        and str(folder.get("name") or "").strip().lower() == GENERAL_FOLDER_NAME.lower()
+    ):
+        raise ForbiddenError("The General folder cannot be removed")
     with conn.cursor() as cur:
         cur.execute("DELETE FROM folders WHERE id = %s AND user_id = %s", (folder_id, user_id))
         if cur.rowcount != 1:

@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { DeleteControl } from "@/components/items/DeleteControl";
-import { RenameControl } from "@/components/items/RenameControl";
+import { ItemActionsMenu } from "@/components/items/ItemActionsMenu";
 import { ItemCardRouter } from "@/components/items/ItemCardRouter";
 import { imageDownloadUrl, filenameFromUrl } from "@/components/items/images/ImageCard";
 import { useLinkEnrichers } from "@/components/items/links/hooks/useLinkEnrichers";
+import { displayedItemTitle } from "@/components/items/links/link-preview";
 import {
   deleteSavedItem,
   renameSavedItem,
@@ -202,6 +202,10 @@ export function FolderContents({
       const accessToken = await getAccessJwt();
       const updated = await renameSavedItem(accessToken, item.id, title);
       setItems((current) => current.map((entry) => (entry.id === item.id ? updated : entry)));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not rename this item.";
+      setStatus(message);
+      throw error instanceof Error ? error : new Error(message);
     } finally {
       setRenamingId(null);
     }
@@ -331,55 +335,49 @@ export function FolderContents({
       ) : null}
 
       {!busy && items.length > 0 ? (
-        <div className="mt-5 grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-5 grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {items.map((item) => (
-            <div key={item.id} className="min-w-0">
-            <div className="mb-2 flex min-w-0 items-start justify-between gap-2">
-            {choosing ? (
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-muted-strong">
-                <input
-                  type="checkbox"
-                  className="h-4 w-4 accent-foreground"
-                  checked={selectedIds.has(item.id)}
-                  disabled={selectionBusy}
-                  aria-label={`Select ${item.title?.trim() || "item"}`}
-                  onChange={() => toggleSelected(item.id)}
-                />
-                {selectedIds.has(item.id) ? "Selected" : "Select"}
-              </label>
-            ) : (
-              <span />
-            )}
-            <RenameControl
-              itemId={item.id}
-              currentName={item.title?.trim() || ""}
-              disabled={selectionBusy || renamingId === item.id}
-              onRename={(title) => onRenameItem(item, title)}
-            />
-            </div>
-            <div className={`relative rounded-xl ${selectedIds.has(item.id) ? "ring-2 ring-foreground" : ""}`}>
-            <ItemCardRouter
-              item={item}
-              onOpen={openItem}
-              enrichment={{
-                reelCaptions,
-                reelCovers,
-                profilePhotos,
-                linkedInPhotos,
-                xAvatars,
-                brokenCovers,
-                markCoverBroken,
-                markProfileThumbBad,
-                downloadingId,
-                onDownloadImage: (next) => void onDownloadImage(next),
-              }}
-            />
-            <DeleteControl
-              label={`Remove ${item.title?.trim() || "item"}`}
-              disabled={deletingId === item.id || removingSelected}
-              onDelete={() => void onDeleteItem(item)}
-            />
-            </div>
+            <div
+              key={item.id}
+              className={`relative min-w-0 rounded-xl ${selectedIds.has(item.id) ? "ring-2 ring-foreground" : ""}`}
+            >
+              <ItemCardRouter
+                item={item}
+                onOpen={openItem}
+                enrichment={{
+                  reelCaptions,
+                  reelCovers,
+                  profilePhotos,
+                  linkedInPhotos,
+                  xAvatars,
+                  brokenCovers,
+                  markCoverBroken,
+                  markProfileThumbBad,
+                }}
+              />
+              {choosing ? (
+                <label className="absolute left-2 top-2 z-20 inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-surface/95 px-2.5 py-1 text-xs font-medium text-foreground shadow-sm">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-foreground"
+                    checked={selectedIds.has(item.id)}
+                    disabled={selectionBusy}
+                    aria-label={`Select ${item.title?.trim() || "item"}`}
+                    onChange={() => toggleSelected(item.id)}
+                  />
+                  {selectedIds.has(item.id) ? "Selected" : "Select"}
+                </label>
+              ) : null}
+              <ItemActionsMenu
+                itemId={item.id}
+                currentName={displayedItemTitle(item, reelCaptions)}
+                disabled={selectionBusy || renamingId === item.id}
+                showDownload={item.content_type === "image"}
+                downloading={downloadingId === item.id}
+                onRename={(title) => onRenameItem(item, title)}
+                onRemove={() => void onDeleteItem(item)}
+                onDownload={() => void onDownloadImage(item)}
+              />
             </div>
           ))}
         </div>

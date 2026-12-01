@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 
 import { displayImageSrc } from "@/lib/item-fields";
 
+import { MediaBadge } from "./MediaBadge";
+
 export function LinkMediaFrame({
   src,
   alt,
@@ -64,11 +66,7 @@ export function LinkMediaFrame({
           {fallback}
         </div>
       )}
-      {badge ? (
-        <span className="absolute left-2.5 top-2.5 rounded-md bg-black/45 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-white">
-          {badge}
-        </span>
-      ) : null}
+      <MediaBadge label={badge} />
     </div>
   );
 }

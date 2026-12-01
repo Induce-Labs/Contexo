@@ -10,9 +10,8 @@ export function TextsWorkspace({ categoryName }: { categoryName: string }) {
     categoryId: "texts",
     categoryName,
     tone: "texts",
-    description: "Saved selections appear in General after you add your first text.",
-    emptyMessage:
-      "No texts yet. Save a selection from the extension to create the General folder.",
+    description: "Saved selections land in the General folder. Create more folders as you like.",
+    emptyMessage: "No texts yet. Save a selection from the extension to fill General.",
     allowsUploads: false,
     includeLinkSources: false,
     buildDisplayFolders: ({ rootFolders }) =>
