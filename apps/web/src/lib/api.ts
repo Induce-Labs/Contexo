@@ -113,6 +113,17 @@ export async function apiDelete(path: string, opts?: { accessToken?: string }): 
   await apiRequest<void>(path, { ...opts, method: "DELETE" });
 }
 
+export async function fetchItemImagePreview(accessToken: string, itemId: string): Promise<Blob> {
+  const response = await fetch(`${getApiBaseUrl()}/items/${encodeURIComponent(itemId)}/image-preview`, {
+    headers: { Authorization: `Bearer ${accessToken}`, Accept: "image/*" },
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw new Error(`Could not load image preview (HTTP ${response.status}).`);
+  }
+  return response.blob();
+}
+
 export type HealthResponse = {
   status: string;
   service: string;
@@ -136,7 +147,22 @@ export type ItemResponse = {
   extracted_text?: string | null;
   created_at: string;
   updated_at: string;
+  mime_type?: string | null;
+  byte_size?: number | null;
 };
+
+export function fetchUploadFormats(accessToken: string): Promise<{ items: { id: string; count: number }[] }> { return apiGet("/upload-formats", { accessToken }); }
+export function fetchUploadFormatItems(accessToken: string, group: string): Promise<{ items: ItemResponse[] }> { return apiGet(`/upload-formats/${encodeURIComponent(group)}/items`, { accessToken }); }
+export function fetchUploadedFileUrl(accessToken: string, itemId: string): Promise<{ url: string }> { return apiGet(`/items/${encodeURIComponent(itemId)}/file-url`, { accessToken }); }
+export async function uploadFile(accessToken: string, file: File, group?: string): Promise<void> {
+  const params = new URLSearchParams({ filename: file.name });
+  params.set("scope", group === "images" ? "images" : "files");
+  if (group) params.set("group", group);
+  const response = await fetch(`${getApiBaseUrl()}/uploads?${params}`, { method: "POST", headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/octet-stream" }, body: file });
+  if (!response.ok) { const payload = await response.json().catch(() => null); throw new Error(payload?.error?.message || `Upload failed (HTTP ${response.status}).`); }
+}
+
+export type RecentItemResponse = ItemResponse & { activity_at: string };
 
 export type FolderResponse = {
   id: string;
@@ -148,30 +174,147 @@ export type FolderResponse = {
   updated_at: string;
 };
 
+export type SpaceResponse = { id: string; name: string; description: string | null; item_count: number; created_at: string; updated_at: string };
+export function fetchSpaces(accessToken: string): Promise<{ items: SpaceResponse[] }> { return apiGet("/spaces", { accessToken }); }
+export function createSpace(accessToken: string, payload: { name: string; description?: string }): Promise<SpaceResponse> { return apiPost("/spaces", payload, { accessToken }); }
+export function fetchSpace(accessToken: string, spaceId: string): Promise<SpaceResponse> { return apiGet(`/spaces/${spaceId}`, { accessToken }); }
+export function updateSpace(accessToken: string, spaceId: string, payload: { name?: string; description?: string | null }): Promise<SpaceResponse> { return apiPatch(`/spaces/${spaceId}`, payload, { accessToken }); }
+export function deleteSpace(accessToken: string, spaceId: string): Promise<void> { return apiDelete(`/spaces/${spaceId}`, { accessToken }); }
+export function fetchSpaceItems(accessToken: string, spaceId: string, opts: { q?: string; sort?: string; content_type?: string; source_section?: string; offset?: string } = {}): Promise<{ items: ItemResponse[] }> {
+  const params = new URLSearchParams({ limit: "100" });
+  for (const [key, value] of Object.entries(opts)) if (value) params.set(key, value);
+  return apiGet(`/spaces/${spaceId}/items?${params}`, { accessToken });
+}
+export function addItemsToSpace(accessToken: string, spaceId: string, itemIds: string[]): Promise<void> { return apiPost(`/spaces/${spaceId}/items`, { item_ids: itemIds }, { accessToken }); }
+export function removeItemFromSpace(accessToken: string, spaceId: string, itemId: string): Promise<void> { return apiDelete(`/spaces/${spaceId}/items/${itemId}`, { accessToken }); }
+
 export type SourceSectionResponse = {
   id: string;
   name: string;
   item_count: number;
 };
 
+export type ConnectedAccountResponse = {
+  id: string;
+  provider: string;
+  provider_account_id: string | null;
+  status: "connected" | "disconnected" | "error";
+  display_name: string | null;
+  connected_at: string;
+  updated_at: string;
+  disconnected_at: string | null;
+  last_successful_sync_at: string | null;
+};
+
+export type ProviderResourceResponse = {
+  id: string;
+  name: string;
+  resource_type: "folder" | "file";
+  mime_type: string | null;
+  web_url: string | null;
+  modified_at: string | null;
+  size: number | null;
+  parent_id: string | null;
+};
+
+export type SyncSelectionResponse = {
+  id: string;
+  connected_account_id: string;
+  external_id: string;
+  external_path: string | null;
+  resource_type: "folder" | "file";
+  created_at: string;
+  name?: string | null;
+  mime_type?: string | null;
+};
+
+export type ImportResourcesResponse = {
+  imported: number;
+  updated: number;
+  skipped: number;
+  partial: number;
+  failed: { resource_id: string; reason: string }[];
+  complete: boolean;
+  next_cursor: number | null;
+};
+
+export function fetchConnections(accessToken: string): Promise<{ items: ConnectedAccountResponse[] }> {
+  return apiGet("/connections", { accessToken });
+}
+
+export function startProviderOAuth(accessToken: string, provider: string): Promise<{ authorization_url: string }> {
+  return apiPost(`/connections/oauth/${provider === "google_drive" ? "google-drive" : provider}/start`, {}, { accessToken });
+}
+
+export function disconnectProvider(accessToken: string, connectionId: string): Promise<ConnectedAccountResponse> {
+  return apiPost(`/connections/${connectionId}/disconnect`, {}, { accessToken });
+}
+
+export function fetchConnectionSelections(accessToken: string, connectionId: string): Promise<{ items: SyncSelectionResponse[] }> {
+  return apiGet(`/connections/${connectionId}/selections`, { accessToken });
+}
+
+export function fetchProviderResources(
+  accessToken: string,
+  connectionId: string,
+  opts: { parentId?: string | null; pageToken?: string | null } = {},
+): Promise<{ items: ProviderResourceResponse[]; next_page_token: string | null }> {
+  const params = new URLSearchParams();
+  if (opts.parentId) params.set("parent_id", opts.parentId);
+  if (opts.pageToken) params.set("page_token", opts.pageToken);
+  return apiGet(`/connections/${connectionId}/resources?${params.toString()}`, { accessToken });
+}
+
+export function replaceConnectionSelections(
+  accessToken: string,
+  connectionId: string,
+  items: { external_id: string; external_path?: string | null; resource_type: "folder" | "file" }[],
+): Promise<{ items: SyncSelectionResponse[] }> {
+  return apiRequest(`/connections/${connectionId}/selections`, {
+    accessToken, method: "PUT", body: { items },
+  });
+}
+
+export function importConnectionSelections(
+  accessToken: string,
+  connectionId: string,
+  selectionIds: string[],
+  cursor = 0,
+): Promise<ImportResourcesResponse> {
+  return apiPost(`/connections/${connectionId}/import`, { selection_ids: selectionIds, cursor }, { accessToken });
+}
+
 export function fetchHealth(): Promise<HealthResponse> {
   return apiGet<HealthResponse>("/health");
+}
+
+export function fetchRecents(
+  accessToken: string,
+  limit = 50,
+  offset = 0,
+): Promise<{ items: RecentItemResponse[] }> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  return apiGet(`/recents?${params.toString()}`, { accessToken });
 }
 
 export function fetchMe(accessToken: string): Promise<MeResponse> {
   return apiGet<MeResponse>("/me", { accessToken });
 }
 
-export function fetchCategoryItems(
+export async function fetchCategoryItems(
   accessToken: string,
   categoryId: string,
   sourceSection?: string,
 ): Promise<{ items: ItemResponse[] }> {
-  const params = new URLSearchParams({ category_id: categoryId, limit: "100" });
-  if (sourceSection) {
-    params.set("source_section", sourceSection);
+  const items: ItemResponse[] = [];
+  const limit = 200;
+  while (true) {
+    const params = new URLSearchParams({ category_id: categoryId, limit: String(limit), offset: String(items.length) });
+    if (sourceSection) params.set("source_section", sourceSection);
+    const page = await apiGet<{ items: ItemResponse[] }>(`/items?${params.toString()}`, { accessToken });
+    items.push(...page.items);
+    if (page.items.length < limit) return { items };
   }
-  return apiGet<{ items: ItemResponse[] }>(`/items?${params.toString()}`, { accessToken });
 }
 
 export function fetchLinkSourceSections(
@@ -257,4 +400,12 @@ export function uploadIntoFolder(
   payload: { filename?: string; mime_type?: string; title?: string },
 ): Promise<ItemResponse> {
   return apiPost<ItemResponse>(`/folders/${folderId}/uploads`, payload, { accessToken });
+}
+
+export function startGoogleOnePick(accessToken: string, connectionId: string): Promise<{ authorization_url: string }> {
+  return apiPost(`/connections/${connectionId}/google-onepick/start`, {}, { accessToken });
+}
+
+export function fetchPickerToken(accessToken: string, connectionId: string): Promise<{ access_token: string }> {
+  return apiPost(`/connections/${connectionId}/picker-token`, {}, { accessToken });
 }

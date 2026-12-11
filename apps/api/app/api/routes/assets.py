@@ -11,6 +11,7 @@ from app.core.authorization import require_owned_row
 from app.core.db import get_connection
 from app.core.errors import NotFoundError
 from app.core.storage import (
+    asset_bucket,
     build_object_key,
     create_presigned_download_url,
     create_presigned_upload_url,
@@ -113,7 +114,7 @@ def get_download_url(
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT user_id, storage_key
+                SELECT user_id, storage_key, metadata
                 FROM uploaded_assets
                 WHERE id = %s
                 """,
@@ -125,7 +126,7 @@ def get_download_url(
     expires_in = get_presign_ttl_seconds()
     download_url = create_presigned_download_url(
         client=get_storage_client(),
-        bucket=get_storage_bucket(),
+        bucket=asset_bucket(owned.get("metadata")),
         object_key=owned["storage_key"],
         expires_in=expires_in,
     )

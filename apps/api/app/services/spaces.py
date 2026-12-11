@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from app.core.authorization import require_owned_row
+from app.core.errors import AppError
+
+
+def _space(conn: psycopg.Connection, space_id: UUID, user_id: str) -> dict[str, Any]:
+    with conn.cursor() as cur:
+        cur.execute("SELECT id,user_id,name,description,created_at,updated_at FROM spaces WHERE id=%s", (space_id,))
+        return require_owned_row(cur.fetchone(), requester_user_id=user_id, resource_label="space")
+
+
+def list_spaces(conn: psycopg.Connection, user_id: str) -> list[dict[str, Any]]:
+    with conn.cursor() as cur:
+        cur.execute("""SELECT s.id,s.name,s.description,s.created_at,s.updated_at,count(si.item_id)::int item_count
+                       FROM spaces s LEFT JOIN space_items si ON si.space_id=s.id
+                       WHERE s.user_id=%s GROUP BY s.id ORDER BY s.updated_at DESC""", (user_id,))
+        return list(cur.fetchall())
+
+
+def get_space(conn: psycopg.Connection, space_id: UUID, user_id: str) -> dict[str, Any]:
+    row = _space(conn, space_id, user_id)
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*)::int AS item_count FROM space_items WHERE space_id=%s", (space_id,))
+        row["item_count"] = cur.fetchone()["item_count"]
+    return row
+
+
+def create_space(conn: psycopg.Connection, user_id: str, name: str, description: str | None) -> dict[str, Any]:
+    name = name.strip()
+    if not name:
+        raise AppError("Space name is required", code="validation_error", status_code=422)
+    with conn.cursor() as cur:
+        cur.execute("INSERT INTO spaces(user_id,name,description) VALUES(%s,%s,%s) RETURNING id,name,description,created_at,updated_at", (user_id,name,description.strip() if description and description.strip() else None))
+        return cur.fetchone() | {"item_count": 0}
+
+
+def update_space(conn: psycopg.Connection, space_id: UUID, user_id: str, name: str | None, description: str | None, fields: set[str]) -> dict[str, Any]:
+    _space(conn, space_id, user_id)
+    if "name" in fields and (name is None or not name.strip()):
+        raise AppError("Space name is required", code="validation_error", status_code=422)
+    values: list[Any] = []
+    sets = ["updated_at=now()"]
+    if "name" in fields:
+        sets.append("name=%s"); values.append(name.strip() if name else "")
+    if "description" in fields:
+        sets.append("description=%s"); values.append(description.strip() or None if description else None)
+    values.extend([space_id, user_id])
+    with conn.cursor() as cur:
+        cur.execute(f"UPDATE spaces SET {','.join(sets)} WHERE id=%s AND user_id=%s", tuple(values))
+    return get_space(conn, space_id, user_id)
+
+
+def delete_space(conn: psycopg.Connection, space_id: UUID, user_id: str) -> None:
+    _space(conn, space_id, user_id)
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM spaces WHERE id=%s AND user_id=%s", (space_id,user_id))
+
+
+def list_items(conn: psycopg.Connection, space_id: UUID, user_id: str, *, limit: int, offset: int, q: str | None, content_type: str | None, source_section: str | None, sort: str) -> list[dict[str, Any]]:
+    _space(conn, space_id, user_id)
+    order = {"added": "si.added_at DESC", "updated": "i.updated_at DESC", "name_asc": "i.title ASC NULLS LAST", "name_desc": "i.title DESC NULLS LAST"}.get(sort, "si.added_at DESC")
+    clauses = ["si.space_id=%s", "i.user_id=%s"]
+    params: list[Any] = [space_id,user_id]
+    if q:
+        clauses.append("i.search_vector @@ websearch_to_tsquery('english', %s)"); params.append(q)
+    if content_type:
+        clauses.append("i.content_type=%s"); params.append(content_type)
+    if source_section:
+        clauses.append("i.source_section=%s"); params.append(source_section)
+    params.extend([limit, offset])
+    with conn.cursor() as cur:
+        cur.execute(f"""SELECT i.id,i.category_id,i.content_type,i.title,i.source_url,i.source_domain,i.source_section,i.extracted_text,i.created_at,i.updated_at,si.added_at
+                       FROM space_items si JOIN saved_items i ON i.id=si.item_id WHERE {' AND '.join(clauses)} ORDER BY {order}, i.id LIMIT %s OFFSET %s""", tuple(params))
+        return list(cur.fetchall())
+
+
+def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: list[UUID]) -> None:
+    _space(conn, space_id, user_id)
+    if not item_ids:
+        raise AppError("At least one item is required", code="validation_error", status_code=422)
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(DISTINCT id)::int AS n FROM saved_items WHERE user_id=%s AND id=ANY(%s)", (user_id,item_ids))
+        if cur.fetchone()["n"] != len(set(item_ids)):
+            raise AppError("One or more items were not found", code="item_not_found", status_code=404)
+        cur.execute("INSERT INTO space_items(space_id,item_id) SELECT %s, unnest(%s::uuid[]) ON CONFLICT DO NOTHING", (space_id,item_ids))
+
+
+def remove_item(conn: psycopg.Connection, space_id: UUID, item_id: UUID, user_id: str) -> None:
+    _space(conn, space_id, user_id)
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM space_items si USING saved_items i WHERE si.space_id=%s AND si.item_id=%s AND i.id=si.item_id AND i.user_id=%s", (space_id,item_id,user_id))

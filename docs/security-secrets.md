@@ -15,6 +15,7 @@ Document secret names (not values), where they live, and rotation expectations f
 | Google OAuth client secret | Neon Auth provider config | Neon Console (never in app env) |
 | `NEON_STORAGE_*` access keys | API storage | `apps/api/.env` / host secret manager |
 | Connected provider tokens | API DB `connected_account_secrets` | server-only encrypted payload column |
+| `PROVIDER_TOKEN_ENCRYPTION_KEY` | FastAPI | Server secret manager; URL-safe base64 of 32 random bytes |
 | Neon CLI / MCP credentials | Local tooling | Neon profile / OS credential store |
 | Vercel / deploy tokens | CI/CD | platform secret manager |
 
@@ -24,6 +25,7 @@ Document secret names (not values), where they live, and rotation expectations f
 - Never prefix secrets with `NEXT_PUBLIC_`
 - Extension must not embed OAuth secrets, DB URLs, or storage keys
 - Logs redact sensitive keys (`token`, `authorization`, `client_secret`, etc.)
+- Provider credentials use AES-256-GCM with a fresh 96-bit nonce per encryption; the key is not stored in the database. Preserve the key as a critical secret. Key loss makes stored provider credentials unreadable; key rotation requires re-encrypting stored values before retiring the old key.
 - If a secret is exposed: revoke/rotate immediately and review access logs
 
 ## Rotation

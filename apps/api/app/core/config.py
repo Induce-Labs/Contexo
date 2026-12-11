@@ -31,6 +31,16 @@ class Settings(BaseSettings):
     database_url: str | None = Field(default=None, alias="DATABASE_URL")
     neon_auth_base_url: str | None = Field(default=None, alias="NEON_AUTH_BASE_URL")
     neon_auth_jwks_url: str | None = Field(default=None, alias="NEON_AUTH_JWKS_URL")
+    provider_token_encryption_key: str | None = Field(
+        default=None, alias="PROVIDER_TOKEN_ENCRYPTION_KEY"
+    )
+    web_app_origin: str = Field(default="http://localhost:3000", alias="WEB_APP_ORIGIN")
+    google_oauth_client_id: str | None = Field(default=None, alias="GOOGLE_OAUTH_CLIENT_ID")
+    google_oauth_client_secret: str | None = Field(default=None, alias="GOOGLE_OAUTH_CLIENT_SECRET")
+    google_oauth_redirect_uri: str | None = Field(default=None, alias="GOOGLE_OAUTH_REDIRECT_URI")
+    microsoft_oauth_client_id: str | None = Field(default=None, alias="MICROSOFT_OAUTH_CLIENT_ID")
+    microsoft_oauth_client_secret: str | None = Field(default=None, alias="MICROSOFT_OAUTH_CLIENT_SECRET")
+    microsoft_oauth_redirect_uri: str | None = Field(default=None, alias="MICROSOFT_OAUTH_REDIRECT_URI")
     neon_storage_endpoint: str | None = Field(default=None, alias="NEON_STORAGE_ENDPOINT")
     neon_storage_region: str = Field(default="aws-ap-southeast-1", alias="NEON_STORAGE_REGION")
     neon_storage_access_key_id: str | None = Field(
@@ -40,6 +50,7 @@ class Settings(BaseSettings):
         default=None, alias="NEON_STORAGE_SECRET_ACCESS_KEY"
     )
     neon_storage_bucket: str | None = Field(default=None, alias="NEON_STORAGE_BUCKET")
+    neon_storage_documents_bucket: str = Field(default="documents", alias="NEON_STORAGE_DOCUMENTS_BUCKET")
     neon_storage_presign_ttl_seconds: int = Field(
         default=900,
         alias="NEON_STORAGE_PRESIGN_TTL_SECONDS",

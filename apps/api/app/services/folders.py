@@ -27,7 +27,7 @@ def get_folder_for_user(
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT id, user_id, category_id, parent_folder_id, name, created_at, updated_at
+            SELECT id, user_id, category_id, parent_folder_id, name, system_format, created_at, updated_at
             FROM folders
             WHERE id = %s
             """,
@@ -439,6 +439,8 @@ def delete_folder_for_user(
     user_id: str,
 ) -> None:
     folder = get_folder_for_user(conn, folder_id=folder_id, user_id=user_id)
+    if folder.get("system_format"):
+        raise ForbiddenError("System format folders cannot be removed")
     if (
         folder.get("parent_folder_id") is None
         and str(folder.get("name") or "").strip().lower() == GENERAL_FOLDER_NAME.lower()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 
 from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.db import get_connection
@@ -12,10 +12,13 @@ from app.schemas.items import (
     CreateItemRequest,
     ItemResponse,
     ListItemsResponse,
+    ListRecentsResponse,
+    RecentItemResponse,
     SearchResponse,
     UpdateItemTitleRequest,
 )
 from app.services import items as items_service
+from app.services import provider_resources
 
 router = APIRouter(tags=["items"])
 
@@ -33,6 +36,24 @@ def _to_item(row: dict) -> ItemResponse:
         created_at=row["created_at"].isoformat(),
         updated_at=row["updated_at"].isoformat(),
     )
+
+
+def _to_recent_item(row: dict) -> RecentItemResponse:
+    item = _to_item(row)
+    return RecentItemResponse(**item.model_dump(), activity_at=row["activity_at"].isoformat())
+
+
+@router.get("/recents", response_model=ListRecentsResponse)
+def list_recents(
+    user: AuthenticatedUser = Depends(get_current_user),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> ListRecentsResponse:
+    with get_connection() as conn:
+        rows = items_service.list_recent_items_for_user(
+            conn, user_id=user.user_id, limit=limit, offset=offset
+        )
+    return ListRecentsResponse(items=[_to_recent_item(row) for row in rows])
 
 
 @router.get("/items", response_model=ListItemsResponse)
@@ -84,6 +105,30 @@ def get_item(
     with get_connection() as conn:
         row = items_service.get_item_for_user(conn, item_id=item_id, user_id=user.user_id)
     return _to_item(row)
+
+
+@router.get("/items/{item_id}/image-preview")
+def get_image_preview(
+    item_id: UUID,
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> Response:
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT storage_key, mime_type, metadata FROM uploaded_assets WHERE user_id=%s AND item_id=%s AND mime_type LIKE 'image/%%' ORDER BY created_at DESC LIMIT 1", (user.user_id,item_id))
+            asset = cur.fetchone()
+        if asset:
+            from app.core.storage import asset_bucket, get_storage_client
+            obj = get_storage_client().get_object(Bucket=asset_bucket(asset.get("metadata")), Key=asset["storage_key"])
+            return Response(content=obj["Body"].read(), media_type=asset["mime_type"], headers={"Cache-Control":"private, max-age=300", "X-Content-Type-Options":"nosniff"})
+        content, media_type = provider_resources.google_image_preview(
+            conn, item_id=item_id, user_id=user.user_id
+        )
+        conn.commit()
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.patch("/items/{item_id}", response_model=ItemResponse)

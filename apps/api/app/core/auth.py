@@ -77,7 +77,9 @@ def _fetch_jwks() -> dict[str, Any]:
 
     url = _jwks_url()
     try:
-        response = httpx.get(url, timeout=10.0)
+        # Local developer proxy settings can point at an unavailable proxy and
+        # prevent JWT verification even when Neon is directly reachable.
+        response = httpx.get(url, timeout=10.0, trust_env=False)
         response.raise_for_status()
     except httpx.HTTPError as exc:
         logger.warning("jwks_fetch_failed", error_type=type(exc).__name__)

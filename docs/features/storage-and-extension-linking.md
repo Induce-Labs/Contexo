@@ -11,6 +11,7 @@ Complete three Phase 1 foundations: Neon Object Storage SDK wiring, extension-to
   - `GET /api/v1/assets` lists only the authenticated user's assets
   - `GET /api/v1/assets/{asset_id}/download-url` returns a presigned GET URL only for the asset owner
 - Object keys are namespaced by authenticated user id (`<user_id>/<uuid>-<safe-filename>`) to reduce cross-user leakage risk.
+- Provider OAuth credential payloads are encrypted with AES-256-GCM before upsert to `connected_account_secrets`; decryption is owner-scoped. The API requires server-only `PROVIDER_TOKEN_ENCRYPTION_KEY` when these helpers are used.
 - Extension account linking uses Chrome Identity sign-in against the web `/auth/extension` bridge (see `docs/features/extension-auth.md`). The service worker stores the resulting JWT and validates it via `GET /api/v1/me`.
 - Save actions in the extension require a signed-in account first.
 

@@ -20,7 +20,7 @@ export default function SignUpPage() {
     <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-center px-6 py-12">
       <h1 className="text-2xl font-semibold tracking-tight text-foreground">Create your account</h1>
       <p className="mt-2 text-sm text-muted">
-        Save and organise information across Categories, Recents, and Connections.
+        Save and organise information across Collection, Spaces, Recents, and Connections.
       </p>
 
       <form action={formAction} className="mt-8 flex flex-col gap-4">

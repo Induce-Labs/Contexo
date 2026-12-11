@@ -67,12 +67,12 @@ export const CATEGORIES: CategoryDefinition[] = [
   },
   {
     id: "pdfs",
-    name: "PDFs",
-    description: "What you can save",
+    name: "Other formats",
+    description: "PDFs, documents, text files, spreadsheets, presentations, and other supported file formats.",
     previewLabels: [
-      "Research papers and reports",
-      "Slide decks and manuals",
-      "Any PDF you upload into a folder",
+      "PDFs and documents",
+      "Text files and spreadsheets",
+      "Presentations and other supported formats",
     ],
     tone: "pdfs",
   },

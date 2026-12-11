@@ -22,6 +22,10 @@ SENSITIVE_KEYS = frozenset(
         "database_url",
         "api_key",
         "client_secret",
+        "oauth_code",
+        "authorization_code",
+        "access-token",
+        "refresh-token",
         "encrypted_payload",
         "session_id",
         "jwks",
@@ -32,6 +36,13 @@ SENSITIVE_KEYS = frozenset(
 def _redact_value(key: str, value: Any) -> Any:
     if key.lower() in SENSITIVE_KEYS:
         return "[REDACTED]"
+    if isinstance(value, dict):
+        return {
+            nested_key: _redact_value(str(nested_key), nested_value)
+            for nested_key, nested_value in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_redact_value(key, nested_value) for nested_value in value]
     return value
 
 
@@ -46,6 +57,9 @@ def _redact_event_dict(
 def configure_logging(*, debug: bool) -> None:
     level = logging.DEBUG if debug else logging.INFO
     logging.basicConfig(format="%(message)s", stream=sys.stdout, level=level)
+    # SDK debug logs include signed request headers and presigned URLs.
+    for name in ("botocore", "boto3", "urllib3", "httpx", "httpcore", "s3transfer"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
     structlog.configure(
         processors=[

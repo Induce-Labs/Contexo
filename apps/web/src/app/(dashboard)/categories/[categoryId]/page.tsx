@@ -29,7 +29,7 @@ function CategoryDetailFallback() {
           </Link>
           <nav className="flex items-center gap-2 text-sm text-muted" aria-label="Breadcrumb">
             <Link href="/categories" className="hover:text-foreground">
-              Categories
+              Collection
             </Link>
             <span aria-hidden>{">"}</span>
             <span className="h-4 w-16 animate-pulse rounded bg-accent-soft" />
@@ -67,7 +67,7 @@ async function CategoryDetailContent({
           </Link>
           <nav className="flex items-center gap-2 text-sm text-muted" aria-label="Breadcrumb">
             <Link href="/categories" className="hover:text-foreground">
-              Categories
+              Collection
             </Link>
             <span aria-hidden>{">"}</span>
             <span className="font-medium text-foreground">{category.name}</span>

@@ -20,6 +20,14 @@ class ListItemsResponse(BaseModel):
     items: list[ItemResponse]
 
 
+class RecentItemResponse(ItemResponse):
+    activity_at: str
+
+
+class ListRecentsResponse(BaseModel):
+    items: list[RecentItemResponse]
+
+
 class SearchResponse(BaseModel):
     query: str
     items: list[ItemResponse]

@@ -1,4 +1,9 @@
-import type { ItemResponse } from "@/lib/api";
+"use client";
+
+import { useEffect, useState } from "react";
+
+import { fetchItemImagePreview, type ItemResponse } from "@/lib/api";
+import { getAccessJwt } from "@/lib/auth/access-token";
 import { displayImageSrc, filenameFromUrl, getImageUrl } from "@/lib/item-fields";
 
 import { itemFormatBadge } from "../item-format-badge";
@@ -13,9 +18,37 @@ export function ImageCard({
   onOpen: (item: ItemResponse) => void;
 }) {
   const imageUrl = getImageUrl(item);
-  if (!imageUrl) {
-    return null;
-  }
+  const isGoogleDriveImage = Boolean(item.source_url?.includes("drive.google.com")) || !imageUrl;
+  const [drivePreview, setDrivePreview] = useState<{ itemId: string; url: string } | null>(null);
+
+  useEffect(() => {
+    if (!isGoogleDriveImage) {
+      return;
+    }
+
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    async function loadPreview() {
+      try {
+        const token = await getAccessJwt();
+        const blob = await fetchItemImagePreview(token, item.id);
+        objectUrl = URL.createObjectURL(blob);
+        if (!cancelled) setDrivePreview({ itemId: item.id, url: objectUrl });
+        else URL.revokeObjectURL(objectUrl);
+      } catch {
+        // Leave the media area as a neutral placeholder when Drive cannot preview it.
+      }
+    }
+    void loadPreview();
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [isGoogleDriveImage, item.id]);
+
+  const previewSrc = isGoogleDriveImage
+    ? drivePreview?.itemId === item.id ? drivePreview.url : null
+    : imageUrl ? displayImageSrc(imageUrl) : null;
 
   return (
     <li className="flex h-full min-w-0 list-none flex-col">
@@ -26,14 +59,16 @@ export function ImageCard({
       >
         <div className="relative aspect-video w-full overflow-hidden bg-[#ececec]">
           <MediaBadge label={itemFormatBadge(item)} />
-          {/* eslint-disable-next-line @next/next/no-img-element -- remote saved URLs */}
-          <img
-            src={displayImageSrc(imageUrl)}
-            alt={item.title || "Saved image"}
-            className="absolute inset-0 h-full w-full object-cover"
-            loading="lazy"
-            referrerPolicy="no-referrer"
-          />
+          {previewSrc ? (
+            // eslint-disable-next-line @next/next/no-img-element -- Drive previews use an authenticated blob URL
+            <img
+              src={previewSrc}
+              alt={item.title || "Saved image"}
+              className="absolute inset-0 h-full w-full object-cover"
+              loading="lazy"
+              referrerPolicy="no-referrer"
+            />
+          ) : null}
         </div>
         <CardCaption>{item.title || item.source_domain || "Untitled"}</CardCaption>
       </button>

@@ -1,5 +1,7 @@
 # Contexo V1 Phase 1 — database schema
 
+For uploads, migrations `009_uploaded_file_type` and `010_system_format_folders` add the `file` saved-item type and protected `folders.system_format` identifiers. Upload metadata and private object keys are stored in `uploaded_assets`; existing PDFs retain their IDs and folder references. See [uploads](features/uploads.md).
+
 **Project:** Contexo (`restless-bonus-60434246`)  
 **Region:** `aws-ap-southeast-1` (Singapore; Object Storage supported)  
 **Dev branch:** `development` (`br-long-sun-bijxozpt`)  
@@ -66,6 +68,7 @@ Canonical saved content (extension captures, uploads, synced items).
 - `search_vector tsvector` generated from title, source domain, source section, indexed text, and non-URL extracted text
 - `metadata JSONB NOT NULL DEFAULT '{}'`
 - `created_at`, `updated_at TIMESTAMPTZ`
+- `activity_at TIMESTAMPTZ NULL` — user-initiated save/import activity. New user saves set it; background-discovered imports may leave it null and background updates must not change it. Migrations `005_recent_activity` and `006_recent_activity_optional` backfill existing items and allow background imports to stay out of Recents.
 
 ### `folders`
 
@@ -114,12 +117,14 @@ OAuth-connected providers (Drive, Notion, Dropbox, OneDrive).
 - `connected_at`, `updated_at`, `disconnected_at TIMESTAMPTZ`
 - Unique `(user_id, provider, provider_account_id)`
 
+`provider_oauth_states` (migration `007_provider_oauth_state`) stores short-lived, hashed state identifiers bound to a user/provider. Its PKCE verifier and nonce payload is encrypted, expires after ten minutes, and is deleted atomically when the callback consumes it.
+
 ### `connected_account_secrets`
 
 Server-only credential storage for connected accounts.
 
 - `connected_account_id UUID PRIMARY KEY → connected_accounts(id) ON DELETE CASCADE`
-- `encrypted_payload TEXT NOT NULL` (app-level encryption later; never return via API)
+- `encrypted_payload TEXT NOT NULL` (AES-256-GCM encrypted by the API; never return via API)
 - `updated_at TIMESTAMPTZ`
 
 ### `sync_selections`
@@ -152,7 +157,7 @@ Maps external provider objects to Contexo items; supports update/delete sync.
 
 ## Indexes (Phase 1 query patterns)
 
-- Recents: `(user_id, created_at DESC)` on `saved_items`
+- Recents activity: `(user_id, activity_at DESC, created_at DESC)` on `saved_items`
 - Category browse: `(user_id, category_id, created_at DESC)` on `saved_items`
 - Link source sections: `(user_id, category_id, source_section)` on `saved_items`
 - Search: GIN on `saved_items.search_vector`
@@ -168,7 +173,7 @@ No blanket JSONB GIN indexes until a concrete containment query needs them.
 |-------|-----------|
 | Delete saved item | Cascades `folder_items`; `uploaded_assets.item_id` / `sync_states.item_id` set null |
 | Delete folder | Cascades child folders and `folder_items` (items remain) |
-| Disconnect provider | Account `status=disconnected`; sync stops; previously synced `saved_items` remain |
+| Disconnect provider | Account `status=disconnected`; local provider credentials and outstanding OAuth states are deleted; sync stops; previously synced `saved_items` remain |
 | Detectable source deletion | Sync job deletes/marks corresponding `saved_items` when detectable (app logic) |
 
 ## Applying migrations

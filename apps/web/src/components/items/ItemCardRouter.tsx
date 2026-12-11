@@ -51,7 +51,7 @@ export function ItemCardRouter({
     return <TextCard item={item} onOpen={onOpen} />;
   }
 
-  if (item.content_type === "pdf") {
+  if (item.content_type === "pdf" || item.content_type === "file") {
     return <PdfCard item={item} onOpen={onOpen} />;
   }
 

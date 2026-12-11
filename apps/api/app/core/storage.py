@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import boto3
 from botocore.client import BaseClient
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app.core.config import get_settings
@@ -64,12 +65,21 @@ def get_storage_client() -> BaseClient:
         region_name=region,
         aws_access_key_id=access_key,
         aws_secret_access_key=secret_key,
+        config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
     )
 
 
 def get_storage_bucket() -> str:
     _endpoint, _region, _access_key, _secret, bucket, _ttl = _storage_settings()
     return bucket
+
+
+def get_documents_bucket() -> str:
+    return get_settings().neon_storage_documents_bucket
+
+
+def asset_bucket(metadata: dict | None) -> str:
+    return (metadata or {}).get("storage_bucket") or get_storage_bucket()
 
 
 def get_presign_ttl_seconds() -> int:

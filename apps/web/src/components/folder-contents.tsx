@@ -1,28 +1,38 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { ItemActionsMenu } from "@/components/items/ItemActionsMenu";
 import { ItemCardRouter } from "@/components/items/ItemCardRouter";
 import { imageDownloadUrl, filenameFromUrl } from "@/components/items/images/ImageCard";
 import { useLinkEnrichers } from "@/components/items/links/hooks/useLinkEnrichers";
 import { displayedItemTitle } from "@/components/items/links/link-preview";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ChooseSpacesDialog } from "@/components/spaces/ChooseSpacesDialog";
+import { CATEGORY_VIEW_EVENT, readStoredView, type ViewMode } from "@/components/category-view-toggle";
 import {
   deleteSavedItem,
   renameSavedItem,
   fetchCategoryItems,
   fetchFolder,
   fetchFolderItems,
+  fetchUploadedFileUrl,
   type ItemResponse,
 } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
 
+type PendingDelete =
+  | { kind: "item"; item: ItemResponse }
+  | { kind: "selected" };
+
 type FolderContentsProps = {
-  mode: "folder" | "source";
+  mode: "folder" | "source" | "category";
   categoryId: string;
   folderId?: string;
   sourceId?: string;
   initialName: string;
+  headerAction?: ReactNode;
+  refreshVersion?: number;
 };
 
 async function downloadOriginalImage(url: string, filename: string): Promise<void> {
@@ -55,7 +65,16 @@ export function FolderContents({
   folderId,
   sourceId,
   initialName,
+  headerAction,
+  refreshVersion,
 }: FolderContentsProps) {
+  const [contextItem, setContextItem] = useState<string | null>(null);
+  const [view, setView] = useState<ViewMode>(() => readStoredView());
+  useEffect(() => {
+    function onView(event: Event) { const value = (event as CustomEvent<ViewMode>).detail; if (value === "grid" || value === "list") setView(value); }
+    window.addEventListener(CATEGORY_VIEW_EVENT, onView);
+    return () => window.removeEventListener(CATEGORY_VIEW_EVENT, onView);
+  }, []);
   const [folderName, setFolderName] = useState(initialName);
   const [items, setItems] = useState<ItemResponse[]>([]);
   const [status, setStatus] = useState("");
@@ -66,6 +85,7 @@ export function FolderContents({
   const [choosing, setChoosing] = useState(false);
   const [removingSelected, setRemovingSelected] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
 
   const onEnricherError = useCallback((message: string) => {
     setStatus(message);
@@ -130,7 +150,7 @@ export function FolderContents({
     return () => {
       cancelled = true;
     };
-  }, [mode, categoryId, folderId, sourceId, initialName]);
+  }, [mode, categoryId, folderId, sourceId, initialName, refreshVersion]);
 
   const selectedCount = items.filter((item) => selectedIds.has(item.id)).length;
   const allSelected = items.length > 0 && selectedCount === items.length;
@@ -161,19 +181,15 @@ export function FolderContents({
     setSelectedIds(new Set(items.map((item) => item.id)));
   }
 
-  function openItem(item: ItemResponse) {
+  async function openItem(item: ItemResponse) {
     if (!item.source_url) {
-      setStatus("This item has no source URL to open.");
+      try { const { url } = await fetchUploadedFileUrl(await getAccessJwt(), item.id); window.open(url, "_blank", "noopener,noreferrer"); } catch (error) { setStatus(error instanceof Error ? error.message : "Could not open item."); }
       return;
     }
     window.open(item.source_url, "_blank", "noopener,noreferrer");
   }
 
-  async function onDeleteItem(item: ItemResponse) {
-    const label = item.title?.trim() || "this item";
-    if (!window.confirm(`Remove “${label}” from Contexo? This deletes the saved item.`)) {
-      return;
-    }
+  async function deleteItemNow(item: ItemResponse) {
     setDeletingId(item.id);
     setStatus("");
     try {
@@ -188,8 +204,10 @@ export function FolderContents({
         next.delete(item.id);
         return next;
       });
+      setPendingDelete(null);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Could not delete this item.");
+      setPendingDelete(null);
     } finally {
       setDeletingId(null);
     }
@@ -211,13 +229,10 @@ export function FolderContents({
     }
   }
 
-  async function onRemoveSelected() {
+  async function removeSelectedNow() {
     const chosen = items.filter((item) => selectedIds.has(item.id));
     if (chosen.length === 0) {
-      return;
-    }
-    const noun = chosen.length === 1 ? "this saved item" : `${chosen.length} saved items`;
-    if (!window.confirm(`Remove ${noun} from Contexo? This deletes them.`)) {
+      setPendingDelete(null);
       return;
     }
     setRemovingSelected(true);
@@ -238,6 +253,7 @@ export function FolderContents({
       }
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Could not remove the selected items.");
+      setPendingDelete(null);
       return;
     } finally {
       if (removed.size > 0) {
@@ -251,6 +267,7 @@ export function FolderContents({
         });
       }
       setRemovingSelected(false);
+      setPendingDelete(null);
     }
     if (failures.length > 0) {
       setStatus(
@@ -259,10 +276,21 @@ export function FolderContents({
     }
   }
 
+  function confirmPendingDelete() {
+    if (!pendingDelete) {
+      return;
+    }
+    if (pendingDelete.kind === "item") {
+      void deleteItemNow(pendingDelete.item);
+      return;
+    }
+    void removeSelectedNow();
+  }
+
   async function onDownloadImage(item: ItemResponse) {
     const fileUrl = imageDownloadUrl(item);
     if (!fileUrl) {
-      setStatus("This item has no source URL to download.");
+      try { const { url } = await fetchUploadedFileUrl(await getAccessJwt(), item.id); window.open(url, "_blank", "noopener,noreferrer"); } catch (error) { setStatus(error instanceof Error ? error.message : "Could not download image."); }
       return;
     }
     setDownloadingId(item.id);
@@ -292,8 +320,10 @@ export function FolderContents({
             {!busy && selectedCount > 0 ? ` · ${selectedCount} selected` : ""}
           </p>
         </div>
-        {!busy && items.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {headerAction}
+          {!busy && items.length > 0 ? (
+            <>
             <label className="flex h-9 cursor-pointer items-center gap-2 rounded-full border border-border bg-surface px-3 text-sm font-medium text-foreground">
               <input
                 type="checkbox"
@@ -313,14 +343,15 @@ export function FolderContents({
               <button
                 type="button"
                 disabled={selectionBusy}
-                onClick={() => void onRemoveSelected()}
+                onClick={() => setPendingDelete({ kind: "selected" })}
                 className="h-9 rounded-full border border-border bg-surface px-3 text-sm font-semibold text-foreground hover:border-foreground/30 disabled:opacity-60"
               >
                 {removingSelected ? "Removing…" : `Remove ${selectedCount}`}
               </button>
             ) : null}
-          </div>
-        ) : null}
+            </>
+          ) : null}
+        </div>
       </div>
 
       {busy ? <p className="mt-5 text-sm text-muted">Loading…</p> : null}
@@ -331,19 +362,21 @@ export function FolderContents({
       ) : null}
 
       {!busy && items.length === 0 && !status ? (
-        <p className="mt-5 text-sm text-muted">No items in this folder yet.</p>
+        <p className="mt-5 text-sm text-muted">{mode === "category" ? "No saved items yet." : "No items here yet."}</p>
       ) : null}
 
       {!busy && items.length > 0 ? (
-        <div className="mt-5 grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className={view === "grid" ? "mt-5 grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3" : "mt-5 flex flex-col gap-4"}>
           {items.map((item) => (
             <div
               key={item.id}
+              onContextMenu={(event) => { event.preventDefault(); setContextItem(item.id); }}
               className={`relative min-w-0 rounded-xl ${selectedIds.has(item.id) ? "ring-2 ring-foreground" : ""}`}
             >
+              {contextItem === item.id && <ChooseSpacesDialog itemId={item.id} onClose={() => setContextItem(null)} onAdded={setStatus} />}
               <ItemCardRouter
                 item={item}
-                onOpen={openItem}
+                onOpen={(item) => void openItem(item)}
                 enrichment={{
                   reelCaptions,
                   reelCovers,
@@ -375,13 +408,35 @@ export function FolderContents({
                 showDownload={item.content_type === "image"}
                 downloading={downloadingId === item.id}
                 onRename={(title) => onRenameItem(item, title)}
-                onRemove={() => void onDeleteItem(item)}
+                onRemove={() => setPendingDelete({ kind: "item", item })}
                 onDownload={() => void onDownloadImage(item)}
               />
             </div>
           ))}
         </div>
       ) : null}
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={
+          pendingDelete?.kind === "selected"
+            ? `Delete ${selectedCount} ${selectedCount === 1 ? "item" : "items"}?`
+            : "Delete this item?"
+        }
+        description={
+          pendingDelete?.kind === "selected"
+            ? `This permanently deletes ${selectedCount === 1 ? "the selected item" : "the selected items"} from your Contexo library and the database. This cannot be undone.`
+            : `“${pendingDelete?.kind === "item" ? pendingDelete.item.title?.trim() || "Untitled" : "Untitled"}” will be permanently deleted from your Contexo library and the database. This cannot be undone.`
+        }
+        confirmLabel="Delete"
+        busy={removingSelected || deletingId !== null}
+        onCancel={() => {
+          if (!removingSelected && deletingId === null) {
+            setPendingDelete(null);
+          }
+        }}
+        onConfirm={confirmPendingDelete}
+      />
     </section>
   );
 }

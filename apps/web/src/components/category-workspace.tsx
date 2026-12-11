@@ -25,6 +25,6 @@ export function CategoryWorkspace({ categoryId, categoryName }: CategoryWorkspac
     case "texts":
       return <TextsWorkspace categoryName={categoryName} />;
     case "pdfs":
-      return <PdfsWorkspace categoryName={categoryName} />;
+      return <PdfsWorkspace />;
   }
 }

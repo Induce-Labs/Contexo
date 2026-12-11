@@ -23,6 +23,11 @@ import {
   normalizeYouTubePlaylistUrl,
   normalizeYouTubeWatchUrl,
 } from "../shared/youtube";
+import {
+  isPinterestCdnImageUrl,
+  isPinterestHost,
+  preferPinterestCloseupUrl,
+} from "../shared/pinterest";
 import { isXHost, normalizeXProfileUrl, normalizeXStatusUrl } from "../shared/x";
 import { installXMenuCapture } from "./x-menus";
 
@@ -568,7 +573,79 @@ function boot(): void {
     return null;
   }
 
+  function pinterestPinUrlFromImg(img: HTMLImageElement): string | null {
+    const url = httpImageUrlFromImg(img);
+    if (!url || !isPinterestCdnImageUrl(url)) {
+      return null;
+    }
+    return preferPinterestCloseupUrl(url);
+  }
+
+  function pinterestPinUrlFromBackground(el: Element): string | null {
+    try {
+      const style = window.getComputedStyle(el).backgroundImage || "";
+      const match = style.match(/url\((['"]?)(https?:\/\/[^)'"]+)\1\)/i);
+      const raw = match?.[2];
+      if (!raw || !isPinterestCdnImageUrl(raw)) {
+        return null;
+      }
+      return preferPinterestCloseupUrl(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Feed pins sit under link overlays; pick the smallest pinimg box under the cursor. */
+  function rememberPinterestContextImage(event: MouseEvent): void {
+    lastContextImageUrl = null;
+    const x = event.clientX;
+    const y = event.clientY;
+    let best: { url: string; area: number } | null = null;
+
+    const consider = (url: string | null, el: Element) => {
+      if (!url) {
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 24 || rect.height < 24) {
+        return;
+      }
+      if (x < rect.left - 1 || x > rect.right + 1 || y < rect.top - 1 || y > rect.bottom + 1) {
+        return;
+      }
+      const area = rect.width * rect.height;
+      if (!best || area < best.area) {
+        best = { url, area };
+      }
+    };
+
+    for (const img of document.querySelectorAll("img")) {
+      if (!(img instanceof HTMLImageElement)) {
+        continue;
+      }
+      consider(pinterestPinUrlFromImg(img), img);
+    }
+
+    const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+    for (const node of path) {
+      if (!(node instanceof Element)) {
+        continue;
+      }
+      consider(pinterestPinUrlFromBackground(node), node);
+      if (node instanceof HTMLImageElement) {
+        consider(pinterestPinUrlFromImg(node), node);
+      }
+    }
+
+    lastContextImageUrl = best?.url ?? null;
+  }
+
   function rememberContextImage(event: MouseEvent): void {
+    if (isPinterestHost(window.location.hostname)) {
+      rememberPinterestContextImage(event);
+      return;
+    }
+
     lastContextImageUrl = null;
 
     const path = typeof event.composedPath === "function" ? event.composedPath() : [];

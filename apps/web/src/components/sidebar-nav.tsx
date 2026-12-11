@@ -6,8 +6,9 @@ import { usePathname } from "next/navigation";
 import { GridIcon, LinkIcon, RecentsIcon } from "@/components/icons";
 
 const NAV_ITEMS = [
-  { href: "/categories", label: "Categories", Icon: GridIcon },
   { href: "/recents", label: "Recents", Icon: RecentsIcon },
+  { href: "/categories", label: "Collection", Icon: GridIcon },
+  { href: "/spaces", label: "Spaces", Icon: GridIcon },
   { href: "/connections", label: "Connections", Icon: LinkIcon },
 ] as const;
 

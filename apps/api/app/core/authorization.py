@@ -13,7 +13,7 @@ from app.core.errors import ForbiddenError, NotFoundError
 # Provider OAuth scopes for Phase 1 connected apps (identity-only scopes are
 # for Neon Auth login; Drive/sync scopes are requested only during connection).
 PROVIDER_SCOPES: dict[str, tuple[str, ...]] = {
-    "google_drive": ("https://www.googleapis.com/auth/drive.readonly",),
+    "google_drive": ("https://www.googleapis.com/auth/drive.file",),
     "notion": ("read_content",),
     "dropbox": ("files.metadata.read", "files.content.read"),
     "onedrive": ("Files.Read",),

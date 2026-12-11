@@ -21,4 +21,4 @@ def test_assert_owner_missing_is_not_found() -> None:
 
 def test_provider_scopes_are_least_privilege() -> None:
     scopes = provider_scopes("google_drive")
-    assert scopes == ("https://www.googleapis.com/auth/drive.readonly",)
+    assert scopes == ("https://www.googleapis.com/auth/drive.file",)

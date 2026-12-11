@@ -92,6 +92,15 @@ def test_assert_sync_blocked_when_disconnected() -> None:
         assert_sync_allowed(conn, connection_id=connection_id, user_id="user-a", external_id="folder-1")
 
 
+def test_assert_sync_blocked_for_another_users_connection() -> None:
+    connection_id = uuid4()
+    conn = _Conn(
+        [{"id": connection_id, "user_id": "user-b", "provider": "google_drive", "status": "connected"}]
+    )
+    with pytest.raises(ForbiddenError):
+        assert_sync_allowed(conn, connection_id=connection_id, user_id="user-a", external_id="folder-1")
+
+
 def test_disconnect_preserves_account_row_and_stops_sync() -> None:
     connection_id = uuid4()
     conn = _Conn(

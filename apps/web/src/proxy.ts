@@ -8,6 +8,8 @@ export const config = {
   matcher: [
     "/categories",
     "/categories/:path*",
+    "/spaces",
+    "/spaces/:path*",
     "/recents",
     "/recents/:path*",
     "/connections",

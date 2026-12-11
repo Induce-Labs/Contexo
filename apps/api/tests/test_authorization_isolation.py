@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -81,23 +82,23 @@ def _client(
     def fake_get_connection() -> Iterator[_FakeConnection]:
         yield _FakeConnection(row=row, rows=rows)
 
-    for module in (items, folders, connections, assets):
-        module.get_connection = fake_get_connection
-
-    assets.get_storage_client = lambda: object()
-    assets.get_storage_bucket = lambda: "contexo-private"
-    assets.get_presign_ttl_seconds = lambda: 900
-    assets.create_presigned_download_url = (
-        lambda *, client, bucket, object_key, expires_in: "https://storage.example/download"
-    )
-
-    with TestClient(app) as client:
-        yield client
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        for module in (items, folders, assets):
+            stack.enter_context(patch.object(module, "get_connection", fake_get_connection))
+        stack.enter_context(patch.object(connections, "db_connection", fake_get_connection))
+        stack.enter_context(patch.object(assets, "get_storage_client", lambda: object()))
+        stack.enter_context(patch.object(assets, "get_storage_bucket", lambda: "contexo-private"))
+        stack.enter_context(patch.object(assets, "get_presign_ttl_seconds", lambda: 900))
+        stack.enter_context(patch.object(assets, "create_presigned_download_url", lambda **kwargs: "https://storage.example/download"))
+        with TestClient(app) as client:
+            yield client
 
 
 def test_protected_endpoints_require_authentication() -> None:
     paths = [
         "/api/v1/items",
+        "/api/v1/recents",
         f"/api/v1/items/{uuid4()}",
         "/api/v1/search?q=hello",
         "/api/v1/folders",

@@ -43,7 +43,7 @@ Start the API:
 
 ```bash
 cd apps/api
-.\.venv\Scripts\uvicorn.exe app.main:app --reload --port 8000
+.\.venv\Scripts\uvicorn.exe app.main:app --reload --no-access-log --port 8000
 ```
 
 Health check: [http://localhost:8000/api/v1/health](http://localhost:8000/api/v1/health)
@@ -71,6 +71,10 @@ In Chrome: `chrome://extensions` → enable Developer mode → **Load unpacked**
 
 See root `.env.example` and per-app `.env.example` files. Never commit real secrets. Do not prefix secrets with `NEXT_PUBLIC_`.
 
+The API requires `PROVIDER_TOKEN_ENCRYPTION_KEY` before it can store or read provider credentials. Generate a URL-safe base64 value from 32 random bytes and keep it in the API's server-side secret manager. Never commit the key. Losing it makes existing encrypted provider credentials unreadable.
+
+To enable Drive or OneDrive, register the callback URLs and configure `WEB_APP_ORIGIN`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, and/or the corresponding `MICROSOFT_OAUTH_*` values in `apps/api/.env`. OAuth settings and scope details are in [Phase 2 OAuth setup](./phase2-oauth-setup.md). The redirect URI must match the API's actual local port and the provider app registration exactly.
+
 ## Neon
 
 Project is linked via `.neon` / `neon.ts` (region `aws-ap-southeast-1`).
@@ -87,6 +91,15 @@ npx neon env pull --branch development --file apps/api/.env -e DATABASE_URL -e D
 ```bash
 .\.venv\Scripts\python.exe scripts\apply_migration.py db/migrations/001_phase1_core_schema.sql
 .\.venv\Scripts\python.exe scripts\apply_migration.py db/migrations/002_add_instagram_source_section.sql
+.\.venv\Scripts\python.exe scripts\apply_migration.py db/migrations/003_search_index.sql
+.\.venv\Scripts\python.exe scripts\apply_migration.py db/migrations/004_search_domain_tokens.sql
+.\.venv\Scripts\python.exe scripts\apply_migration.py db/migrations/005_recent_activity.sql
+.\.venv\Scripts\python.exe scripts\apply_migration.py db/migrations/006_recent_activity_optional.sql
+.\.venv\Scripts\python.exe scripts\apply_migration.py db/migrations/008_spaces.sql
+.\.venv\Scripts\python.exe scripts\apply_migration.py db/migrations/009_uploaded_file_type.sql
+.\.venv\Scripts\python.exe scripts\apply_migration.py db/migrations/010_system_format_folders.sql
+# Phase 2 provider OAuth state migration (apply when beginning the provider DB rollout):
+# .\.venv\Scripts\python.exe scripts\apply_migration.py db/migrations/007_provider_oauth_state.sql
 ```
 
 4. Readiness: `GET http://localhost:8000/api/v1/ready`

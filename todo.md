@@ -236,7 +236,7 @@ limits, and retryable sync failures.
 - [x] Add an architecture overview documenting the frontend/backend/extension boundaries and request/data flow.
 - [x] Add local development and environment setup documentation.
 - [x] Add database schema documentation alongside `db/migrations/`.
-- [ ] Add API documentation or a maintained API contract reference for the FastAPI backend.
+- [x] Add API documentation or a maintained API contract reference for the FastAPI backend.
 - [x] Add feature documentation for each implemented feature.
 - [x] Update relevant docs whenever behaviour, endpoints, schema, configuration, or architecture changes.
 - [x] Ensure the coding agent includes documentation updates in the same implementation task/PR as the feature.
@@ -291,7 +291,7 @@ limits, and retryable sync failures.
 - [x] Enforce FastAPI server-side authorization on every protected resource/API operation.
 - [ ] Use RLS only as additional protection after defining a valid connection-role and per-request identity strategy; test that privileged connections cannot bypass the intended policies.
 - [x] Keep Neon database, auth, Google OAuth client secret, and object-storage credentials server-side only; never include them in the web app bundle, browser extension bundle, or client-visible configuration.
-- [ ] Store connected-provider OAuth credentials/tokens securely on the server and redact them from logs and error reporting.
+- [x] Store connected-provider OAuth credentials/tokens securely on the server and redact them from logs and error reporting.
 - [x] Test FastAPI authorization and cross-user access attempts; test RLS policies separately only if RLS is enabled.
 - [x] Document the ownership and access-control model.
 

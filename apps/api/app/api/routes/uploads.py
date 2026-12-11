@@ -1,0 +1,97 @@
+"""Authenticated uploads and virtual format folders."""
+from __future__ import annotations
+
+import json
+from pathlib import PurePath
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from app.core.auth import AuthenticatedUser, get_current_user
+from app.core.db import get_connection
+from app.core.errors import AppError, NotFoundError
+from app.core.storage import asset_bucket, build_object_key, get_documents_bucket, get_presign_ttl_seconds, get_storage_bucket, get_storage_client
+from app.services.upload_formats import MAX_UPLOAD_BYTES, detect_upload_format
+from app.services.folders import add_image_item_to_general_folder
+
+router = APIRouter(tags=["uploads"])
+GROUPS = ("pdfs", "documents", "text-files", "spreadsheets", "presentations", "other")
+GROUP_NAMES = {"pdfs":"PDFs", "documents":"Documents", "text-files":"Text files", "spreadsheets":"Spreadsheets", "presentations":"Presentations", "other":"Other"}
+
+
+@router.post("/uploads", status_code=201)
+async def upload_file(request: Request, filename: str = Query(min_length=1, max_length=255), group: str | None = None, scope: str | None = None, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+    name = PurePath(filename.replace("\\", "/")).name
+    if not name or name in {".", ".."}:
+        raise AppError("A filename is required.", code="invalid_file", status_code=422)
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise AppError("Files must be 25 MB or smaller.", code="file_too_large", status_code=413)
+    detected = detect_upload_format(name, bytes(data))
+    if scope == "files" and detected.group == "images":
+        raise AppError("Upload images in the Images category.", code="wrong_format", status_code=422)
+    if group and group != detected.group:
+        raise AppError("This file does not belong in the selected folder.", code="wrong_format", status_code=422)
+    client = get_storage_client()
+    bucket = get_storage_bucket() if detected.group == "images" else get_documents_bucket()
+    key = build_object_key(user.user_id, name)
+    client.put_object(Bucket=bucket, Key=key, Body=bytes(data), ContentType=detected.mime)
+    try:
+        with get_connection() as conn:
+            category = "images" if detected.group == "images" else "pdfs"
+            kind = "image" if category == "images" else "pdf" if detected.group == "pdfs" else "file"
+            with conn.cursor() as cur:
+                cur.execute("""INSERT INTO saved_items (user_id,category_id,content_type,title,metadata,activity_at)
+                               VALUES (%s,%s,%s,%s,%s::jsonb,now()) RETURNING id""", (user.user_id, category, kind, name, json.dumps({"upload_format": detected.group})))
+                item_id = cur.fetchone()["id"]
+                cur.execute("""INSERT INTO uploaded_assets (user_id,item_id,storage_key,mime_type,byte_size,metadata)
+                               VALUES (%s,%s,%s,%s,%s,%s::jsonb)""", (user.user_id,item_id,key,detected.mime,len(data),json.dumps({"original_filename":name,"storage_bucket":bucket})))
+                if category == "pdfs":
+                    cur.execute("""INSERT INTO folders (user_id,category_id,name,system_format)
+                                   VALUES (%s,'pdfs',%s,%s)
+                                   ON CONFLICT (user_id,system_format) WHERE system_format IS NOT NULL
+                                   DO UPDATE SET system_format=EXCLUDED.system_format RETURNING id""", (user.user_id,GROUP_NAMES[detected.group],detected.group))
+                    folder_id = cur.fetchone()["id"]
+                    cur.execute("INSERT INTO folder_items(folder_id,item_id) VALUES (%s,%s) ON CONFLICT DO NOTHING", (folder_id,item_id))
+            if category == "images":
+                add_image_item_to_general_folder(conn,user_id=user.user_id,item_id=item_id)
+            conn.commit()
+    except Exception:
+        client.delete_object(Bucket=bucket, Key=key)
+        raise
+    return {"item_id":str(item_id),"format":detected.group,"filename":name,"size":len(data)}
+
+
+@router.get("/upload-formats")
+def list_formats(user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute("""SELECT coalesce(metadata->>'upload_format','pdfs') AS format, count(*)::int AS count
+                       FROM saved_items WHERE user_id=%s AND category_id='pdfs' GROUP BY 1""", (user.user_id,))
+        counts = {row["format"]:row["count"] for row in cur.fetchall()}
+    return {"items":[{"id":group,"count":counts.get(group,0)} for group in GROUPS]}
+
+
+@router.get("/upload-formats/{group}/items")
+def list_format_items(group: str, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+    if group not in GROUPS:
+        raise NotFoundError("Format folder not found")
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute("""SELECT i.id,i.category_id,i.content_type,i.title,i.source_url,i.source_domain,i.source_section,i.extracted_text,i.created_at,i.updated_at,
+                              a.mime_type,a.byte_size
+                       FROM saved_items i LEFT JOIN LATERAL (SELECT mime_type,byte_size FROM uploaded_assets WHERE item_id=i.id AND user_id=%s ORDER BY created_at DESC LIMIT 1) a ON true
+                       WHERE i.user_id=%s AND i.category_id='pdfs' AND coalesce(i.metadata->>'upload_format','pdfs')=%s ORDER BY i.created_at DESC""", (user.user_id,user.user_id,group))
+        rows=cur.fetchall()
+    return {"items":[{**row,"id":str(row["id"]),"created_at":row["created_at"].isoformat(),"updated_at":row["updated_at"].isoformat()} for row in rows]}
+
+
+@router.get("/items/{item_id}/file-url")
+def file_url(item_id: UUID, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT storage_key, metadata FROM uploaded_assets WHERE item_id=%s AND user_id=%s ORDER BY created_at DESC LIMIT 1",(item_id,user.user_id))
+        row=cur.fetchone()
+    if not row:
+        raise NotFoundError("Uploaded file not found")
+    url=get_storage_client().generate_presigned_url("get_object", Params={"Bucket":asset_bucket(row.get("metadata")), "Key":row["storage_key"], "ResponseContentDisposition":"attachment", "ResponseContentType":"application/octet-stream"}, ExpiresIn=get_presign_ttl_seconds(), HttpMethod="GET")
+    return {"url":url}

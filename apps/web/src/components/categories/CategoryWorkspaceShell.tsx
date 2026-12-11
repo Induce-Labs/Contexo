@@ -11,6 +11,7 @@ import {
 } from "@/components/category-view-toggle";
 import { PlusIcon } from "@/components/icons";
 import { ItemActionsMenu } from "@/components/items/ItemActionsMenu";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
   createFolder,
   deleteFolder,
@@ -56,6 +57,7 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
   const [status, setStatus] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [deletingFolderId, setDeletingFolderId] = useState<string | null>(null);
+  const [pendingFolderDelete, setPendingFolderDelete] = useState<DisplayFolder | null>(null);
   const [apiReady, setApiReady] = useState(false);
 
   useEffect(() => {
@@ -133,17 +135,20 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
     setParentFolderId("");
   }
 
-  async function onDeleteFolder(folder: DisplayFolder) {
-    if (folder.kind !== "user" || !token) return;
+  function requestDeleteFolder(folder: DisplayFolder) {
+    if (folder.kind !== "user") {
+      return;
+    }
     if (folder.name.trim().toLowerCase() === "general") {
       setStatus("The General folder cannot be removed.");
       return;
     }
-    if (
-      !window.confirm(
-        `Delete the folder “${folder.name}”? Saved items stay in Contexo. Only this folder is removed.`,
-      )
-    ) {
+    setPendingFolderDelete(folder);
+  }
+
+  async function deleteFolderNow(folder: DisplayFolder) {
+    if (folder.kind !== "user" || !token) {
+      setPendingFolderDelete(null);
       return;
     }
     setDeletingFolderId(folder.id);
@@ -151,8 +156,10 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
     try {
       await deleteFolder(token, folder.id);
       await refresh(token);
+      setPendingFolderDelete(null);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Could not delete folder");
+      setPendingFolderDelete(null);
     } finally {
       setDeletingFolderId(null);
     }
@@ -233,7 +240,7 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
                       currentName={folder.name}
                       showRename={false}
                       disabled={deletingFolderId === folder.id}
-                      onRemove={() => void onDeleteFolder(folder)}
+                      onRemove={() => requestDeleteFolder(folder)}
                     />
                   ) : null}
                 </div>
@@ -245,6 +252,24 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
 
       {status ? <p className="text-sm text-muted">{status}</p> : null}
       {busy ? <p className="text-xs text-muted">Working…</p> : null}
+
+      <ConfirmDialog
+        open={pendingFolderDelete !== null}
+        title="Delete this folder?"
+        description={`“${pendingFolderDelete?.name ?? "Folder"}” will be removed from your library and the database. Saved items stay in Contexo; only this folder and its memberships are deleted.`}
+        confirmLabel="Delete folder"
+        busy={deletingFolderId !== null}
+        onCancel={() => {
+          if (deletingFolderId === null) {
+            setPendingFolderDelete(null);
+          }
+        }}
+        onConfirm={() => {
+          if (pendingFolderDelete) {
+            void deleteFolderNow(pendingFolderDelete);
+          }
+        }}
+      />
 
       {showCreateFolder ? (
         <div

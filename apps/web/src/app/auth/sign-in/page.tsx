@@ -67,7 +67,7 @@ export default function SignInPage() {
     <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-center px-6 py-12">
       <h1 className="text-2xl font-semibold tracking-tight text-foreground">Sign in to Contexo</h1>
       <p className="mt-2 text-sm text-muted">
-        Use your Contexo account to open Categories, Recents, and Connections.
+        Use your Contexo account to open Collection, Spaces, Recents, and Connections.
       </p>
 
       <form action={formAction} className="mt-8 flex flex-col gap-4">

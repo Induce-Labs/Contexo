@@ -50,7 +50,7 @@ def list_items_for_user(
         clauses.append("category_id = %s")
         params.append(category_id)
     if source_section:
-        clauses.append("source_section = %s")
+        clauses.append("COALESCE(source_section, 'others') = %s" if category_id == "links" else "source_section = %s")
         params.append(source_section)
     params.extend([limit, offset])
     with conn.cursor() as cur:
@@ -64,6 +64,30 @@ def list_items_for_user(
             LIMIT %s OFFSET %s
             """,
             tuple(params),
+        )
+        return list(cur.fetchall())
+
+
+def list_recent_items_for_user(
+    conn: psycopg.Connection,
+    *,
+    user_id: str,
+    limit: int,
+    offset: int,
+) -> list[dict[str, Any]]:
+    """List recent user-initiated saves/imports; background edits do not reorder them."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, user_id, category_id, content_type, title, source_url,
+                   source_domain, source_section, extracted_text, created_at, updated_at,
+                   activity_at
+            FROM saved_items
+            WHERE user_id = %s AND activity_at IS NOT NULL
+            ORDER BY activity_at DESC, created_at DESC
+            LIMIT %s OFFSET %s
+            """,
+            (user_id, limit, offset),
         )
         return list(cur.fetchall())
 
@@ -103,6 +127,7 @@ def create_item_for_user(
     mime_type: str | None = None,
     content_type_hint: str | None = None,
     has_selected_text: bool = False,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     classification = classify_saved_item(
         source_url=source_url,
@@ -165,9 +190,9 @@ def create_item_for_user(
             """
             INSERT INTO saved_items (
                 user_id, category_id, content_type, title, source_url,
-                source_domain, source_section, extracted_text, indexed_text, metadata
+                source_domain, source_section, extracted_text, indexed_text, metadata, activity_at
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, now())
             RETURNING id, user_id, category_id, content_type, title, source_url,
                       source_domain, source_section, extracted_text, created_at, updated_at
             """,
@@ -181,7 +206,7 @@ def create_item_for_user(
                 classification.source_section,
                 extracted_text,
                 indexed_text,
-                _index_metadata(classification.content_type, indexed_text),
+                json.dumps({**json.loads(_index_metadata(classification.content_type, indexed_text)), **(metadata or {})}),
             ),
         )
         row = cur.fetchone()
@@ -223,6 +248,21 @@ def update_item_title_for_user(
     return row
 
 
+def mark_item_user_activity(
+    conn: psycopg.Connection,
+    *,
+    item_id: UUID,
+    user_id: str,
+) -> None:
+    """Record a user-triggered import/re-add without creating another item."""
+    get_item_for_user(conn, item_id=item_id, user_id=user_id)
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE saved_items SET activity_at = now() WHERE id = %s AND user_id = %s",
+            (item_id, user_id),
+        )
+
+
 def delete_item_for_user(
     conn: psycopg.Connection,
     *,
@@ -231,6 +271,14 @@ def delete_item_for_user(
 ) -> None:
     get_item_for_user(conn, item_id=item_id, user_id=user_id)
     with conn.cursor() as cur:
+        # Suppress an item removed locally from a selected folder; remove a direct-file
+        # selection. In either case the source file itself stays in Drive/OneDrive.
+        cur.execute("""UPDATE sync_states AS st SET status='deleted',metadata=metadata || '{"user_removed":true}'::jsonb
+                      FROM connected_accounts AS c WHERE st.item_id=%s AND c.id=st.connected_account_id
+                        AND c.user_id=%s""", (item_id, user_id))
+        cur.execute("""DELETE FROM sync_selections AS s USING sync_states AS st, connected_accounts AS c
+                      WHERE st.item_id=%s AND st.selection_id=s.id AND s.resource_type='file'
+                        AND c.id=st.connected_account_id AND c.user_id=%s""", (item_id, user_id))
         cur.execute("DELETE FROM saved_items WHERE id = %s AND user_id = %s", (item_id, user_id))
         if cur.rowcount != 1:
             raise ForbiddenError("You do not have access to this item")

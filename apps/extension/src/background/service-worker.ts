@@ -40,6 +40,7 @@ import {
   normalizeYouTubeWatchUrl,
   YOUTUBE_DOCUMENT_URL_PATTERNS,
 } from "../shared/youtube";
+import { isPinterestTabUrl, preferPinterestCloseupUrl } from "../shared/pinterest";
 import { isXTabUrl, normalizeXProfileUrl, normalizeXStatusUrl } from "../shared/x";
 
 const SILENT_REFRESH_TIMEOUT_MS = 15_000;
@@ -944,11 +945,11 @@ async function resolveImageSrcUrl(
   tabId: number,
 ): Promise<string> {
   if (typeof info.srcUrl === "string" && info.srcUrl.startsWith("http")) {
-    return info.srcUrl;
+    return preferPinterestCloseupUrl(info.srcUrl);
   }
   const fromContent = await requestLastContextImage(tabId);
   if (fromContent) {
-    return fromContent;
+    return preferPinterestCloseupUrl(fromContent);
   }
   throw new Error("No image found at the click target.");
 }
@@ -965,10 +966,10 @@ async function saveSelection(): Promise<string> {
 }
 
 async function syncImageMenuContexts(tabUrl?: string): Promise<void> {
-  // On X, photos are often covered by a link overlay, so Chrome reports "link"
-  // instead of "image". Enable both there only to avoid a Contexo submenu elsewhere.
-  // Instagram uses contexo-save-instagram for link/image/video — hide the generic
-  // image item there so two Contexo rows do not appear.
+  // On X and Pinterest, photos are often covered by a link overlay, so Chrome
+  // reports "link" instead of "image". Enable both there only to avoid a Contexo
+  // submenu elsewhere. Instagram uses contexo-save-instagram for link/image/video —
+  // hide the generic image item there so two Contexo rows do not appear.
   try {
     if (isInstagramTabUrl(tabUrl)) {
       await chrome.contextMenus.update(CONTEXT_MENU_SAVE_IMAGE, {
@@ -977,9 +978,8 @@ async function syncImageMenuContexts(tabUrl?: string): Promise<void> {
       });
       return;
     }
-    const contexts: chrome.contextMenus.ContextType[] = isXTabUrl(tabUrl)
-      ? ["image", "link"]
-      : ["image"];
+    const contexts: chrome.contextMenus.ContextType[] =
+      isXTabUrl(tabUrl) || isPinterestTabUrl(tabUrl) ? ["image", "link"] : ["image"];
     await chrome.contextMenus.update(CONTEXT_MENU_SAVE_IMAGE, {
       contexts,
       enabled: true,

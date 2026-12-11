@@ -12,6 +12,21 @@ from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
 
 
+class RedactQueryStringFromAccessLogs:
+    """Remove OAuth callback codes/state from the ASGI scope before server access logging."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            if scope.get("type") == "http":
+                scope["query_string"] = b""
+                scope["raw_path"] = scope.get("path", "").encode("utf-8")
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(debug=settings.debug)
@@ -41,6 +56,7 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
     )
+    app.add_middleware(RedactQueryStringFromAccessLogs)
 
     register_exception_handlers(app)
     app.include_router(api_router, prefix=settings.api_prefix)

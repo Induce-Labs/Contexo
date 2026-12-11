@@ -50,7 +50,7 @@ async function SourceFolderContent({ params }: SourcePageProps) {
         </Link>
         <nav className="flex flex-wrap items-center gap-2 text-sm text-muted" aria-label="Breadcrumb">
           <Link href="/categories" className="hover:text-foreground">
-            Categories
+            Collection
           </Link>
           <span aria-hidden>{">"}</span>
           <Link href={`/categories/${categoryId}`} className="hover:text-foreground">

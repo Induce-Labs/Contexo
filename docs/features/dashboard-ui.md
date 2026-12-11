@@ -14,7 +14,8 @@ Present Contexo’s authenticated web dashboard as a content library and connect
 - Folder item grids show **3 equal cards per row** on large screens (wraps to the next row); image previews are CSS-scaled landscape tiles — **Download** saves/opens the original `source_url`
 - The header **My profile** control shows the signed-in name and email, plus sign out.
 - Header theme toggle switches light/dark (see [dark-mode.md](./dark-mode.md))
-- Demo preview content seeds empty Categories/Links views until live API data is present
+- Recents loads the signed-in user's recent saves/imports from FastAPI, displays category and activity time, opens the source, and can add an item to a category folder.
+- Recents uses explicit user activity time; background-discovered items without `activity_at` are excluded and background updates do not move existing items to the top.
 
 ## High-level implementation
 
@@ -23,6 +24,7 @@ Present Contexo’s authenticated web dashboard as a content library and connect
 | Shell / header / sidebar | `apps/web/src/components/dashboard-shell.tsx`, `dashboard-header.tsx`, `sidebar*.tsx` |
 | Category cards | `apps/web/src/components/category-card.tsx` |
 | Category workspace | `apps/web/src/components/category-workspace.tsx` |
+| Recents | `apps/web/src/components/recents-workspace.tsx`, `apps/api/app/api/routes/items.py` (`GET /api/v1/recents`) |
 | Tokens / notch CSS | `apps/web/src/app/globals.css` |
 | Category copy / demo data | `apps/web/src/lib/categories.ts` |
 
@@ -31,7 +33,7 @@ Present Contexo’s authenticated web dashboard as a content library and connect
 - Visual language follows the attached mockups (black active states, soft pastels, notched cards) rather than the earlier green accent in `design.md`
 - Palette (light): page `#F6F4F3`, sidebar `#F7F5F4`, Links `#F5E4CD`, Images `#CEE0FA`, Texts `#E3E4EA`, PDFs `#E6E0FB`; Categories content sits on a white rounded panel
 - Palette (dark): sidebar `#0A0A0A`, dashboard `#171717` (see [dark-mode.md](./dark-mode.md))
-- Live folder/item APIs still drive the workspace when authenticated data exists; mock content fills empty states so the UI matches the design
+- Live folder/item APIs drive the workspace when authenticated data exists; selected empty category views may still show demo content.
 
 ## API / schema / config
 

@@ -25,6 +25,7 @@ Identity always comes from verified Neon Auth JWT (`sub`/`id`). Client-supplied 
 - Unauthenticated requests to protected routes return `401 unauthorized`
 - Cross-user ID guessing returns `403 forbidden` (or `404` when the row is absent)
 - `GET /api/v1/search` is always scoped to the authenticated user
+- `GET /api/v1/recents` is scoped to the authenticated user and ordered by user activity time
 - Connection responses never include tokens/secrets
 - `POST /api/v1/connections/{id}/disconnect` sets status to `disconnected` and blocks future sync while preserving already-synced items
 - Provider scopes are least-privilege and documented in `PROVIDER_SCOPES`
@@ -44,6 +45,7 @@ Identity always comes from verified Neon Auth JWT (`sub`/`id`). Client-supplied 
 | GET | `/api/v1/items/{id}` | Bearer | Owner-only |
 | DELETE | `/api/v1/items/{id}` | Bearer | Owner-only |
 | GET | `/api/v1/search?q=` | Bearer | Owner-scoped FTS |
+| GET | `/api/v1/recents` | Bearer | Owner-scoped activity list |
 | GET | `/api/v1/folders` | Bearer | Owner-scoped list |
 | GET | `/api/v1/folders/{id}` | Bearer | Owner-only |
 | POST | `/api/v1/folders/{id}/items` | Bearer | Requires ownership of folder and item |

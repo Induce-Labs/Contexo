@@ -16,7 +16,8 @@ export type ItemFormatBadge =
   | "Link"
   | "Image"
   | "Text"
-  | "PDF";
+  | "PDF"
+  | "File";
 
 /** Top-left format pill for item cards (Reel, Profile, Image, …). */
 export function itemFormatBadge(item: ItemResponse): ItemFormatBadge {
@@ -29,6 +30,7 @@ export function itemFormatBadge(item: ItemResponse): ItemFormatBadge {
   if (item.content_type === "pdf") {
     return "PDF";
   }
+  if (item.content_type === "file") return "File";
 
   const ig = instagramMediaBadge(item);
   if (ig === "Reel" || ig === "Post") {

@@ -10,5 +10,6 @@ export default defineConfig({
   auth: true,
   buckets: {
     images: { access: "private" },
+    documents: { access: "private" },
   },
 });

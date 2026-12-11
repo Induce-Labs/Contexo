@@ -27,7 +27,7 @@ npm install
 cd apps/api
 python -m venv .venv
 .\.venv\Scripts\pip install -r requirements.txt
-.\.venv\Scripts\uvicorn.exe app.main:app --reload --port 8000
+.\.venv\Scripts\uvicorn.exe app.main:app --reload --no-access-log --port 8000
 
 # Web (new terminal, repo root)
 npm run dev:web
@@ -39,9 +39,12 @@ npm run dev:extension
 ## Product docs
 
 - [Phase 1 PRD](contexo_v1_phase1_prd.md)
+- [Phase 2 PRD](contexo_phase2_prd.md)
+- [Phase 2 TODO](contexo_phase2_todo.md)
 - [Design](design.md)
 - [TODO](todo.md)
 - [Architecture](docs/architecture.md)
+- [API reference](docs/api.md)
 - [Category modules](docs/architecture/category-modules.md)
 - [Branding](docs/features/branding.md)
 - [Dark mode](docs/features/dark-mode.md)

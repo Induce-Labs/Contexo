@@ -1,0 +1,7 @@
+# File uploads
+
+The Other formats category has system format views for PDFs, Documents, Text files, Spreadsheets, Presentations and Other. New document uploads are associated with a protected system folder as well as the format view. Existing PDF records are shown in PDFs without changing their IDs or folder memberships. Images are uploaded under Images. Apply migrations 009 and 010 before using uploads.
+
+The file picker supports PDF, DOC, DOCX, ODT, TXT, MD, RTF, XLS, XLSX, CSV, ODS, PPT, PPTX, ODP, EPUB, HTML and HTM. Images support JPG, JPEG, PNG, WebP and GIF; SVG is rejected. The API limits each file to 25 MiB and checks its content as well as its extension. It does not extract file contents. New images are stored in the private `images` bucket; other formats go to the private `documents` bucket. Assets record their bucket, and older records without one continue to use the original bucket.
+
+`POST /api/v1/uploads?filename=...&group=...` accepts one raw binary file with the user's bearer token. The optional group rejects a file that does not match the chosen format. The API stores the original in the configured private object-storage bucket and creates an owner-scoped saved item and asset. `GET /api/v1/upload-formats` lists format counts, `/upload-formats/{group}/items` lists items, and `/items/{item_id}/file-url` returns a short-lived owner-authorized download URL. Downloads use an attachment disposition. Set the `NEON_STORAGE_*` variables in `apps/api/.env` before uploading. The S3 client uses path-style addressing and SigV4 for Neon.
