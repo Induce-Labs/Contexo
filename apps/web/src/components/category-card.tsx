@@ -15,7 +15,7 @@ const TONE_ICONS: Record<CategoryTone, ComponentType<SVGProps<SVGSVGElement>>> =
   pdfs: PdfGlyph,
 };
 
-export function CategoryCard({ category }: { category: CategoryDefinition }) {
+export function CategoryCard({ category }: { category: CategoryDefinition | (Omit<CategoryDefinition, "id"> & { id: "imported-folders" }) }) {
   const Icon = TONE_ICONS[category.tone];
 
   return (

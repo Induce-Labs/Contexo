@@ -11,3 +11,7 @@ Google's inline Picker uses a short-lived access token returned by the owner-che
 Disconnect is owner-checked, attempts Google token revocation best-effort, deletes local credentials, and retains imported Contexo content. Microsoft consent can be removed by the user in their Microsoft account's app permissions. Sync status currently reports that sync has not started.
 
 See [OAuth setup](../phase2-oauth-setup.md), [lifecycle decisions](../phase2-lifecycle-decisions.md), and [provider research](../phase2-provider-research.md). The OAuth state table is introduced by `db/migrations/007_provider_oauth_state.sql`; the migration has not been applied to Neon as part of this implementation section.
+# Current status
+
+The previous custom Google Drive and OneDrive connection routes and dashboard controls are retired. The initial replacement is the development-only Nango Google Drive Connect session described in [nango-google-drive.md](nango-google-drive.md). The historical implementation below is retained as context; it is not the current connection flow. Existing imported items and legacy connection records have not been deleted.
+

@@ -103,8 +103,6 @@ def test_protected_endpoints_require_authentication() -> None:
         "/api/v1/search?q=hello",
         "/api/v1/folders",
         f"/api/v1/folders/{uuid4()}",
-        "/api/v1/connections",
-        f"/api/v1/connections/{uuid4()}",
         "/api/v1/assets",
         f"/api/v1/assets/{uuid4()}/download-url",
         "/api/v1/me",
@@ -178,52 +176,12 @@ def test_folder_get_forbidden_for_other_user() -> None:
     assert response.status_code == 403
 
 
-def test_connection_get_forbidden_and_never_returns_secrets() -> None:
-    connection_id = uuid4()
-    with _client(
-        override_user=_user("user-a"),
-        row={
-            "id": connection_id,
-            "user_id": "user-b",
-            "provider": "google_drive",
-            "provider_account_id": "acct",
-            "status": "connected",
-            "display_name": "Drive",
-            "connected_at": NOW,
-            "updated_at": NOW,
-            "disconnected_at": None,
-            "encrypted_payload": "should-never-leak",
-        },
-    ) as client:
-        response = client.get(f"/api/v1/connections/{connection_id}")
-    assert response.status_code == 403
-    body = response.json()
-    assert "encrypted_payload" not in body
-    assert "secret" not in str(body).lower()
-
-
-def test_connection_owner_response_excludes_secrets() -> None:
-    connection_id = uuid4()
-    with _client(
-        override_user=_user("user-a"),
-        row={
-            "id": connection_id,
-            "user_id": "user-a",
-            "provider": "google_drive",
-            "provider_account_id": "acct",
-            "status": "connected",
-            "display_name": "Drive",
-            "connected_at": NOW,
-            "updated_at": NOW,
-            "disconnected_at": None,
-        },
-    ) as client:
-        response = client.get(f"/api/v1/connections/{connection_id}")
-    assert response.status_code == 200
-    body = response.json()
-    assert body["provider"] == "google_drive"
-    assert "encrypted_payload" not in body
-    assert "token" not in body
+def test_legacy_connection_routes_are_not_exposed() -> None:
+    with _client(override_user=_user("user-a")) as client:
+        assert client.get("/api/v1/connections").status_code == 404
+        assert client.get(f"/api/v1/connections/{uuid4()}").status_code == 404
+        assert client.post("/api/v1/connections/oauth/google-drive/start").status_code == 404
+        assert client.post("/api/v1/connections/oauth/onedrive/start").status_code == 404
 
 
 def test_search_requires_authentication() -> None:

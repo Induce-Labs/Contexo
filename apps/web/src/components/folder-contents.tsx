@@ -182,6 +182,7 @@ export function FolderContents({
   }
 
   async function openItem(item: ItemResponse) {
+    if (item.source_domain === "notion.so" && item.content_type === "text") { window.location.assign(`/notion/${item.id}`); return; }
     if (!item.source_url) {
       try { const { url } = await fetchUploadedFileUrl(await getAccessJwt(), item.id); window.open(url, "_blank", "noopener,noreferrer"); } catch (error) { setStatus(error instanceof Error ? error.message : "Could not open item."); }
       return;

@@ -49,6 +49,9 @@ def list_items_for_user(
     if category_id:
         clauses.append("category_id = %s")
         params.append(category_id)
+        if category_id == "texts":
+            clauses.append("NOT EXISTS (SELECT 1 FROM notion_imported_pages np WHERE np.item_id = saved_items.id AND np.parent_item_id IS NOT NULL)")
+            clauses.append("NOT EXISTS (SELECT 1 FROM imported_folder_items fi JOIN imported_folders f ON f.id=fi.folder_id WHERE fi.item_id=saved_items.id AND f.user_id=saved_items.user_id)")
     if source_section:
         clauses.append("COALESCE(source_section, 'others') = %s" if category_id == "links" else "source_section = %s")
         params.append(source_section)
@@ -79,15 +82,22 @@ def list_recent_items_for_user(
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT id, user_id, category_id, content_type, title, source_url,
-                   source_domain, source_section, extracted_text, created_at, updated_at,
-                   activity_at
-            FROM saved_items
-            WHERE user_id = %s AND activity_at IS NOT NULL
+            SELECT * FROM (
+                SELECT i.id, i.user_id, i.category_id, i.content_type, i.title, i.source_url,
+                       i.source_domain, i.source_section, i.extracted_text, i.created_at, i.updated_at, i.activity_at
+                FROM saved_items i
+                WHERE i.user_id = %s AND i.activity_at IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM imported_folder_items fi JOIN imported_folders f ON f.id = fi.folder_id WHERE fi.item_id = i.id AND f.user_id = i.user_id)
+                  AND NOT EXISTS (SELECT 1 FROM notion_imported_pages np WHERE np.item_id = i.id AND np.parent_item_id IS NOT NULL)
+                UNION ALL
+                SELECT f.id, f.user_id, 'imported-folders'::text, 'folder'::text, f.name, NULL::text,
+                       NULL::text, NULL::text, NULL::text, f.created_at, f.updated_at, f.updated_at
+                FROM imported_folders f WHERE f.user_id = %s
+            ) recent
             ORDER BY activity_at DESC, created_at DESC
             LIMIT %s OFFSET %s
             """,
-            (user_id, limit, offset),
+            (user_id, user_id, limit, offset),
         )
         return list(cur.fetchall())
 

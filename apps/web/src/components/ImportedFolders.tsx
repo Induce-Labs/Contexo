@@ -1,0 +1,49 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { apiGet, fetchUploadedFileUrl, type ItemResponse } from "@/lib/api";
+import { getAccessJwt } from "@/lib/auth/access-token";
+import { FolderGlyph } from "@/components/categories/FolderGlyph";
+import { ItemCardRouter } from "@/components/items/ItemCardRouter";
+import { SavedItemActions } from "@/components/items/SavedItemActions";
+import { displayedItemTitle } from "@/components/items/links/link-preview";
+import { useLinkEnrichers } from "@/components/items/links/hooks/useLinkEnrichers";
+
+type Folder = { id: string; name: string; provider: string; item_count: number };
+type Detail = { id: string; name: string; provider: string; items: ItemResponse[] };
+
+export function ImportedFolders({ folderId }: { folderId?: string }) {
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState("");
+  const onError = useCallback((value: string) => setMessage(value), []);
+  const enrichers = useLinkEnrichers(detail?.items || [], onError);
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const token = await getAccessJwt();
+        if (folderId) {
+          const data = await apiGet<Detail>(`/connections/imported-folders/${encodeURIComponent(folderId)}`, { accessToken: token });
+          if (!cancelled) setDetail(data);
+        } else {
+          const data = await apiGet<{ items: Folder[] }>("/connections/imported-folders", { accessToken: token });
+          if (!cancelled) setFolders(data.items);
+        }
+      } catch (error) { if (!cancelled) setMessage(error instanceof Error ? error.message : "Could not load imported folders."); }
+      finally { if (!cancelled) setLoading(false); }
+    }
+    void load();
+    return () => { cancelled = true; };
+  }, [folderId]);
+
+  async function openItem(item: ItemResponse) {
+    if (item.source_domain === "notion.so" && item.content_type === "text") { window.location.assign(`/notion/${item.id}`); return; }
+    try { const { url } = await fetchUploadedFileUrl(await getAccessJwt(), item.id); window.open(url, "_blank", "noopener,noreferrer"); }
+    catch (error) { setMessage(error instanceof Error ? error.message : "Could not open this file."); }
+  }
+
+  return <div className="mx-auto w-full max-w-5xl"><Link className="text-sm underline" href={folderId ? "/categories/imported-folders" : "/categories"}>← {folderId ? "Imported folders" : "Collection"}</Link><h1 className="mt-5 text-[40px] font-semibold tracking-tight">{folderId ? detail?.name || "Imported folder" : "Imported folders"}</h1><p className="mt-2 text-sm text-muted">{folderId ? "Files saved in this folder." : "Folders and databases imported from your connections."}</p>{message && <p role="status" className="mt-4 text-sm text-muted">{message}</p>}{loading ? <p className="mt-6 text-sm text-muted">Loading…</p> : folderId ? <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{detail?.items.length ? detail.items.map(item => <article key={item.id} className="relative rounded-2xl border border-border bg-surface p-3"><ItemCardRouter item={item} onOpen={() => void openItem(item)} enrichment={enrichers} /><SavedItemActions item={item} name={displayedItemTitle(item, enrichers.reelCaptions)} onStatus={setMessage} onDeleted={() => setDetail(current => current ? { ...current, items: current.items.filter(value => value.id !== item.id) } : current)} onRenamed={updated => setDetail(current => current ? { ...current, items: current.items.map(value => value.id === item.id ? { ...value, ...updated } : value) } : current)} /></article>) : <p className="text-sm text-muted">No files are available in this folder.</p>}</div> : <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{folders.length ? folders.map(folder => <Link key={folder.id} href={`/categories/imported-folders/${folder.id}`} className="rounded-2xl border border-border bg-surface p-5"><FolderGlyph tone="pdfs" /><h2 className="truncate font-semibold">{folder.name}</h2><p className="mt-2 text-sm text-muted">{folder.item_count} {folder.item_count === 1 ? "item" : "items"} · {folder.provider === "notion" ? "Notion" : folder.provider === "onedrive" ? "OneDrive" : "Google Drive"}</p></Link>) : <p className="text-sm text-muted">No imported folders yet. Select a folder from Connections to import it.</p>}</div>}</div>;
+}

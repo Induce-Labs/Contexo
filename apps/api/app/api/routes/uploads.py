@@ -29,14 +29,18 @@ async def upload_file(request: Request, filename: str = Query(min_length=1, max_
         data.extend(chunk)
         if len(data) > MAX_UPLOAD_BYTES:
             raise AppError("Files must be 25 MB or smaller.", code="file_too_large", status_code=413)
-    detected = detect_upload_format(name, bytes(data))
+    return store_file(user.user_id, name, bytes(data), group=group, scope=scope)
+
+
+def store_file(user_id: str, name: str, data: bytes, *, group: str | None = None, scope: str | None = None, extra_metadata: dict | None = None) -> dict:
+    detected = detect_upload_format(name, data)
     if scope == "files" and detected.group == "images":
         raise AppError("Upload images in the Images category.", code="wrong_format", status_code=422)
     if group and group != detected.group:
         raise AppError("This file does not belong in the selected folder.", code="wrong_format", status_code=422)
     client = get_storage_client()
     bucket = get_storage_bucket() if detected.group == "images" else get_documents_bucket()
-    key = build_object_key(user.user_id, name)
+    key = build_object_key(user_id, name)
     client.put_object(Bucket=bucket, Key=key, Body=bytes(data), ContentType=detected.mime)
     try:
         with get_connection() as conn:
@@ -44,19 +48,19 @@ async def upload_file(request: Request, filename: str = Query(min_length=1, max_
             kind = "image" if category == "images" else "pdf" if detected.group == "pdfs" else "file"
             with conn.cursor() as cur:
                 cur.execute("""INSERT INTO saved_items (user_id,category_id,content_type,title,metadata,activity_at)
-                               VALUES (%s,%s,%s,%s,%s::jsonb,now()) RETURNING id""", (user.user_id, category, kind, name, json.dumps({"upload_format": detected.group})))
+                               VALUES (%s,%s,%s,%s,%s::jsonb,now()) RETURNING id""", (user_id, category, kind, name, json.dumps({"upload_format": detected.group, **(extra_metadata or {})})))
                 item_id = cur.fetchone()["id"]
                 cur.execute("""INSERT INTO uploaded_assets (user_id,item_id,storage_key,mime_type,byte_size,metadata)
-                               VALUES (%s,%s,%s,%s,%s,%s::jsonb)""", (user.user_id,item_id,key,detected.mime,len(data),json.dumps({"original_filename":name,"storage_bucket":bucket})))
+                               VALUES (%s,%s,%s,%s,%s,%s::jsonb)""", (user_id,item_id,key,detected.mime,len(data),json.dumps({"original_filename":name,"storage_bucket":bucket})))
                 if category == "pdfs":
                     cur.execute("""INSERT INTO folders (user_id,category_id,name,system_format)
                                    VALUES (%s,'pdfs',%s,%s)
                                    ON CONFLICT (user_id,system_format) WHERE system_format IS NOT NULL
-                                   DO UPDATE SET system_format=EXCLUDED.system_format RETURNING id""", (user.user_id,GROUP_NAMES[detected.group],detected.group))
+                                   DO UPDATE SET system_format=EXCLUDED.system_format RETURNING id""", (user_id,GROUP_NAMES[detected.group],detected.group))
                     folder_id = cur.fetchone()["id"]
                     cur.execute("INSERT INTO folder_items(folder_id,item_id) VALUES (%s,%s) ON CONFLICT DO NOTHING", (folder_id,item_id))
             if category == "images":
-                add_image_item_to_general_folder(conn,user_id=user.user_id,item_id=item_id)
+                add_image_item_to_general_folder(conn,user_id=user_id,item_id=item_id)
             conn.commit()
     except Exception:
         client.delete_object(Bucket=bucket, Key=key)

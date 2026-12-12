@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     environment: str = Field(default="development", alias="ENVIRONMENT")
     debug: bool = Field(default=False, alias="DEBUG")
     api_prefix: str = "/api/v1"
+    nango_secret_key_dev: str | None = Field(default=None, alias="NANGO_SECRET_KEY_DEV", repr=False)
+    nango_google_drive_integration_id: str = Field(default="google-drive", alias="NANGO_GOOGLE_DRIVE_INTEGRATION_ID")
+    nango_onedrive_integration_id: str = Field(default="one-drive-personal", alias="NANGO_ONEDRIVE_INTEGRATION_ID")
+    nango_onedrive_account_type: str = Field(default="personal", alias="NANGO_ONEDRIVE_ACCOUNT_TYPE")
+    nango_notion_integration_id: str = Field(default="notion", alias="NANGO_NOTION_INTEGRATION_ID")
 
     # Comma-separated origins for the web app and extension local origins.
     cors_origins: str = Field(
