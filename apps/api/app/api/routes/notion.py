@@ -178,7 +178,9 @@ def _snapshot(headers: dict, page_id: str, parent: str | None, seen: set[str]) -
             kind = block.get("type", "unsupported")
             data = block.get(kind) if isinstance(block.get(kind), dict) else {}
             if kind == "child_page":
-                children.append(_id(block["id"]))
+                child_id = _id(block["id"])
+                children.append(child_id)
+                result.append({"type": "child_page", "notion_id": child_id, "rich_text": []})
                 continue
             if kind == "child_database":
                 warnings.append("A child database was not imported; select it separately from Connections.")
@@ -293,7 +295,9 @@ def notion_items(query: str = Query(default="", max_length=200), cursor: str | N
             item_id = _id(row.get("id"))
             if row["object"] == "data_source":
                 item_id = _id((row.get("parent") or {}).get("database_id"))
-            items.append({"id": item_id, "type": "database" if row["object"] in ("data_source", "database") else "page", "title": _title(row)})
+            parent = row.get("parent") or {}
+            parent_id = parent.get("page_id") if isinstance(parent, dict) else None
+            items.append({"id": item_id, "type": "database" if row["object"] in ("data_source", "database") else "page", "title": _title(row), "parent_id": _id(parent_id) if parent_id else None})
         except AppError:
             continue
     return {"items": list({(i["type"], i["id"]): i for i in items}.values()), "next_cursor": result.get("next_cursor") if result.get("has_more") else None}
@@ -364,7 +368,7 @@ def notion_page(item_id: str, user: AuthenticatedUser = Depends(get_current_user
         row = cur.fetchone()
         if not row:
             raise AppError("Notion page not found.", code="not_found", status_code=404)
-        cur.execute("""SELECT i.id,i.title FROM notion_imported_pages n JOIN saved_items i ON i.id=n.item_id
+        cur.execute("""SELECT i.id,i.title,n.notion_id FROM notion_imported_pages n JOIN saved_items i ON i.id=n.item_id
                        WHERE n.parent_item_id=%s AND n.user_id=%s AND i.user_id=%s ORDER BY i.title""", (row["id"], user.user_id, user.user_id))
-        children = [{"id": str(child["id"]), "title": child["title"]} for child in cur.fetchall()]
+        children = [{"id": str(child["id"]), "title": child["title"], "notion_id": str(child["notion_id"])} for child in cur.fetchall()]
         return {**row, "id": str(row["id"]), "children": children}

@@ -13,6 +13,7 @@ export function ItemActionsMenu({
   onRemove,
   onDownload,
   onRemoveFromSpace,
+  onAddToSpace,
 }: {
   itemId: string;
   currentName: string;
@@ -24,6 +25,7 @@ export function ItemActionsMenu({
   onRemove: () => void;
   onDownload?: () => void;
   onRemoveFromSpace?: () => void;
+  onAddToSpace?: () => void;
 }) {
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -212,6 +214,7 @@ export function ItemActionsMenu({
                   {downloading ? "Downloading…" : "Download"}
                 </button>
               ) : null}
+              {onAddToSpace ? <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); setOpen(false); onAddToSpace(); }} className="block w-full px-3 py-2 text-left text-sm font-medium text-foreground hover:bg-accent-soft/50">Add to Space</button> : null}
               {onRemoveFromSpace ? <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); setOpen(false); onRemoveFromSpace(); }} className="block w-full px-3 py-2 text-left text-sm font-medium text-foreground hover:bg-accent-soft/50">Remove from Space</button> : null}
               <button
                 type="button"

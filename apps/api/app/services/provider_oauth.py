@@ -29,7 +29,7 @@ def provider_config(provider: str) -> dict:
             raise AppError("Google Drive connection is not configured yet.", code="provider_not_configured", status_code=503)
         return {"client_id": values[0], "client_secret": values[1], "redirect_uri": values[2],
                 "authorize": "https://accounts.google.com/o/oauth2/v2/auth", "token": "https://oauth2.googleapis.com/token",
-                "scopes": ["openid", "email", "profile", "https://www.googleapis.com/auth/drive.file"],
+                "scopes": ["openid", "email", "profile", "https://www.googleapis.com/auth/drive.file", "https://www.googleapis.com/auth/drive.readonly"],
                 "jwks": "https://www.googleapis.com/oauth2/v3/certs", "issuer": "https://accounts.google.com"}
     if provider == _ONEDRIVE:
         values = (settings.microsoft_oauth_client_id, settings.microsoft_oauth_client_secret,
