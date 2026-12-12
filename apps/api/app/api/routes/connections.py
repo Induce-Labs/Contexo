@@ -140,14 +140,21 @@ def disconnect_connection(
         account = connections_service.get_connection_for_user(
             conn, connection_id=connection_id, user_id=user.user_id
         )
-        if account["provider"] == "google_drive":
+        if account["provider"] in ("google_drive", "notion"):
             try:
                 credentials = connections_service.get_provider_credentials_for_user(
                     conn, connection_id=connection_id, user_id=user.user_id
                 )
-                token = credentials.get("refresh_token") or credentials.get("access_token")
+                token = (credentials.get("access_token") if account["provider"] == "notion"
+                         else credentials.get("refresh_token") or credentials.get("access_token"))
                 if token:
-                    httpx.post("https://oauth2.googleapis.com/revoke", data={"token": token}, timeout=5, trust_env=False)
+                    if account["provider"] == "google_drive":
+                        httpx.post("https://oauth2.googleapis.com/revoke", data={"token": token}, timeout=5, trust_env=False)
+                    else:
+                        settings = get_settings()
+                        if settings.notion_oauth_client_id and settings.notion_oauth_client_secret:
+                            httpx.post("https://api.notion.com/v1/oauth/revoke", auth=(settings.notion_oauth_client_id, settings.notion_oauth_client_secret),
+                                       json={"token": token}, headers={"Notion-Version": "2025-09-03"}, timeout=5, trust_env=False)
             except Exception:
                 # Local disconnect must still complete if remote revocation is unavailable.
                 pass

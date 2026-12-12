@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { apiGet, apiPost } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
 
-type Status = { connected: boolean; needs_reauthorization: boolean };
+type Status = { connected: boolean; needs_reauthorization: boolean; direct?: boolean; connection_id?: string };
 type Choice = { id: string; type: "page" | "database"; title: string };
 type ImportResult = { id: string; ok: boolean; count?: number; warnings?: string[]; error?: string };
 
@@ -18,6 +18,7 @@ export function NotionConnection() {
   const [selected, setSelected] = useState<Choice[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [searched, setSearched] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const refresh = useCallback(async () => {
     try { setStatus(await apiGet<Status>("/connections/notion/status", { accessToken: await getAccessJwt() })); }
     catch (error) { setMessage(error instanceof Error ? error.message : "Could not check Notion."); }
@@ -28,6 +29,13 @@ export function NotionConnection() {
     setBusy(true); setMessage("");
     try { const result = await apiPost<{connect_link: string}>("/connections/notion/connect-session", {}, { accessToken: await getAccessJwt() }); window.location.assign(result.connect_link); }
     catch (error) { setMessage(error instanceof Error ? error.message : "Could not connect Notion."); setBusy(false); }
+  }
+  async function disconnect() {
+    if (!status?.connection_id || !window.confirm("Disconnect Notion? Your imported content will be kept.")) return;
+    setBusy(true); setMessage("");
+    try { await apiPost(`/connections/${status.connection_id}/disconnect`, {}, { accessToken: await getAccessJwt() }); await refresh(); setMessage("Notion disconnected. Your imported content was kept."); }
+    catch (error) { setMessage(error instanceof Error ? error.message : "Could not disconnect Notion."); }
+    finally { setBusy(false); }
   }
   async function browseNotion() {
     const popup = window.open("", "notion-choose-pages", "popup,width=720,height=820");
@@ -68,13 +76,17 @@ export function NotionConnection() {
     <div className="flex items-center justify-between gap-3"><h2 className="text-base font-semibold">Notion</h2><span className="rounded-full bg-accent-soft px-3 py-1 text-xs text-muted">{loading ? "Checking…" : status?.needs_reauthorization ? "Needs attention" : status?.connected ? "Connected" : status ? "Not connected" : "Unavailable"}</span></div>
     <p className="mt-3 text-sm text-muted">{status?.connected ? "Your Notion workspace is connected." : "Connect Notion to import pages and databases."}</p>
     {!loading && status && (!status.connected || status.needs_reauthorization) && <button type="button" disabled={busy} onClick={() => void connect()} className="mt-5 rounded-full bg-accent px-4 py-2.5 text-sm font-semibold text-[#111111] disabled:opacity-50">{busy ? "Opening…" : status.needs_reauthorization ? "Reconnect Notion" : "Connect Notion"}</button>}
+
+    {status?.connected && status.direct && status.connection_id && <button type="button" disabled={busy} onClick={() => void disconnect()} className="mt-4 block text-sm underline disabled:opacity-50">Disconnect Notion</button>}
     {status?.connected && !status.needs_reauthorization && <div className="mt-5 border-t border-border pt-5"><h3 className="font-semibold">Import from Notion</h3><p className="mt-2 text-sm text-muted">Import pages with their child pages, or save a database as an imported folder. Import again to refresh your saved copy.</p>
-      <button type="button" disabled={busy} onClick={() => void browseNotion()} className="mt-4 rounded-full bg-accent px-4 py-2.5 text-sm font-semibold text-[#111111] disabled:opacity-50">Browse</button><form className="mt-4 flex gap-2" onSubmit={event => { event.preventDefault(); void search(); }}><input aria-label="Search Notion pages and databases" className="min-w-0 flex-1 rounded-full border border-border bg-transparent px-4 py-2 text-sm" placeholder="Search pages and databases" value={query} onChange={event => setQuery(event.target.value)} /><button disabled={busy} className="rounded-full border border-border px-4 py-2 text-sm font-semibold disabled:opacity-50">Search shared pages</button></form>
+      <button type="button" disabled={busy} onClick={() => { setPickerOpen(true); void search(); }} className="mt-4 rounded-full bg-accent px-4 py-2.5 text-sm font-semibold text-[#111111] disabled:opacity-50">Choose pages and databases</button>
+      {pickerOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setPickerOpen(false); }}><div role="dialog" aria-modal="true" aria-labelledby="notion-picker-title" className="w-full max-w-lg rounded-3xl border border-border bg-surface p-6 shadow-2xl"><div className="flex items-center justify-between gap-4"><h3 id="notion-picker-title" className="text-lg font-semibold">Choose from Notion</h3><button type="button" aria-label="Close" disabled={busy} onClick={() => setPickerOpen(false)} className="rounded-full px-3 py-1 text-xl">×</button></div><p className="mt-2 text-sm text-muted">Select pages and databases shared with Contexo.</p><button type="button" disabled={busy} onClick={() => void browseNotion()} className="mt-3 text-sm underline">Share more pages in Notion</button><form className="mt-4 flex gap-2" onSubmit={event => { event.preventDefault(); void search(); }}><input aria-label="Search Notion pages and databases" className="min-w-0 flex-1 rounded-full border border-border bg-transparent px-4 py-2 text-sm" placeholder="Search pages and databases" value={query} onChange={event => setQuery(event.target.value)} /><button disabled={busy} className="rounded-full border border-border px-4 py-2 text-sm font-semibold disabled:opacity-50">Search shared pages</button></form>
       {searched && <div className="mt-3 max-h-64 space-y-1 overflow-auto">{items.length ? items.map(item => <label key={`${item.type}-${item.id}`} className="flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2 hover:bg-accent-soft"><input type="checkbox" checked={selected.some(value => value.id === item.id && value.type === item.type)} onChange={event => setSelected(current => event.target.checked ? [...current, item] : current.filter(value => value.id !== item.id || value.type !== item.type))} /><span className="min-w-0 flex-1 truncate text-sm">{item.title}</span><span className="text-xs text-muted">{item.type === "database" ? "Database" : "Page"}</span></label>) : <p className="text-sm text-muted">No accessible pages or databases found. Check which pages you shared with Notion.</p>}</div>}
       {cursor && <button type="button" disabled={busy} onClick={() => void search(cursor)} className="mt-3 text-sm underline">Load more</button>}
       {selected.length > 0 && <button type="button" disabled={busy || selected.length > 50} onClick={() => void importSelected()} className="mt-4 block rounded-full bg-accent px-4 py-2.5 text-sm font-semibold text-[#111111] disabled:opacity-50">{busy ? "Importing…" : `Import selected (${selected.length})`}</button>}
       {selected.length > 50 && <p className="mt-2 text-xs text-muted">Select up to 50 items at a time.</p>}
+      {message && <p role="status" className="mt-4 whitespace-pre-wrap text-sm text-muted">{message}</p>}</div></div>}
     </div>}
-    {message && <p role="status" className="mt-4 whitespace-pre-wrap text-sm text-muted">{message}</p>}
+    {message && !pickerOpen && <p role="status" className="mt-4 whitespace-pre-wrap text-sm text-muted">{message}</p>}
   </section>;
 }

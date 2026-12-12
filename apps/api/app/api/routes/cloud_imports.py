@@ -1,4 +1,4 @@
-"""Start a user-scoped Nango Connect session for Google Drive."""
+"""Direct Google Drive and OneDrive manual import endpoints."""
 
 from urllib.parse import parse_qs, quote, urlparse
 import re
@@ -13,8 +13,35 @@ from app.core.errors import AppError
 from app.core.db import get_connection
 from app.api.routes.uploads import store_file
 from app.services.upload_formats import MAX_UPLOAD_BYTES
+from app.services import provider_oauth, provider_resources
 
 router = APIRouter(prefix="/connections", tags=["connections"])
+
+
+def _direct_available(provider: str) -> bool:
+    settings = get_settings()
+    prefix = "google" if provider == "google_drive" else "microsoft"
+    return bool(getattr(settings, f"{prefix}_oauth_client_id", None)
+                and getattr(settings, f"{prefix}_oauth_client_secret", None)
+                and getattr(settings, f"{prefix}_oauth_redirect_uri", None)
+                and getattr(settings, "provider_token_encryption_key", None))
+
+
+def _direct_account(user_id: str, provider: str) -> dict | None:
+    if not _direct_available(provider):
+        return None
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute("""SELECT id,status FROM connected_accounts WHERE user_id=%s AND provider=%s
+                       AND metadata->>'direct_connection'='true'
+                       ORDER BY (status='connected') DESC,updated_at DESC LIMIT 1""", (user_id, provider))
+        return cur.fetchone()
+
+
+def _direct_headers(user_id: str, account: dict) -> dict[str, str]:
+    with get_connection() as conn:
+        _, token = provider_resources._account_and_token(conn, connection_id=account["id"], user_id=user_id)
+        conn.commit()
+    return {"Authorization": f"Bearer {token}"}
 
 
 def _imported_folder(user_id: str, provider: str, external_id: str, name: str) -> str:
@@ -34,101 +61,40 @@ def _attach_imported_item(user_id: str, folder_id: str, item_id: str) -> None:
                        WHERE f.id=%s AND i.id=%s AND f.user_id=%s ON CONFLICT DO NOTHING""", (folder_id, item_id, user_id))
         conn.commit()
 
-
-@router.get("/imported-folders")
-def list_imported_folders(user: AuthenticatedUser = Depends(get_current_user)) -> dict:
-    with get_connection() as conn, conn.cursor() as cur:
-        cur.execute("""SELECT f.id,f.name,f.provider,f.created_at,f.updated_at,count(fi.item_id)::int AS item_count
-                       FROM imported_folders f LEFT JOIN imported_folder_items fi ON fi.folder_id=f.id
-                       WHERE f.user_id=%s GROUP BY f.id ORDER BY f.updated_at DESC""", (user.user_id,))
-        return {"items": [{**row, "id": str(row["id"]), "created_at": row["created_at"].isoformat(), "updated_at": row["updated_at"].isoformat()} for row in cur.fetchall()]}
-
-
-@router.get("/imported-folders/{folder_id}")
-def get_imported_folder(folder_id: str, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
-    from uuid import UUID
-    try:
-        folder_uuid = UUID(folder_id)
-    except ValueError as exc:
-        raise AppError("Folder not found.", code="folder_not_found", status_code=404) from exc
-    with get_connection() as conn, conn.cursor() as cur:
-        cur.execute("SELECT id,name,provider FROM imported_folders WHERE id=%s AND user_id=%s", (folder_uuid, user.user_id))
-        folder = cur.fetchone()
-        if not folder:
-            raise AppError("Folder not found.", code="folder_not_found", status_code=404)
-        cur.execute("""SELECT i.id,i.category_id,i.content_type,i.title,i.source_url,i.source_domain,i.source_section,i.created_at,i.updated_at
-                       FROM imported_folder_items fi JOIN saved_items i ON i.id=fi.item_id
-                       WHERE fi.folder_id=%s AND i.user_id=%s ORDER BY i.created_at DESC""", (folder_uuid, user.user_id))
-        rows = cur.fetchall()
-        return {"id": str(folder["id"]), "name": folder["name"], "provider": folder["provider"], "items": [{**row, "id": str(row["id"]), "created_at": row["created_at"].isoformat(), "updated_at": row["updated_at"].isoformat()} for row in rows]}
-
-
-def get_user_drive_connection(user_id: str, integration_id: str | None = None) -> dict | None:
-    settings = get_settings()
-    integration_id = integration_id or settings.nango_google_drive_integration_id
-    if settings.environment != "development" or not settings.nango_secret_key_dev:
-        raise AppError("Cloud connections are not configured for this environment.", code="nango_not_configured", status_code=503)
-    matches = []
-    try:
-        for field in ("tags[end_user_id]", "endUserId"):
-            for page in range(100):
-                response = httpx.get("https://api.nango.dev/connections", headers={"Authorization": f"Bearer {settings.nango_secret_key_dev}"}, params={field: user_id, "limit": 100, "page": page}, timeout=20, trust_env=False)
-                response.raise_for_status()
-                rows = response.json()["connections"]
-                if not isinstance(rows, list):
-                    raise ValueError("Invalid response")
-                matches.extend(row for row in rows if isinstance(row, dict) and row.get("provider_config_key") == integration_id and ((row.get("tags") or {}).get("end_user_id") or (row.get("end_user") or {}).get("id")) == user_id and isinstance(row.get("connection_id"), str))
-                if len(rows) < 100:
-                    break
-            else:
-                raise ValueError("Too many connection pages")
-    except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
-        raise AppError("Could not check your cloud connection.", code="nango_connection_lookup_failed", status_code=502) from exc
-    return max(matches, key=lambda row: row.get("created") or "", default=None)
-
-
 @router.get("/google-drive/status")
 def google_drive_status(response: Response, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
-    connection = get_user_drive_connection(user.user_id)
+    account = _direct_account(user.user_id, "google_drive")
     response.headers["Cache-Control"] = "no-store"
-    errors = (connection or {}).get("errors") or []
-    return {"connected": connection is not None, "needs_reauthorization": any(error.get("type") == "auth" for error in errors if isinstance(error, dict))}
+    result = {"connected": bool(account and account["status"] == "connected"), "needs_reauthorization": bool(account and account["status"] == "error"), "direct": True}
+    if account:
+        result["connection_id"] = str(account["id"])
+    return result
 
 
 @router.get("/onedrive/status")
 def onedrive_status(response: Response, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
-    connection = get_user_drive_connection(user.user_id, get_settings().nango_onedrive_integration_id)
+    account = _direct_account(user.user_id, "onedrive")
     response.headers["Cache-Control"] = "no-store"
-    errors = (connection or {}).get("errors") or []
-    return {"connected": connection is not None, "needs_reauthorization": any(error.get("type") == "auth" for error in errors if isinstance(error, dict))}
+    result = {"connected": bool(account and account["status"] == "connected"), "needs_reauthorization": bool(account and account["status"] == "error"), "direct": True}
+    if account:
+        result["connection_id"] = str(account["id"])
+    return result
 
 
 @router.post("/onedrive/connect-session")
 def start_onedrive_connection(response: Response, user: AuthenticatedUser = Depends(get_current_user)) -> dict[str, str]:
-    settings = get_settings()
-    if settings.environment != "development" or not settings.nango_secret_key_dev:
-        raise AppError("OneDrive is not configured for this environment.", code="nango_not_configured", status_code=503)
-    try:
-        result = httpx.post("https://api.nango.dev/connect/sessions", headers={"Authorization": f"Bearer {settings.nango_secret_key_dev}"}, json={"allowed_integrations": [settings.nango_onedrive_integration_id], "tags": {"end_user_id": user.user_id}}, timeout=20, trust_env=False)
-        result.raise_for_status()
-        link = result.json()["data"]["connect_link"]
-        parsed = urlparse(link)
-        if parsed.scheme != "https" or parsed.hostname != "connect.nango.dev" or parsed.username or parsed.password or parsed.port not in (None, 443):
-            raise ValueError("Invalid Connect URL")
-    except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
-        raise AppError("Could not start OneDrive authorization. Check that the OneDrive integration is configured in Nango.", code="nango_connect_failed", status_code=502) from exc
+    with get_connection() as conn:
+        link = provider_oauth.begin_oauth(conn, provider="onedrive", user_id=user.user_id)
+        conn.commit()
     response.headers["Cache-Control"] = "no-store"
     return {"connect_link": link}
 
 
 def _onedrive_headers(user_id: str) -> dict[str, str]:
-    settings = get_settings()
-    connection = get_user_drive_connection(user_id, settings.nango_onedrive_integration_id)
-    if not connection:
+    account = _direct_account(user_id, "onedrive")
+    if not account:
         raise AppError("Connect OneDrive first.", code="onedrive_not_connected", status_code=409)
-    if any(e.get("type") == "auth" for e in (connection.get("errors") or []) if isinstance(e, dict)):
-        raise AppError("Reconnect OneDrive to continue.", code="onedrive_reauthorization_required", status_code=401)
-    return {"Authorization": f"Bearer {settings.nango_secret_key_dev}", "Provider-Config-Key": settings.nango_onedrive_integration_id, "Connection-Id": connection["connection_id"]}
+    return _direct_headers(user_id, account)
 
 
 def _onedrive_id(value: str) -> str:
@@ -137,18 +103,13 @@ def _onedrive_id(value: str) -> str:
     return quote(value, safe="")
 
 
-def _onedrive_proxy_base() -> str:
-    account_type = get_settings().nango_onedrive_account_type
-    if account_type == "personal":
-        return "https://api.nango.dev/proxy/v1.0/drive/"
-    if account_type == "business":
-        return "https://api.nango.dev/proxy/v1.0/me/drive/"
-    raise AppError("OneDrive account type must be personal or business.", code="onedrive_not_configured", status_code=503)
+def _onedrive_base() -> str:
+    return "https://graph.microsoft.com/v1.0/me/drive/"
 
 
 def _onedrive_json(path: str, headers: dict, params: dict | None = None) -> dict:
     try:
-        result = httpx.get(_onedrive_proxy_base() + path, headers=headers, params=params, timeout=30, trust_env=False)
+        result = httpx.get(_onedrive_base() + path, headers=headers, params=params, timeout=30, trust_env=False)
         result.raise_for_status()
         value = result.json()
         if not isinstance(value, dict):
@@ -237,14 +198,14 @@ def import_onedrive(payload: ImportOneDrive, user: AuthenticatedUser = Depends(g
             if isinstance(info.get("size"), int) and info["size"] > MAX_UPLOAD_BYTES:
                 raise AppError("File exceeds the 25 MB limit.", code="file_too_large", status_code=413)
             with get_connection() as conn, conn.cursor() as cur:
-                cur.execute("SELECT id FROM saved_items WHERE user_id=%s AND metadata->>'nango_onedrive_file_id'=%s LIMIT 1", (user.user_id, item_id))
+                cur.execute("SELECT id FROM saved_items WHERE user_id=%s AND metadata->>'onedrive_file_id'=%s LIMIT 1", (user.user_id, item_id))
                 existing = cur.fetchone()
                 if existing:
                     if imported_folder_id: _attach_imported_item(user.user_id, imported_folder_id, str(existing["id"]))
                     skipped += 1
                     continue
             data = bytearray()
-            with httpx.stream("GET", _onedrive_proxy_base() + "items/" + _onedrive_id(item_id) + "/content", headers=headers, timeout=60, trust_env=False, follow_redirects=False) as response:
+            with httpx.stream("GET", _onedrive_base() + "items/" + _onedrive_id(item_id) + "/content", headers=headers, timeout=60, trust_env=False, follow_redirects=False) as response:
                 if response.status_code in (301, 302, 303, 307, 308):
                     parsed = urlparse(response.headers.get("location", ""))
                     host = parsed.hostname or ""
@@ -263,7 +224,7 @@ def import_onedrive(payload: ImportOneDrive, user: AuthenticatedUser = Depends(g
                         if len(data) > MAX_UPLOAD_BYTES:
                             raise AppError("File exceeds the 25 MB limit.", code="file_too_large", status_code=413)
             name = str(info.get("name") or "Untitled").replace("/", "_").replace("\\", "_")[:240]
-            saved = store_file(user.user_id, name, bytes(data), extra_metadata={"nango_onedrive_file_id": item_id, "source_provider": "onedrive"})
+            saved = store_file(user.user_id, name, bytes(data), extra_metadata={"onedrive_file_id": item_id, "source_provider": "onedrive"})
             if imported_folder_id: _attach_imported_item(user.user_id, imported_folder_id, saved["item_id"])
             imported += 1
         except AppError as exc:
@@ -274,29 +235,17 @@ def import_onedrive(payload: ImportOneDrive, user: AuthenticatedUser = Depends(g
 
 
 def _drive_headers(user_id: str) -> dict[str, str]:
-    connection = get_user_drive_connection(user_id)
-    if not connection:
+    account = _direct_account(user_id, "google_drive")
+    if not account:
         raise AppError("Connect Google Drive first.", code="drive_not_connected", status_code=409)
-    if any(e.get("type") == "auth" for e in (connection.get("errors") or []) if isinstance(e, dict)):
-        raise AppError("Reconnect Google Drive to continue.", code="drive_reauthorization_required", status_code=401)
-    settings = get_settings()
-    return {"Authorization": f"Bearer {settings.nango_secret_key_dev}", "Provider-Config-Key": settings.nango_google_drive_integration_id, "Connection-Id": connection["connection_id"]}
+    return _direct_headers(user_id, account)
 
 
 @router.post("/google-drive/picker-token")
 def google_drive_picker_token(response: Response, user: AuthenticatedUser = Depends(get_current_user)) -> dict[str, str]:
     headers = _drive_headers(user.user_id)
+    token = headers["Authorization"].removeprefix("Bearer ")
     try:
-        result = httpx.get(
-            "https://api.nango.dev/connections/" + quote(headers["Connection-Id"], safe=""),
-            headers={"Authorization": headers["Authorization"]},
-            params={"provider_config_key": headers["Provider-Config-Key"]},
-            timeout=20, trust_env=False,
-        )
-        result.raise_for_status()
-        token = result.json()["credentials"]["access_token"]
-        if not isinstance(token, str) or not token:
-            raise ValueError("Missing access token")
         token_info = httpx.get("https://oauth2.googleapis.com/tokeninfo", headers={"Authorization": f"Bearer {token}"}, timeout=20, trust_env=False)
         token_info.raise_for_status()
         audience = token_info.json().get("aud", "")
@@ -313,7 +262,7 @@ def google_drive_picker_token(response: Response, user: AuthenticatedUser = Depe
 
 def _drive_json(path: str, headers: dict[str, str], params: dict[str, str]) -> dict:
     try:
-        response = httpx.get("https://api.nango.dev/proxy/drive/v3/" + path, headers=headers, params=params, timeout=30, trust_env=False)
+        response = httpx.get("https://www.googleapis.com/drive/v3/" + path, headers=headers, params=params, timeout=30, trust_env=False)
         response.raise_for_status()
         value = response.json()
         if not isinstance(value, dict):
@@ -401,7 +350,7 @@ def import_drive_files(payload: ImportDriveFiles, user: AuthenticatedUser = Depe
             continue
         try:
             with get_connection() as conn, conn.cursor() as cur:
-                cur.execute("SELECT id FROM saved_items WHERE user_id=%s AND metadata->>'nango_drive_file_id'=%s LIMIT 1", (user.user_id,file_id))
+                cur.execute("SELECT id FROM saved_items WHERE user_id=%s AND metadata->>'google_drive_file_id'=%s LIMIT 1", (user.user_id,file_id))
                 existing = cur.fetchone()
                 if existing:
                     if folder_id: _attach_imported_item(user.user_id, folder_id, str(existing["id"]))
@@ -424,13 +373,14 @@ def import_drive_files(payload: ImportDriveFiles, user: AuthenticatedUser = Depe
                 path = f"files/{file_id}"
                 params = {"alt":"media", "supportsAllDrives":"true"}
             data = bytearray()
-            with httpx.stream("GET", "https://api.nango.dev/proxy/drive/v3/" + path, headers=headers, params=params, timeout=60, trust_env=False) as response:
+            base = "https://www.googleapis.com/drive/v3/"
+            with httpx.stream("GET", base + path, headers=headers, params=params, timeout=60, trust_env=False) as response:
                 response.raise_for_status()
                 for chunk in response.iter_bytes():
                     data.extend(chunk)
                     if len(data) > MAX_UPLOAD_BYTES:
                         raise AppError("File exceeds the 25 MB limit.", code="file_too_large", status_code=413)
-            saved = store_file(user.user_id, name, bytes(data), extra_metadata={"nango_drive_file_id":file_id, "source_provider":"google_drive"})
+            saved = store_file(user.user_id, name, bytes(data), extra_metadata={"google_drive_file_id":file_id, "source_provider":"google_drive"})
             if folder_id: _attach_imported_item(user.user_id, folder_id, saved["item_id"])
             imported += 1
         except AppError as exc:
@@ -442,25 +392,8 @@ def import_drive_files(payload: ImportDriveFiles, user: AuthenticatedUser = Depe
 
 @router.post("/google-drive/connect-session")
 def start_google_drive_connection(response: Response, user: AuthenticatedUser = Depends(get_current_user)) -> dict[str, str]:
-    settings = get_settings()
-    if settings.environment != "development" or not settings.nango_secret_key_dev:
-        raise AppError("Google Drive is not configured for this environment.", code="nango_not_configured", status_code=503)
-    # Nango creates a short-lived Connect session scoped to this integration and user.
-    # https://nango.dev/blog/how-to-build-ai-agent-integrations-using-the-nango-management-mcp
-    try:
-        result = httpx.post(
-            "https://api.nango.dev/connect/sessions",
-            headers={"Authorization": f"Bearer {settings.nango_secret_key_dev}"},
-            json={"allowed_integrations": [settings.nango_google_drive_integration_id], "tags": {"end_user_id": user.user_id}},
-            timeout=20,
-            trust_env=False,
-        )
-        result.raise_for_status()
-        link = result.json()["data"]["connect_link"]
-        parsed = urlparse(link)
-        if parsed.scheme != "https" or parsed.hostname != "connect.nango.dev" or parsed.username or parsed.password or parsed.port not in (None, 443):
-            raise ValueError("Invalid Connect URL")
-    except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
-        raise AppError("Could not start Google Drive authorization. Please try again.", code="nango_connect_failed", status_code=502) from exc
+    with get_connection() as conn:
+        link = provider_oauth.begin_oauth(conn, provider="google_drive", user_id=user.user_id)
+        conn.commit()
     response.headers["Cache-Control"] = "no-store"
     return {"connect_link": link}

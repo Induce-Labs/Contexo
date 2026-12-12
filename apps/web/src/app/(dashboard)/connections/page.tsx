@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiGet, apiPost } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
-import { NangoDriveFiles } from "@/components/connections/NangoDriveFiles";
+import { GoogleDriveFiles } from "@/components/connections/GoogleDriveFiles";
 import { NotionConnection } from "@/components/connections/NotionConnection";
 import { OneDriveConnection } from "@/components/connections/OneDriveConnection";
 
-type Status = { connected: boolean; needs_reauthorization: boolean };
+type Status = { connected: boolean; needs_reauthorization: boolean; direct?: boolean; connection_id?: string };
 
 export default function ConnectionsPage() {
   const [busy, setBusy] = useState(false);
@@ -28,5 +28,12 @@ export default function ConnectionsPage() {
       window.location.assign(result.connect_link);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not start Google Drive authorization."); setBusy(false); }
   }
-  return <div className="mx-auto w-full max-w-5xl"><header className="mb-8"><h1 className="text-[40px] font-semibold leading-none tracking-tight text-foreground">Connections</h1><p className="mt-3 text-sm text-muted">Connect your cloud storage accounts to Contexo.</p></header>{message && <p role="alert" className="mb-5 rounded-2xl border border-border bg-surface px-4 py-3 text-sm text-foreground">{message}</p>}<div className="grid grid-cols-1 items-start gap-6 md:grid-cols-2"><div className="min-w-0"><section className="rounded-[24px] border border-border bg-surface p-6 shadow-[0_8px_30px_rgba(0,0,0,0.03)]"><div className="flex items-center justify-between gap-3"><h2 className="text-base font-semibold">Google Drive</h2><span className="rounded-full bg-accent-soft px-3 py-1 text-xs text-muted">{loading ? "Checking…" : status?.needs_reauthorization ? "Needs attention" : status?.connected ? "Connected" : status ? "Not connected" : "Unavailable"}</span></div><p className="mt-3 text-sm text-muted">{status?.connected ? "Your Google Drive account is connected." : "Authorize your account to start connecting Google Drive."}</p>{!loading && status && (!status.connected || status.needs_reauthorization) && <button type="button" disabled={busy} onClick={() => void connectGoogleDrive()} className="mt-5 rounded-full bg-accent px-4 py-2.5 text-sm font-semibold text-[#111111] disabled:opacity-50">{busy ? "Opening…" : status.needs_reauthorization ? "Reconnect Google Drive" : "Connect Google Drive"}</button>}</section>{status?.connected && !status.needs_reauthorization && <NangoDriveFiles />}</div><OneDriveConnection /><NotionConnection /></div></div>;
+  async function disconnectGoogleDrive() {
+    if (!status?.connection_id || !window.confirm("Disconnect Google Drive? Your imported content will be kept.")) return;
+    setBusy(true); setMessage("");
+    try { await apiPost(`/connections/${status.connection_id}/disconnect`, {}, { accessToken: await getAccessJwt() }); await refresh(); setMessage("Google Drive disconnected. Your imported content was kept."); }
+    catch (error) { setMessage(error instanceof Error ? error.message : "Could not disconnect Google Drive."); }
+    finally { setBusy(false); }
+  }
+  return <div className="mx-auto w-full max-w-5xl"><header className="mb-8"><h1 className="text-[40px] font-semibold leading-none tracking-tight text-foreground">Connections</h1><p className="mt-3 text-sm text-muted">Connect your cloud storage accounts to Contexo.</p></header>{message && <p role="alert" className="mb-5 rounded-2xl border border-border bg-surface px-4 py-3 text-sm text-foreground">{message}</p>}<div className="grid grid-cols-1 items-start gap-6 md:grid-cols-2"><div className="min-w-0"><section className="rounded-[24px] border border-border bg-surface p-6 shadow-[0_8px_30px_rgba(0,0,0,0.03)]"><div className="flex items-center justify-between gap-3"><h2 className="text-base font-semibold">Google Drive</h2><span className="rounded-full bg-accent-soft px-3 py-1 text-xs text-muted">{loading ? "Checking…" : status?.needs_reauthorization ? "Needs attention" : status?.connected ? "Connected" : status ? "Not connected" : "Unavailable"}</span></div><p className="mt-3 text-sm text-muted">{status?.connected ? "Your Google Drive account is connected." : "Authorize your account to start connecting Google Drive."}</p>{!loading && status && (!status.connected || status.needs_reauthorization) && <button type="button" disabled={busy} onClick={() => void connectGoogleDrive()} className="mt-5 rounded-full bg-accent px-4 py-2.5 text-sm font-semibold text-[#111111] disabled:opacity-50">{busy ? "Opening…" : status.needs_reauthorization ? "Reconnect Google Drive" : "Connect Google Drive"}</button>}</section>{status?.connected && status.direct && status.connection_id && <button type="button" disabled={busy} onClick={() => void disconnectGoogleDrive()} className="mt-4 block text-sm underline disabled:opacity-50">Disconnect Google Drive</button>}{status?.connected && !status.needs_reauthorization && <GoogleDriveFiles />}</div><OneDriveConnection /><NotionConnection /></div></div>;
 }

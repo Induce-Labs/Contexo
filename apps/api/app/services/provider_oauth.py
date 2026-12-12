@@ -37,10 +37,10 @@ def provider_config(provider: str) -> dict:
         if not all(values):
             raise AppError("OneDrive connection is not configured yet.", code="provider_not_configured", status_code=503)
         return {"client_id": values[0], "client_secret": values[1], "redirect_uri": values[2],
-                "authorize": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-                "token": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+                "authorize": "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize",
+                "token": "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
                 "scopes": ["openid", "profile", "email", "offline_access", "Files.Read"],
-                "jwks": "https://login.microsoftonline.com/common/discovery/v2.0/keys"}
+                "jwks": "https://login.microsoftonline.com/consumers/discovery/v2.0/keys"}
     raise AppError("Unsupported provider.", code="unsupported_provider", status_code=404)
 
 
@@ -189,7 +189,7 @@ def finish_oauth(conn, *, provider: str, state: str, code: str) -> str:
             account_id = claims["sub"]
         else:
             tenant = claims.get("tid")
-            if not tenant or claims.get("iss") != f"https://login.microsoftonline.com/{tenant}/v2.0":
+            if tenant != "9188040d-6c67-4c5b-b112-36a304b66dad" or claims.get("iss") != f"https://login.microsoftonline.com/{tenant}/v2.0":
                 raise ValueError("invalid issuer")
             account_id = f"{tenant}:{claims['oid']}"
         if claims.get("nonce") != state_payload["nonce"]:
@@ -200,19 +200,19 @@ def finish_oauth(conn, *, provider: str, state: str, code: str) -> str:
     with conn.cursor() as cur:
         # Serialize first-time callbacks too; SELECT FOR UPDATE cannot lock a missing row.
         cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"oauth:{user_id}:{provider}",))
-        cur.execute("SELECT id, provider_account_id, status FROM connected_accounts WHERE user_id=%s AND provider=%s ORDER BY connected_at DESC LIMIT 1 FOR UPDATE", (user_id, provider))
-        existing = cur.fetchone()
-        if existing and existing["provider_account_id"] != account_id and existing["status"] != "disconnected":
+        cur.execute("""SELECT id FROM connected_accounts WHERE user_id=%s AND provider=%s
+                       AND status <> 'disconnected' AND metadata->>'direct_connection'='true'
+                       AND provider_account_id IS DISTINCT FROM %s LIMIT 1 FOR UPDATE""", (user_id, provider, account_id))
+        if cur.fetchone():
             raise ConflictError("Only one account per provider is supported. Disconnect the existing account first.")
+        cur.execute("SELECT id FROM connected_accounts WHERE user_id=%s AND provider=%s AND provider_account_id=%s LIMIT 1 FOR UPDATE", (user_id, provider, account_id))
+        existing = cur.fetchone()
         if existing:
-            if existing["provider_account_id"] != account_id:
-                cur.execute("DELETE FROM sync_selections WHERE connected_account_id=%s", (existing["id"],))
-                cur.execute("DELETE FROM sync_states WHERE connected_account_id=%s", (existing["id"],))
-            cur.execute("UPDATE connected_accounts SET status='connected',provider_account_id=%s,display_name=%s,updated_at=now(),disconnected_at=NULL WHERE id=%s RETURNING id",
+            cur.execute("UPDATE connected_accounts SET status='connected',provider_account_id=%s,display_name=%s,metadata=metadata || '{\"direct_connection\":true}'::jsonb,updated_at=now(),disconnected_at=NULL WHERE id=%s RETURNING id",
                         (account_id, claims.get("email") or claims.get("name"), existing["id"]))
             connection_id = cur.fetchone()["id"]
         else:
-            cur.execute("INSERT INTO connected_accounts(user_id,provider,provider_account_id,status,display_name) VALUES (%s,%s,%s,'connected',%s) RETURNING id",
+            cur.execute("INSERT INTO connected_accounts(user_id,provider,provider_account_id,status,display_name,metadata) VALUES (%s,%s,%s,'connected',%s,'{\"direct_connection\":true}'::jsonb) RETURNING id",
                         (user_id, provider, account_id, claims.get("email") or claims.get("name")))
             connection_id = cur.fetchone()["id"]
     credentials = {"access_token": tokens["access_token"], "refresh_token": tokens.get("refresh_token"),
@@ -227,6 +227,8 @@ def finish_oauth(conn, *, provider: str, state: str, code: str) -> str:
         except NotFoundError:
             # A first-time connection has no stored token to retain.
             pass
+    if not credentials["refresh_token"]:
+        raise AppError("The provider did not grant offline access. Reconnect and try again.", code="provider_reauthorization_required", status_code=401)
     connections_service.store_provider_credentials_for_user(conn, connection_id=connection_id, user_id=user_id, credentials=credentials)
     return user_id
 

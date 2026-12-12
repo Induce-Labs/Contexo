@@ -27,6 +27,20 @@ _MAX_SCOPE_FILES = 2000
 _MAX_BYTES = 20 * 1024 * 1024
 
 
+def _valid_access_token(credentials: dict) -> str | None:
+    expires_at = credentials.get("expires_at")
+    if credentials.get("access_token") and expires_at:
+        try:
+            expiry = datetime.fromisoformat(str(expires_at))
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            if expiry > datetime.now(timezone.utc) + timedelta(seconds=90):
+                return credentials["access_token"]
+        except ValueError:
+            pass
+    return None
+
+
 def _account_and_token(conn: psycopg.Connection, *, connection_id: UUID, user_id: str) -> tuple[dict, str]:
     account = connections_service.get_connection_for_user(
         conn, connection_id=connection_id, user_id=user_id
@@ -36,16 +50,20 @@ def _account_and_token(conn: psycopg.Connection, *, connection_id: UUID, user_id
     credentials = connections_service.get_provider_credentials_for_user(
         conn, connection_id=connection_id, user_id=user_id
     )
-    expires_at = credentials.get("expires_at")
-    if credentials.get("access_token") and expires_at:
-        try:
-            expiry = datetime.fromisoformat(str(expires_at))
-            if expiry.tzinfo is None:
-                expiry = expiry.replace(tzinfo=timezone.utc)
-            if expiry > datetime.now(timezone.utc) + timedelta(seconds=90):
-                return account, credentials["access_token"]
-        except ValueError:
-            pass
+    token = _valid_access_token(credentials)
+    if token:
+        return account, token
+    # Lock the account row until the caller commits. A competing refresh waits,
+    # then re-reads the credentials so a rotating refresh token is never reused.
+    with conn.cursor() as cur:
+        cur.execute("SELECT status FROM connected_accounts WHERE id=%s AND user_id=%s FOR UPDATE", (connection_id, user_id))
+        locked = cur.fetchone()
+    if not locked or locked["status"] != "connected":
+        raise ForbiddenError("Reconnect this provider before browsing or importing files.")
+    credentials = connections_service.get_provider_credentials_for_user(conn, connection_id=connection_id, user_id=user_id)
+    token = _valid_access_token(credentials)
+    if token:
+        return account, token
     refresh_token = credentials.get("refresh_token")
     if not refresh_token:
         raise AppError("Provider authorization expired. Reconnect this account.", code="provider_reauthorization_required", status_code=401)
@@ -58,11 +76,21 @@ def _account_and_token(conn: psycopg.Connection, *, connection_id: UUID, user_id
         }, timeout=20, trust_env=False)
         response.raise_for_status()
         updated = response.json()
+    except httpx.HTTPStatusError as exc:
+        try:
+            error = exc.response.json().get("error")
+        except (ValueError, AttributeError):
+            error = None
+        if exc.response.status_code == 400 and error == "invalid_grant":
+            with conn.cursor() as cur:
+                cur.execute("UPDATE connected_accounts SET status='error',updated_at=now() WHERE id=%s AND user_id=%s", (connection_id, user_id))
+            conn.commit()
+            raise AppError("Provider authorization expired. Reconnect this account.", code="provider_reauthorization_required", status_code=401) from exc
+        if exc.response.status_code == 429:
+            raise AppError("The provider is rate limiting requests. Wait a moment and try again.", code="provider_rate_limited", status_code=429) from exc
+        raise AppError("The provider could not refresh authorization. Try again.", code="provider_unavailable", status_code=502) from exc
     except httpx.HTTPError as exc:
-        with conn.cursor() as cur:
-            cur.execute("UPDATE connected_accounts SET status='error',updated_at=now() WHERE id=%s AND user_id=%s", (connection_id, user_id))
-        conn.commit()
-        raise AppError("Provider authorization expired. Reconnect this account.", code="provider_reauthorization_required", status_code=401) from exc
+        raise AppError("The provider could not be reached. Try again.", code="provider_unavailable", status_code=502) from exc
     credentials.update({
         "access_token": updated["access_token"],
         "refresh_token": updated.get("refresh_token") or refresh_token,

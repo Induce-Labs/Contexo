@@ -80,6 +80,10 @@ def disconnect_connection_for_user(
         # Disconnect removes local credentials immediately; imported content is retained.
         cur.execute("DELETE FROM connected_account_secrets WHERE connected_account_id = %s", (connection_id,))
         cur.execute("DELETE FROM provider_oauth_states WHERE user_id = %s AND provider = %s", (user_id, account["provider"]))
+        if account["provider"] == "notion":
+            cur.execute("UPDATE connected_accounts SET metadata=metadata || '{\"direct_connection\":true}'::jsonb WHERE id=%s AND user_id=%s", (connection_id, user_id))
+            cur.execute("DELETE FROM notion_oauth_states WHERE user_id = %s", (user_id,))
+        cur.execute("UPDATE provider_sync_roots SET status='paused',updated_at=now() WHERE connected_account_id=%s", (connection_id,))
         if not row:
             raise ForbiddenError("You do not have access to this connection")
     return row

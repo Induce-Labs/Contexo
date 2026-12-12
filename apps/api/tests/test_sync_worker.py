@@ -1,0 +1,73 @@
+from contextlib import contextmanager
+from uuid import uuid4
+
+from app.integrations.types import RateLimited, RevokedAccess
+from app.services import sync_worker
+
+
+class Connection:
+    def __init__(self): self.commits = 0; self.rollbacks = 0
+    def cursor(self): return self
+    def __enter__(self): return self
+    def __exit__(self, *args): pass
+    def execute(self, *args): pass
+    def fetchone(self): return {"provider": "notion"}
+    def commit(self): self.commits += 1
+    def rollback(self): self.rollbacks += 1
+
+
+class Adapter:
+    def __init__(self): self.applied = []
+    def fetch(self, job): return ["batch"]
+    def apply(self, conn, job, batch): self.applied.append((conn, job, batch))
+
+
+def test_worker_commits_cursor_and_completion_together(monkeypatch):
+    conn = Connection()
+    @contextmanager
+    def database(): yield conn
+    job = {"id": uuid4(), "connected_account_id": uuid4(), "lease_token": uuid4()}
+    monkeypatch.setattr(sync_worker.sync_queue, "claim", lambda conn, **kw: job)
+    monkeypatch.setattr(sync_worker.sync_queue, "lock_lease", lambda conn, **kw: True)
+    monkeypatch.setattr(sync_worker.sync_queue, "complete", lambda conn, **kw: True)
+    adapter = Adapter()
+    assert sync_worker.run_once({"notion": adapter}, connection_factory=database)
+    assert adapter.applied[0][2] == ["batch"]
+    assert conn.commits == 2
+
+
+def test_worker_rolls_back_when_lease_expires_after_apply(monkeypatch):
+    conn = Connection()
+    @contextmanager
+    def database(): yield conn
+    job = {"id": uuid4(), "connected_account_id": uuid4(), "lease_token": uuid4()}
+    monkeypatch.setattr(sync_worker.sync_queue, "claim", lambda conn, **kw: job)
+    monkeypatch.setattr(sync_worker.sync_queue, "lock_lease", lambda conn, **kw: True)
+    monkeypatch.setattr(sync_worker.sync_queue, "complete", lambda conn, **kw: False)
+    adapter = Adapter()
+    assert sync_worker.run_once({"notion": adapter}, connection_factory=database)
+    assert conn.rollbacks == 1
+    assert conn.commits == 1
+
+
+def test_empty_adapter_registry_does_not_claim_jobs():
+    assert sync_worker.enqueue_due(None, providers=()) == 0
+
+
+def test_worker_preserves_provider_retry_delay_and_marks_revocation(monkeypatch):
+    conn = Connection()
+    @contextmanager
+    def database(): yield conn
+    job = {"id": uuid4(), "connected_account_id": uuid4(), "root_id": uuid4(), "lease_token": uuid4()}
+    monkeypatch.setattr(sync_worker.sync_queue, "claim", lambda conn, **kw: job)
+    failures = []
+    monkeypatch.setattr(sync_worker.sync_queue, "fail", lambda conn, **kw: failures.append(kw) or True)
+    class FailingAdapter(Adapter):
+        error = RateLimited(25)
+        def fetch(self, job): raise self.error
+    adapter = FailingAdapter()
+    assert sync_worker.run_once({"notion": adapter}, connection_factory=database)
+    assert failures[-1]["retry_after"] == 25 and failures[-1]["retryable"] is True
+    adapter.error = RevokedAccess()
+    assert sync_worker.run_once({"notion": adapter}, connection_factory=database)
+    assert failures[-1]["retryable"] is False

@@ -15,7 +15,6 @@
 | [features/authorization.md](./features/authorization.md) | Ownership model, protected APIs, isolation tests |
 | [features/categories-folders.md](./features/categories-folders.md) | Categories, source sections, folders, uploads, organisation |
 | [features/uploads.md](./features/uploads.md) | Supported uploads, private storage, and format folders |
-| [features/nango-google-drive.md](./features/nango-google-drive.md) | Initial Nango Google Drive connection flow |
 | [features/extension-capture.md](./features/extension-capture.md) | Extension page/selection capture and save feedback |
 | [features/dashboard-ui.md](./features/dashboard-ui.md) | Dashboard shell, Categories cards, category-detail layout |
 | [features/search.md](./features/search.md) | Full-text search across the signed-in user's saved items |

@@ -26,7 +26,7 @@ async function loadPicker(): Promise<PickerApi> {
   return google.google.picker;
 }
 
-export function NangoDriveFiles() {
+export function GoogleDriveFiles() {
   const [selected, setSelected] = useState<PickerDoc[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");

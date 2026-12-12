@@ -176,12 +176,12 @@ def test_folder_get_forbidden_for_other_user() -> None:
     assert response.status_code == 403
 
 
-def test_legacy_connection_routes_are_not_exposed() -> None:
-    with _client(override_user=_user("user-a")) as client:
-        assert client.get("/api/v1/connections").status_code == 404
-        assert client.get(f"/api/v1/connections/{uuid4()}").status_code == 404
-        assert client.post("/api/v1/connections/oauth/google-drive/start").status_code == 404
-        assert client.post("/api/v1/connections/oauth/onedrive/start").status_code == 404
+def test_direct_connection_routes_require_authentication() -> None:
+    with _client() as client:
+        assert client.get("/api/v1/connections").status_code == 401
+        assert client.get(f"/api/v1/connections/{uuid4()}").status_code == 401
+        assert client.post("/api/v1/connections/oauth/google-drive/start").status_code == 401
+        assert client.post("/api/v1/connections/oauth/onedrive/start").status_code == 401
 
 
 def test_search_requires_authentication() -> None:
