@@ -43,11 +43,23 @@ export async function getAccessJwt(): Promise<string> {
     return data.session.token;
   }
 
-  const response = await fetch("/api/auth/token", {
-    method: "GET",
-    credentials: "include",
-    headers: { Accept: "application/json" },
-  });
+  let response: Response | undefined;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      response = await fetch("/api/auth/token", {
+        method: "GET",
+        credentials: "include",
+        headers: { Accept: "application/json" },
+      });
+      if (response.status < 500) break;
+    } catch {
+      response = undefined;
+    }
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
+  }
+  if (!response || response.status >= 500) {
+    throw new Error("Authentication service is temporarily unavailable. Please retry.");
+  }
   if (!response.ok) {
     throw new Error(
       `Could not issue access token (HTTP ${response.status}). Sign in again and retry.`,

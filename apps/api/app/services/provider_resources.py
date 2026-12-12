@@ -72,7 +72,7 @@ def _account_and_token(conn: psycopg.Connection, *, connection_id: UUID, user_id
         response = httpx.post(config["token"], data={
             "client_id": config["client_id"], "client_secret": config["client_secret"],
             "grant_type": "refresh_token", "refresh_token": refresh_token,
-            "scope": " ".join(config["scopes"]),
+            "scope": credentials.get("scope") or " ".join(config["scopes"]),
         }, timeout=20, trust_env=False)
         response.raise_for_status()
         updated = response.json()

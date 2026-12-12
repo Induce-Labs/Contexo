@@ -1,5 +1,6 @@
 """Direct Google Drive and OneDrive manual import endpoints."""
 
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, quote, urlparse
 import re
 
@@ -11,11 +12,13 @@ from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.db import get_connection
+from app.core.logging import get_logger
 from app.api.routes.uploads import store_file
 from app.services.upload_formats import MAX_UPLOAD_BYTES
-from app.services import provider_oauth, provider_resources
+from app.services import connections as connections_service, provider_oauth, provider_resources
 
 router = APIRouter(prefix="/connections", tags=["connections"])
+logger = get_logger(__name__)
 
 
 def _direct_available(provider: str) -> bool:
@@ -68,6 +71,11 @@ def google_drive_status(response: Response, user: AuthenticatedUser = Depends(ge
     result = {"connected": bool(account and account["status"] == "connected"), "needs_reauthorization": bool(account and account["status"] == "error"), "direct": True}
     if account:
         result["connection_id"] = str(account["id"])
+        if account["status"] == "connected":
+            with get_connection() as conn:
+                credentials = connections_service.get_provider_credentials_for_user(conn, connection_id=account["id"], user_id=user.user_id)
+            scopes = credentials.get("scope", "").split()
+            result["folder_access"] = any(scope in scopes for scope in ("https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/drive"))
     return result
 
 
@@ -291,6 +299,14 @@ class ExpandDriveFolders(BaseModel):
 
 @router.post("/google-drive/expand-folders")
 def expand_drive_folders(payload: ExpandDriveFolders, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+    account = _direct_account(user.user_id, "google_drive")
+    if not account:
+        raise AppError("Connect Google Drive first.", code="drive_not_connected", status_code=409)
+    with get_connection() as conn:
+        credentials = connections_service.get_provider_credentials_for_user(conn, connection_id=account["id"], user_id=user.user_id)
+    scopes = credentials.get("scope", "").split()
+    if not any(scope in scopes for scope in ("https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/drive")):
+        raise AppError("Reconnect Google Drive and allow read access to import folder contents.", code="drive_folder_permission_required", status_code=403)
     headers = _drive_headers(user.user_id)
     pending = list(dict.fromkeys(payload.folder_ids))
     seen: set[str] = set()
@@ -341,21 +357,16 @@ def import_drive_files(payload: ImportDriveFiles, user: AuthenticatedUser = Depe
         folder_id = _imported_folder(user.user_id, "google_drive", payload.folder_id, str(info.get("name") or "Untitled folder"))
     if not payload.file_ids and not folder_id:
         raise AppError("Choose a file or folder.", code="empty_selection", status_code=400)
-    imported = 0
-    skipped = 0
-    failures = []
-    for file_id in dict.fromkeys(payload.file_ids):
+    def import_one(file_id: str) -> tuple[str, dict | None]:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", file_id):
-            failures.append({"id": file_id, "reason": "Invalid file ID."})
-            continue
+            return ("failed", {"id": file_id, "reason": "Invalid file ID."})
         try:
             with get_connection() as conn, conn.cursor() as cur:
                 cur.execute("SELECT id FROM saved_items WHERE user_id=%s AND metadata->>'google_drive_file_id'=%s LIMIT 1", (user.user_id,file_id))
                 existing = cur.fetchone()
                 if existing:
                     if folder_id: _attach_imported_item(user.user_id, folder_id, str(existing["id"]))
-                    skipped += 1
-                    continue
+                    return ("skipped", None)
             info = _drive_json("files/" + file_id, headers, {"fields":"id,name,mimeType,size", "supportsAllDrives":"true"})
             if info.get("id") != file_id:
                 raise AppError("File not available.", code="drive_file_unavailable", status_code=404)
@@ -382,12 +393,20 @@ def import_drive_files(payload: ImportDriveFiles, user: AuthenticatedUser = Depe
                         raise AppError("File exceeds the 25 MB limit.", code="file_too_large", status_code=413)
             saved = store_file(user.user_id, name, bytes(data), extra_metadata={"google_drive_file_id":file_id, "source_provider":"google_drive"})
             if folder_id: _attach_imported_item(user.user_id, folder_id, saved["item_id"])
-            imported += 1
+            return ("imported", None)
         except AppError as exc:
-            failures.append({"id":file_id,"reason":exc.message})
+            return ("failed", {"id":file_id,"reason":exc.message})
         except (httpx.HTTPError, ValueError):
-            failures.append({"id":file_id,"reason":"Google Drive could not provide this file."})
-    return {"imported":imported,"skipped":skipped,"failed":failures}
+            return ("failed", {"id":file_id,"reason":"Google Drive could not provide this file."})
+        except Exception:
+            logger.exception("google_drive_import_file_failed", file_id=file_id)
+            return ("failed", {"id": file_id, "reason": "Could not save this file. Try importing it again."})
+
+    file_ids = list(dict.fromkeys(payload.file_ids))
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(executor.map(import_one, file_ids))
+    failures = [failure for status, failure in results if status == "failed"]
+    return {"imported": sum(status == "imported" for status, _ in results), "skipped": sum(status == "skipped" for status, _ in results), "failed": failures}
 
 
 @router.post("/google-drive/connect-session")

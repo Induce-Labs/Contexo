@@ -6,12 +6,14 @@ import { imageDownloadUrl, filenameFromUrl } from "@/components/items/images/Ima
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { deleteSavedItem, renameSavedItem, fetchUploadedFileUrl, type ItemResponse } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
+import { ChooseSpacesDialog } from "@/components/spaces/ChooseSpacesDialog";
 
 export function SavedItemActions({ item, name, onDeleted, onRenamed, onRemoveFromSpace, onStatus }: {
   item: ItemResponse; name: string; onDeleted: () => void; onRenamed: (item: ItemResponse) => void;
   onRemoveFromSpace?: () => void; onStatus: (message: string) => void;
 }) {
   const [confirm, setConfirm] = useState(false);
+  const [chooseSpace, setChooseSpace] = useState(false);
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
   async function remove() {
@@ -32,5 +34,5 @@ export function SavedItemActions({ item, name, onDeleted, onRenamed, onRemoveFro
     } catch { window.open(url, "_blank", "noopener,noreferrer"); onStatus("Opened the original image because the download was blocked."); }
     finally { setDownloading(false); }
   }
-  return <><ItemActionsMenu itemId={item.id} currentName={name} disabled={busy} showDownload={item.content_type === "image" || item.content_type === "file" || (item.content_type === "pdf" && !item.source_url)} downloading={downloading} onDownload={() => void download()} onRename={async title => { const updated = await renameSavedItem(await getAccessJwt(), item.id, title); onRenamed(updated); }} onRemove={() => setConfirm(true)} onRemoveFromSpace={onRemoveFromSpace} /><ConfirmDialog open={confirm} title="Delete this item?" description={`“${name}” will be permanently deleted from Collection and every Space.`} busy={busy} onCancel={() => setConfirm(false)} onConfirm={() => void remove()} /></>;
+  return <><ItemActionsMenu itemId={item.id} currentName={name} disabled={busy} showDownload={item.content_type === "image" || item.content_type === "file" || (item.content_type === "pdf" && !item.source_url)} downloading={downloading} onDownload={() => void download()} onRename={async title => { const updated = await renameSavedItem(await getAccessJwt(), item.id, title); onRenamed(updated); }} onRemove={() => setConfirm(true)} onRemoveFromSpace={onRemoveFromSpace} onAddToSpace={() => setChooseSpace(true)} />{chooseSpace && <ChooseSpacesDialog itemId={item.id} onClose={() => setChooseSpace(false)} onAdded={onStatus} />}<ConfirmDialog open={confirm} title="Delete this item?" description={`“${name}” will be permanently deleted from Collection and every Space.`} busy={busy} onCancel={() => setConfirm(false)} onConfirm={() => void remove()} /></>;
 }
