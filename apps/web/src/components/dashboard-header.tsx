@@ -103,7 +103,7 @@ export function DashboardHeader() {
   const isDark = theme === "dark";
 
   return (
-    <header className="flex items-center gap-4 px-2 pb-6 pt-1 md:px-0">
+    <header className="flex items-center gap-4 pb-6 pt-1">
       <form className="relative flex min-w-0 flex-1 items-center" onSubmit={onSearch}>
         <span className="pointer-events-none absolute left-4 text-muted">
           <SearchIcon className="h-4 w-4" />
@@ -114,7 +114,7 @@ export function DashboardHeader() {
           onChange={(event) => onQueryChange(event.target.value)}
           placeholder="Search your saved items"
           aria-label="Search your saved items"
-          className="h-12 w-full rounded-full border border-border bg-surface pl-11 pr-4 text-sm text-foreground outline-none placeholder:text-muted focus:border-foreground/20"
+          className="h-12 w-full rounded-full border border-border bg-glass pl-11 pr-4 text-sm text-foreground outline-none backdrop-blur-xl placeholder:text-muted focus:border-foreground/30"
         />
       </form>
 
@@ -122,7 +122,7 @@ export function DashboardHeader() {
         <button
           type="button"
           onClick={onToggleTheme}
-          className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-surface text-foreground"
+          className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-glass text-foreground backdrop-blur-xl"
           aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
           aria-pressed={isDark}
         >

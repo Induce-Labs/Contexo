@@ -1,11 +1,17 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { DM_Sans, Fraunces, Geist_Mono } from "next/font/google";
 import Script from "next/script";
 
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+// "Next gen" pairing: soft Fraunces serif for titles, DM Sans for everything else.
+const bodyFace = DM_Sans({
+  variable: "--font-body-face",
+  subsets: ["latin"],
+});
+
+const displayFace = Fraunces({
+  variable: "--font-display-face",
   subsets: ["latin"],
 });
 
@@ -30,9 +36,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${bodyFace.variable} ${displayFace.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body suppressHydrationWarning className="flex h-full min-h-full flex-col bg-background text-foreground">
+      <body suppressHydrationWarning className="flex h-full min-h-full flex-col text-foreground">
         <Script id="contexo-theme-init" strategy="beforeInteractive">
           {themeInitScript}
         </Script>

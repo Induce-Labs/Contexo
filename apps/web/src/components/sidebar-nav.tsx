@@ -34,10 +34,10 @@ export function SidebarNav() {
           <Link
             key={item.href}
             href={item.href}
-            className={`flex items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-medium transition-colors ${
+            className={`flex items-center gap-3 rounded-[13px] px-3.5 py-2.5 text-sm transition-colors ${
               active
-                ? "bg-accent text-[#111111]"
-                : "text-muted-strong hover:bg-accent-soft hover:text-foreground"
+                ? "bg-ink font-bold text-on-ink"
+                : "font-medium text-muted-strong hover:bg-surface/60 hover:text-foreground"
             }`}
             aria-current={active ? "page" : undefined}
           >

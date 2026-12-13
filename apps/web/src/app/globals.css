@@ -1,39 +1,71 @@
 @import "tailwindcss";
 
+/* Contexo "Candy on lavender wash": pastel format colours, glassy folders, ink accents. */
 :root {
-  --background: #f6f4f3;
-  --foreground: #111111;
-  --sidebar: #f7f5f4;
-  --muted: #8a8a8a;
-  --muted-strong: #5c5c5c;
-  --border: #ebebeb;
+  --background: #f4f2fc;
+  --foreground: #1d1a33;
+  --sidebar: #ffffffb3;
+  --muted: #6b6788;
+  --muted-strong: #4a4668;
+  --border: #e4def5;
   --surface: #ffffff;
-  --accent: #e6e0fb;
-  --accent-soft: #f3effc;
-  --card-links: #f5e4cd;
-  --card-images: #cee0fa;
-  --card-texts: #e3e4ea;
-  --card-pdfs: #e6e0fb;
-  --folder: #dcc9a8;
+  --accent: #e3dcff;
+  --accent-soft: #efeaff;
+  --ink: #1d1a33;
+  --on-ink: #f4f2fc;
+  --glass: #ffffffd9;
+  --paper: #ffffff;
+  --paper-line: #e7e3f3;
+  --card-shadow: #1d1a3333;
+  --sticker-fg: #1d1a33;
+  --front-hi: #ffffff73;
+  --front-edge: #ffffffb3;
+  /* One colour per format; folders, cards, chips and stickers all share these. */
+  --fmt-links: #ffb38f;
+  --fmt-images: #8fbaff;
+  --fmt-texts: #86dcae;
+  --fmt-pdfs: #bf9dff;
+  --fmt-notion: #ffd166;
+  --fmt-drive: #ff9ec0;
+  --card-links: var(--fmt-links);
+  --card-images: var(--fmt-images);
+  --card-texts: var(--fmt-texts);
+  --card-pdfs: var(--fmt-pdfs);
+  --folder: var(--fmt-pdfs);
   --notch-fill: #ffffff;
+  --wash: radial-gradient(60% 70% at 8% 0%, #e6e0ff 0%, transparent 60%),
+    radial-gradient(50% 60% at 100% 10%, #d9e9ff 0%, transparent 60%),
+    radial-gradient(60% 60% at 70% 100%, #fbe1ef 0%, transparent 60%);
 }
 
+/* Quiet dark: solid deep-ink surfaces, no colour wash, deeper format colours that keep light text readable. */
 .dark {
-  --background: #0a0a0a;
-  --foreground: #f5f5f5;
-  --sidebar: #0a0a0a;
-  --muted: #a3a3a3;
-  --muted-strong: #d4d4d4;
-  --border: #2a2a2a;
-  --surface: #0a0a0a;
-  --accent: #e6e0fb;
-  --accent-soft: #2a2640;
-  --card-links: #1a1a1a;
-  --card-images: #1a1a1a;
-  --card-texts: #1a1a1a;
-  --card-pdfs: #1a1a1a;
-  --folder: #1a1a1a;
-  --notch-fill: #0a0a0a;
+  --background: #16151d;
+  --foreground: #ecebf3;
+  --sidebar: #1a1922;
+  --muted: #9a97ad;
+  --muted-strong: #c4c2d3;
+  --border: #2a2834;
+  --surface: #1f1e28;
+  --accent: #d9d1ff;
+  --accent-soft: #262335;
+  --ink: #ecebf3;
+  --on-ink: #16151d;
+  --glass: #1f1e28;
+  --paper: #2a2934;
+  --paper-line: #393745;
+  --card-shadow: #00000066;
+  --sticker-fg: #ecebf3;
+  --front-hi: #ffffff12;
+  --front-edge: #ffffff1f;
+  --fmt-links: #8a5a46;
+  --fmt-images: #4b6694;
+  --fmt-texts: #3f7a5f;
+  --fmt-pdfs: #67589a;
+  --fmt-notion: #8a7434;
+  --fmt-drive: #8a4e66;
+  --notch-fill: #16151d;
+  --wash: none;
 }
 
 @theme inline {
@@ -46,20 +78,171 @@
   --color-surface: var(--surface);
   --color-accent: var(--accent);
   --color-accent-soft: var(--accent-soft);
+  --color-ink: var(--ink);
+  --color-on-ink: var(--on-ink);
+  --color-glass: var(--glass);
   --color-card-links: var(--card-links);
   --color-card-images: var(--card-images);
   --color-card-texts: var(--card-texts);
   --color-card-pdfs: var(--card-pdfs);
   --color-folder: var(--folder);
   --color-notch-fill: var(--notch-fill);
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-body-face);
+  --font-display: var(--font-display-face);
   --font-mono: var(--font-geist-mono);
 }
 
 body {
-  background: var(--background);
+  background-color: var(--background);
+  background-image: var(--wash);
+  background-attachment: fixed;
   color: var(--foreground);
-  font-family: var(--font-geist-sans), ui-sans-serif, sans-serif;
+  font-family: var(--font-body-face), ui-sans-serif, system-ui, sans-serif;
+}
+
+h1 {
+  font-family: var(--font-display-face), var(--font-body-face), ui-sans-serif, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+/* ---------- Folder card: coloured back, papers peeking, frosted front ---------- */
+.cx-folder {
+  position: relative;
+  display: block;
+  aspect-ratio: 1.38 / 1;
+  max-width: 100%;
+  isolation: isolate;
+  border-radius: 24px;
+}
+.cx-folder-back {
+  position: absolute;
+  inset: 10% 0 0 0;
+  border-radius: 6px 22px 22px 22px;
+  background: var(--c);
+}
+.cx-folder-back::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -13%;
+  width: 40%;
+  height: 16%;
+  background: var(--c);
+  border-radius: 14px 14px 0 0;
+  clip-path: polygon(0 0, 78% 0, 100% 100%, 0 100%);
+}
+.cx-paper {
+  position: absolute;
+  top: 18%;
+  width: 38%;
+  height: 46%;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: 0 6px 16px -6px var(--card-shadow);
+  padding: 7px;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.cx-paper b {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cx-paper i {
+  display: block;
+  height: 4px;
+  border-radius: 3px;
+  background: var(--paper-line);
+}
+.cx-paper i:last-child {
+  width: 70%;
+}
+.cx-paper-1 { left: 9%; transform: rotate(-7deg); }
+.cx-paper-2 { left: 31%; top: 13%; z-index: 1; }
+.cx-paper-3 { right: 8%; transform: rotate(6deg); }
+.cx-folder:hover .cx-paper-1, a:focus-visible .cx-paper-1 { transform: translateY(-12px) rotate(-10deg); }
+.cx-folder:hover .cx-paper-2, a:focus-visible .cx-paper-2 { transform: translateY(-16px); }
+.cx-folder:hover .cx-paper-3, a:focus-visible .cx-paper-3 { transform: translateY(-10px) rotate(9deg); }
+.cx-folder-front {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 58%;
+  z-index: 2;
+  border-radius: 20px 20px 22px 22px;
+  /* right padding leaves room for the ••• menu in the corner */
+  padding: 10px 44px 11px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 2px;
+  background: linear-gradient(170deg, var(--front-hi) 0%, color-mix(in srgb, var(--c) 82%, transparent) 55%);
+  border-top: 1.5px solid var(--front-edge);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  color: var(--foreground);
+}
+
+/* Rotated sticker glyph that names a format (↗, Aa, PDF, N…) */
+.cx-sticker {
+  position: absolute;
+  z-index: 3;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font: 800 10px var(--font-display-face), var(--font-body-face), sans-serif;
+  background: var(--surface);
+  color: var(--foreground);
+  box-shadow: 0 6px 14px -6px var(--card-shadow);
+  transform: rotate(6deg);
+}
+.cx-folder .cx-sticker { right: 12px; bottom: calc(58% - 13px); }
+
+/* Soft format-coloured glow in the corner of note and file cards */
+.cx-glow::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 90px;
+  background: radial-gradient(80% 100% at 100% 0%, color-mix(in srgb, var(--c) 45%, transparent), transparent 70%);
+  pointer-events: none;
+}
+.cx-fade {
+  -webkit-mask-image: linear-gradient(180deg, #000 35%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 35%, transparent 100%);
+}
+
+/* Glossy, tilted logo on link cards */
+.cx-logo {
+  position: relative;
+  transform: rotate(-9deg);
+  filter: drop-shadow(0 14px 12px var(--card-shadow)) drop-shadow(0 3px 3px #1d1a331f);
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.cx-logo::after {
+  content: "";
+  position: absolute;
+  inset: 6% 8% 52% 8%;
+  border-radius: 18px 18px 40% 40%;
+  background: linear-gradient(180deg, #ffffff73, #ffffff00);
+  pointer-events: none;
+}
+.group:hover .cx-logo, .group:focus-visible .cx-logo { transform: rotate(-3deg) scale(1.04); }
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-paper, .cx-logo { transition: none; }
+  .cx-folder:hover .cx-paper-1, a:focus-visible .cx-paper-1 { transform: rotate(-7deg); }
+  .cx-folder:hover .cx-paper-2, a:focus-visible .cx-paper-2 { transform: none; }
+  .cx-folder:hover .cx-paper-3, a:focus-visible .cx-paper-3 { transform: rotate(6deg); }
+  .group:hover .cx-logo { transform: rotate(-9deg); }
 }
 
 /* Smooth concave notch for category cards (reveals panel behind) */
@@ -94,4 +277,51 @@ body {
   top: -1.05rem;
   border-bottom-right-radius: 1.1rem;
   box-shadow: 0.35rem 0.35rem 0 0.35rem var(--notch-fill);
+}
+
+/* ---------- File-type icon: coloured page, folded corner, white glyph + label, matching glow ---------- */
+.cx-file {
+  position: relative;
+  width: 50px;
+  height: 62px;
+  flex: none;
+  filter: drop-shadow(0 14px 12px color-mix(in srgb, var(--k) 45%, transparent));
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.cx-file-page {
+  position: absolute;
+  inset: 0;
+  border-radius: 9px;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--k) 80%, #fff) 0%, var(--k) 55%);
+  clip-path: polygon(0 0, calc(100% - 15px) 0, 100% 15px, 100% 100%, 0 100%);
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 3px;
+  padding-top: 6px;
+  color: #fff;
+}
+.cx-file-page::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 15px;
+  height: 15px;
+  border-bottom-left-radius: 4px;
+  background: color-mix(in srgb, var(--k) 45%, #fff);
+}
+.cx-file-page svg { width: 18px; height: 18px; }
+.cx-file-page b { font: 800 9px var(--font-body-face), sans-serif; letter-spacing: 0.04em; }
+.group:hover .cx-file, .group:focus-visible .cx-file { transform: translateY(-3px); }
+@media (prefers-reduced-motion: reduce) {
+  .cx-file { transition: none; }
+  .group:hover .cx-file { transform: none; }
+}
+
+/* One card size across the app: as many ~250px columns as fit, the same width Recents' masonry uses. */
+.cx-grid {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
 }

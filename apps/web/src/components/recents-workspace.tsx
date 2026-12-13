@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { FolderGlyph } from "@/components/categories/FolderGlyph";
+import { FolderCard, providerTone } from "@/components/categories/FolderCard";
 
 import { ItemCardRouter } from "@/components/items/ItemCardRouter";
+import { Masonry } from "@/components/ui/Masonry";
 import { ChooseSpacesDialog } from "@/components/spaces/ChooseSpacesDialog";
 import { SavedItemActions } from "@/components/items/SavedItemActions";
 import { ImportedFolderActions } from "@/components/ImportedFolderActions";
@@ -17,18 +18,11 @@ import {
 } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
 
-const CATEGORY_NAMES: Record<string, string> = {
-  links: "Links",
-  images: "Images",
-  texts: "Texts",
-  pdfs: "Other formats",
-};
-
 function formatActivity(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.valueOf())
     ? "Saved recently"
-    : `Saved ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date)}`;
+    : new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(date);
 }
 
 export function RecentsWorkspace() {
@@ -74,9 +68,9 @@ export function RecentsWorkspace() {
 
 
   return (
-    <div className="mx-auto w-full max-w-5xl">
-      <header className="mb-8">
-        <h1 className="text-[40px] font-semibold leading-none tracking-tight text-foreground">
+    <div className="w-full">
+      <header className="mb-7">
+        <h1 className="text-[40px] font-bold leading-none text-foreground">
           Recents
         </h1>
         <p className="mt-3 text-sm text-muted">
@@ -92,27 +86,20 @@ export function RecentsWorkspace() {
         </div>
       ) : null}
 
-      {items.length > 0 ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {items.map((item) => {
-            if (item.content_type === "folder" && item.category_id === "imported-folders") return <div key={item.id} className="relative min-w-0"><ImportedFolderActions folderId={item.id} name={item.title || "Imported folder"} onStatus={setStatus} onDeleted={() => setItems(current => current.filter(entry => entry.id !== item.id))} /><Link href={`/recents/folders/${item.id}`} className="block h-full min-w-0 rounded-2xl border border-border bg-surface p-5"><FolderGlyph tone="pdfs" /><h2 className="truncate font-semibold">{item.title || "Imported folder"}</h2><div className="mt-3 flex justify-between gap-2 text-xs text-muted"><span>Imported folder</span><time dateTime={item.activity_at}>{formatActivity(item.activity_at)}</time></div></Link></div>;
-            return (
-              <article key={item.id} className="relative flex min-w-0 flex-col rounded-2xl border border-border bg-surface p-3" onContextMenu={(event) => { event.preventDefault(); setContextItem(item.id); }}>
-                <div className="relative min-w-0">
-                  <ItemCardRouter item={item} onOpen={() => void openItem(item)} enrichment={enrichers} />
-                  <SavedItemActions item={item} name={displayedItemTitle(item, enrichers.reelCaptions)} onStatus={setStatus} onDeleted={() => setItems(current => current.filter(entry => entry.id !== item.id))} onRenamed={updated => setItems(current => current.map(entry => entry.id === item.id ? { ...entry, ...updated } : entry))} />
-                </div>
-                {contextItem === item.id && <ChooseSpacesDialog itemId={item.id} onClose={() => setContextItem(null)} onAdded={setStatus} />}
-                <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-3 text-xs text-muted">
-                  <span>{CATEGORY_NAMES[item.category_id] ?? item.category_id}</span>
-                  <time dateTime={item.activity_at}>{formatActivity(item.activity_at)}</time>
-                </div>
-
-              </article>
-            );
-          })}
-        </div>
-      ) : null}
+      <Masonry items={items}>
+            {(item) => {
+              if (item.content_type === "folder" && item.category_id === "imported-folders") return <div key={item.id} className="relative min-w-0"><ImportedFolderActions folderId={item.id} name={item.title || "Imported folder"} onStatus={setStatus} onDeleted={() => setItems(current => current.filter(entry => entry.id !== item.id))} /><Link href={`/recents/folders/${item.id}`} className="block min-w-0 rounded-[24px] outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-4 focus-visible:ring-offset-background"><FolderCard tone={providerTone(item.source_section)} name={item.title || "Imported folder"} source={item.source_section === "notion" ? "NOTION" : item.source_section === "google_drive" ? "DRIVE" : undefined} meta={<time dateTime={item.activity_at}>{formatActivity(item.activity_at)}</time>} /></Link></div>;
+              return (
+                <article key={item.id} className="relative flex min-w-0 flex-col" onContextMenu={(event) => { event.preventDefault(); setContextItem(item.id); }}>
+                  <div className="relative min-w-0">
+                    <ItemCardRouter item={item} onOpen={() => void openItem(item)} enrichment={enrichers} />
+                    <SavedItemActions item={item} name={displayedItemTitle(item, enrichers.reelCaptions)} onStatus={setStatus} onDeleted={() => setItems(current => current.filter(entry => entry.id !== item.id))} onRenamed={updated => setItems(current => current.map(entry => entry.id === item.id ? { ...entry, ...updated } : entry))} />
+                  </div>
+                  {contextItem === item.id && <ChooseSpacesDialog itemId={item.id} onClose={() => setContextItem(null)} onAdded={setStatus} />}
+                </article>
+              );
+            }}
+      </Masonry>
     </div>
   );
 }

@@ -1,10 +1,9 @@
 import type { ItemResponse } from "@/lib/api";
 import { getTextBody } from "@/lib/item-fields";
 
-import { itemFormatBadge } from "../item-format-badge";
-import { CardCaption } from "../shared/CardCaption";
-import { MediaBadge } from "../shared/MediaBadge";
+const DATE = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "2-digit" });
 
+/** Clean note: bold title, the text fading out, and the date. Notion pages wear Notion's butter colour. */
 export function TextCard({
   item,
   onOpen,
@@ -12,28 +11,35 @@ export function TextCard({
   item: ItemResponse;
   onOpen: (item: ItemResponse) => void;
 }) {
-  const fullText = getTextBody(item);
+  const body = getTextBody(item);
+  const isNotion = item.source_domain === "notion.so";
+  const title = item.title?.trim() || (body ? body.split("\n")[0].slice(0, 80) : "Text");
+  const created = new Date(item.created_at);
   return (
     <li className="flex h-full min-w-0 list-none flex-col">
       <button
         type="button"
         onClick={() => onOpen(item)}
-        className="relative flex h-full w-full min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-surface text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
+        style={{ "--c": isNotion ? "var(--fmt-notion)" : "var(--fmt-texts)" } as React.CSSProperties}
+        className="cx-glow relative flex h-full w-full flex-col gap-1.5 overflow-hidden rounded-[22px] border border-border bg-surface px-4 pb-3.5 pt-4 text-left shadow-[0_22px_40px_-30px_var(--card-shadow)] transition-transform duration-300 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none motion-reduce:hover:translate-y-0"
       >
-        {fullText ? (
-          <div className="relative flex aspect-video w-full flex-col overflow-hidden bg-[#ececec] px-3 pb-3 pt-8">
-            <MediaBadge label={itemFormatBadge(item)} />
-            <p className="line-clamp-4 whitespace-pre-wrap break-words text-sm leading-relaxed text-neutral-900">
-              {fullText}
-            </p>
-          </div>
-        ) : (
-          <div className="relative flex aspect-video w-full items-center justify-center bg-[#ececec] px-3 text-sm font-semibold text-neutral-900">
-            <MediaBadge label={itemFormatBadge(item)} />
-            Text
-          </div>
-        )}
-        <CardCaption>{item.title || "Text"}</CardCaption>
+        <span className="relative line-clamp-2 pr-8 font-display text-base font-bold leading-tight text-foreground">{title}</span>
+        {body && body !== title ? (
+          <span className="cx-fade relative max-h-20 overflow-hidden whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground/70">{body}</span>
+        ) : null}
+        <span className="relative mt-auto flex items-center pt-1.5 pr-10 text-[10px] font-extrabold uppercase tracking-[0.06em] text-muted">
+          <span className="truncate">
+            {isNotion ? "Notion · " : ""}
+            {Number.isNaN(created.getTime()) ? "" : DATE.format(created)}
+          </span>
+        </span>
+        <span
+            className="absolute right-3.5 top-3.5 grid h-6 w-6 rotate-6 place-items-center rounded-[8px] font-display text-[10px] font-extrabold normal-case tracking-normal shadow-[0_6px_12px_-6px_var(--card-shadow)]"
+            style={{ background: "var(--c)", color: "var(--sticker-fg)" }}
+            aria-hidden
+          >
+            {isNotion ? "N" : "Aa"}
+        </span>
       </button>
     </li>
   );

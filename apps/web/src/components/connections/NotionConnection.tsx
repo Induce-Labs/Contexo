@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiGet, apiPost } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
+import { ConnectionCard, NotionLogo } from "@/components/connections/ConnectionCard";
 
 type Status = { connected: boolean; needs_reauthorization: boolean; direct?: boolean; connection_id?: string };
 type Choice = { id: string; type: "page" | "database"; title: string; parent_id?: string | null; include_children?: boolean };
@@ -176,8 +177,8 @@ export function NotionConnection() {
     finally { setBusy(false); }
   }
 
-  return <section className="min-w-0 rounded-[24px] border border-border bg-surface p-6 shadow-[0_8px_30px_rgba(0,0,0,0.03)]">
-    <div className="flex items-center justify-between gap-3"><h2 className="text-base font-semibold">Notion</h2><span className="rounded-full bg-accent-soft px-3 py-1 text-xs text-muted">{loading ? "Loading…" : verifying ? "Verifying…" : status?.needs_reauthorization ? "Needs attention" : status?.connected ? "Connected" : status ? "Not connected" : "Unavailable"}</span></div>
+  return <ConnectionCard tone="notion" logo={<NotionLogo className="h-full w-full" />}>
+    <div className="flex items-center justify-between gap-3"><h2 className="flex items-center gap-2.5 font-display text-xl font-bold"><NotionLogo className="h-6 w-6" />Notion</h2><span className="rounded-full bg-accent-soft px-3 py-1 text-xs text-muted">{loading ? "Loading…" : verifying ? "Verifying…" : status?.needs_reauthorization ? "Needs attention" : status?.connected ? "Connected" : status ? "Not connected" : "Unavailable"}</span></div>
     <p className="mt-3 text-sm text-muted">{verifying ? "Verifying your Notion connection." : status?.connected ? "Your Notion workspace is connected." : "Connect Notion to import pages and databases."}</p>
     {!loading && status && (!status.connected || status.needs_reauthorization) && <button type="button" disabled={busy || verifying} onClick={() => void connect()} className="mt-5 rounded-full bg-accent px-4 py-2.5 text-sm font-semibold text-[#111111] disabled:opacity-50">{busy ? "Opening…" : status.needs_reauthorization ? "Reconnect Notion" : "Connect Notion"}</button>}
 
@@ -192,5 +193,5 @@ export function NotionConnection() {
       {message && <p role="status" className="mt-4 whitespace-pre-wrap text-sm text-muted">{message}</p>}</div></div>}
     </div>}
     {message && !pickerOpen && <div role="status" className="mt-4 rounded-2xl border border-border bg-accent-soft px-4 py-3 text-sm">{message}</div>}
-  </section>;
+  </ConnectionCard>;
 }

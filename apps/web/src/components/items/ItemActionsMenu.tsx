@@ -7,6 +7,9 @@ export function ItemActionsMenu({
   currentName,
   disabled,
   showRename = true,
+  onMedia = false,
+  inRow = false,
+  bottom = 10,
   showDownload,
   downloading,
   onRename,
@@ -19,6 +22,12 @@ export function ItemActionsMenu({
   currentName: string;
   disabled?: boolean;
   showRename?: boolean;
+  /** Light dots for cards whose bottom edge is a photo. */
+  onMedia?: boolean;
+  /** Vertically centred on the right, for list rows. */
+  inRow?: boolean;
+  /** Distance from the card's bottom edge in px, so the dots line up with that card's bottom row. */
+  bottom?: number;
   showDownload?: boolean;
   downloading?: boolean;
   onRename?: (nextName: string) => Promise<void>;
@@ -118,7 +127,8 @@ export function ItemActionsMenu({
   return (
     <div
       ref={rootRef}
-      className="absolute top-2 right-2 z-30"
+      className={`absolute z-30 ${inRow ? "right-3 top-1/2 -translate-y-1/2" : "right-2.5"}`}
+      style={inRow ? undefined : { bottom }}
       onClick={(event) => {
         event.stopPropagation();
       }}
@@ -131,7 +141,7 @@ export function ItemActionsMenu({
         aria-controls={menuId}
         disabled={disabled}
         onClick={openMenu}
-        className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface/95 text-foreground shadow-sm hover:border-foreground/30 disabled:opacity-60"
+        className={`flex h-7 w-8 items-center justify-center rounded-full transition-colors disabled:opacity-60 ${onMedia ? "bg-white/15 text-white backdrop-blur hover:bg-white/30" : "text-muted hover:bg-accent-soft hover:text-foreground"}`}
       >
         <span className="flex items-center gap-0.5" aria-hidden={true}>
           <span className="h-1 w-1 rounded-full bg-current" />
@@ -144,7 +154,7 @@ export function ItemActionsMenu({
         <div
           id={menuId}
           role="menu"
-          className="absolute top-10 right-0 w-52 overflow-hidden rounded-xl border border-border bg-surface shadow-[0_12px_30px_rgba(0,0,0,0.18)]"
+          className="absolute bottom-10 right-0 w-52 overflow-hidden rounded-xl border border-border bg-surface shadow-[0_12px_30px_rgba(0,0,0,0.18)]"
         >
           {renaming ? (
             <form className="flex flex-col gap-2 p-3" onSubmit={(event) => void saveRename(event)}>
@@ -237,3 +247,13 @@ export function ItemActionsMenu({
     </div>
   );
 }
+
+/** Bottom offset (px) that centres the 28px dots on each card type's bottom row. */
+export function menuBottomFor(contentType: string | null | undefined): number {
+  if (contentType === "image") return 17; // Open bar
+  if (contentType === "text") return 7; // date line
+  return 13; // link and file cards: Open/View pill
+}
+
+/** Folder cards: centred on the date line of the frosted front. */
+export const FOLDER_MENU_BOTTOM = 4;
