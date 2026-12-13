@@ -221,17 +221,6 @@ export type ConnectedAccountResponse = {
   last_successful_sync_at: string | null;
 };
 
-export type ProviderResourceResponse = {
-  id: string;
-  name: string;
-  resource_type: "folder" | "file";
-  mime_type: string | null;
-  web_url: string | null;
-  modified_at: string | null;
-  size: number | null;
-  parent_id: string | null;
-};
-
 export type SyncSelectionResponse = {
   id: string;
   connected_account_id: string;
@@ -267,17 +256,6 @@ export function disconnectProvider(accessToken: string, connectionId: string): P
 
 export function fetchConnectionSelections(accessToken: string, connectionId: string): Promise<{ items: SyncSelectionResponse[] }> {
   return apiGet(`/connections/${connectionId}/selections`, { accessToken });
-}
-
-export function fetchProviderResources(
-  accessToken: string,
-  connectionId: string,
-  opts: { parentId?: string | null; pageToken?: string | null } = {},
-): Promise<{ items: ProviderResourceResponse[]; next_page_token: string | null }> {
-  const params = new URLSearchParams();
-  if (opts.parentId) params.set("parent_id", opts.parentId);
-  if (opts.pageToken) params.set("page_token", opts.pageToken);
-  return apiGet(`/connections/${connectionId}/resources?${params.toString()}`, { accessToken });
 }
 
 export function replaceConnectionSelections(
@@ -428,4 +406,15 @@ export function fetchPickerToken(accessToken: string, connectionId: string): Pro
 /** Deletes an imported folder and the items saved in it; the Drive/Notion source is untouched. */
 export function deleteImportedFolder(accessToken: string, folderId: string): Promise<void> {
   return apiDelete(`/connections/imported-folders/${encodeURIComponent(folderId)}`, { accessToken });
+}
+
+export type SpaceFolder = { id: string; name: string; provider: string; item_count: number; added_at: string };
+export function fetchSpaceFolders(accessToken: string, spaceId: string): Promise<{ items: SpaceFolder[] }> {
+  return apiGet(`/spaces/${spaceId}/folders`, { accessToken });
+}
+export function addFolderToSpace(accessToken: string, spaceId: string, folderId: string): Promise<void> {
+  return apiPost(`/spaces/${spaceId}/folders`, { folder_id: folderId }, { accessToken });
+}
+export function removeFolderFromSpace(accessToken: string, spaceId: string, folderId: string): Promise<void> {
+  return apiDelete(`/spaces/${spaceId}/folders/${folderId}`, { accessToken });
 }

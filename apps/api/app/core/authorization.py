@@ -16,7 +16,6 @@ PROVIDER_SCOPES: dict[str, tuple[str, ...]] = {
     "google_drive": ("https://www.googleapis.com/auth/drive.file",),
     "notion": ("read_content",),
     "dropbox": ("files.metadata.read", "files.content.read"),
-    "onedrive": ("Files.Read",),
 }
 
 

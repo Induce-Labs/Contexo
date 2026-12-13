@@ -288,7 +288,7 @@ def delete_items_for_user(conn: psycopg.Connection, *, item_ids: list[UUID], use
     """Delete owned items in bulk; returns how many were removed."""
     with conn.cursor() as cur:
         # Suppress an item removed locally from a selected folder; remove a direct-file
-        # selection. In either case the source file itself stays in Drive/OneDrive.
+        # selection. In either case the source file itself stays in Google Drive.
         cur.execute("""UPDATE sync_states AS st SET status='deleted',metadata=st.metadata || '{"user_removed":true}'::jsonb
                       FROM connected_accounts AS c WHERE st.item_id=ANY(%s) AND c.id=st.connected_account_id
                         AND c.user_id=%s""", (item_ids, user_id))

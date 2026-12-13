@@ -73,7 +73,7 @@ See root `.env.example` and per-app `.env.example` files. Never commit real secr
 
 The API requires `PROVIDER_TOKEN_ENCRYPTION_KEY` before it can store or read provider credentials. Generate a URL-safe base64 value from 32 random bytes and keep it in the API's server-side secret manager. Never commit the key. Losing it makes existing encrypted provider credentials unreadable.
 
-To enable Drive or OneDrive, register the callback URLs and configure `WEB_APP_ORIGIN`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, and/or the corresponding `MICROSOFT_OAUTH_*` values in `apps/api/.env`. OAuth settings and scope details are in [Phase 2 OAuth setup](./phase2-oauth-setup.md). The redirect URI must match the API's actual local port and the provider app registration exactly.
+To enable Google Drive, register the callback URL and configure `WEB_APP_ORIGIN`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` and `GOOGLE_OAUTH_REDIRECT_URI` in `apps/api/.env`. OAuth settings and scope details are in [Phase 2 OAuth setup](./phase2-oauth-setup.md). The redirect URI must match the API's actual local port and the provider app registration exactly.
 
 ## Neon
 

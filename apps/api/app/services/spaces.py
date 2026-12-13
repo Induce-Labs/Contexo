@@ -123,3 +123,28 @@ def remove_item(conn: psycopg.Connection, space_id: UUID, item_id: UUID, user_id
     with conn.cursor() as cur:
         cur.execute("DELETE FROM space_item_extractions WHERE space_id=%s AND item_id=%s", (space_id,item_id))
         cur.execute("DELETE FROM space_items si USING saved_items i WHERE si.space_id=%s AND si.item_id=%s AND i.id=si.item_id AND i.user_id=%s", (space_id,item_id,user_id))
+
+
+def list_folders(conn: psycopg.Connection, space_id: UUID, user_id: str) -> list[dict[str, Any]]:
+    _space(conn, space_id, user_id)
+    with conn.cursor() as cur:
+        cur.execute("""SELECT f.id,f.name,f.provider,count(fi.item_id)::int AS item_count,sf.added_at
+                       FROM space_folders sf JOIN imported_folders f ON f.id=sf.folder_id AND f.user_id=%s
+                       LEFT JOIN imported_folder_items fi ON fi.folder_id=f.id
+                       WHERE sf.space_id=%s GROUP BY f.id,sf.added_at ORDER BY sf.added_at DESC""", (user_id, space_id))
+        return cur.fetchall()
+
+
+def add_folder(conn: psycopg.Connection, space_id: UUID, user_id: str, folder_id: UUID) -> None:
+    _space(conn, space_id, user_id)
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM imported_folders WHERE id=%s AND user_id=%s", (folder_id, user_id))
+        if not cur.fetchone():
+            raise AppError("Folder not found", code="folder_not_found", status_code=404)
+        cur.execute("INSERT INTO space_folders(space_id,folder_id) VALUES (%s,%s) ON CONFLICT DO NOTHING", (space_id, folder_id))
+
+
+def remove_folder(conn: psycopg.Connection, space_id: UUID, folder_id: UUID, user_id: str) -> None:
+    _space(conn, space_id, user_id)
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM space_folders WHERE space_id=%s AND folder_id=%s", (space_id, folder_id))

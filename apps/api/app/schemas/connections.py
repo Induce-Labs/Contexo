@@ -36,22 +36,6 @@ class ListSyncSelectionsResponse(BaseModel):
     items: list[SyncSelectionResponse]
 
 
-class ProviderResourceResponse(BaseModel):
-    id: str
-    name: str
-    resource_type: str
-    mime_type: str | None = None
-    web_url: str | None = None
-    modified_at: str | None = None
-    size: int | None = None
-    parent_id: str | None = None
-
-
-class ListProviderResourcesResponse(BaseModel):
-    items: list[ProviderResourceResponse]
-    next_page_token: str | None = None
-
-
 class SelectedResourceRequest(BaseModel):
     external_id: str = Field(min_length=1, max_length=512)
     external_path: str | None = Field(default=None, max_length=2048)

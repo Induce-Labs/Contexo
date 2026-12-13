@@ -21,18 +21,6 @@ def test_google_requires_complete_headers(monkeypatch):
         assert events == [("google_drive", [("channel", "secret", "resource")])]
 
 
-def test_graph_validation_and_duplicate_notifications(monkeypatch):
-    events = []
-    monkeypatch.setattr(hooks, "_enqueue_matching", lambda provider, notices: events.append((provider, notices)))
-    with TestClient(create_app()) as client:
-        response = client.post("/api/v1/webhooks/onedrive?validationToken=hello%2Bworld")
-        assert response.status_code == 200 and response.text == "hello+world"
-        notification = {"subscriptionId": "subscription", "clientState": "secret"}
-        response = client.post("/api/v1/webhooks/onedrive", json={"value": [notification, notification]})
-        assert response.status_code == 202
-        assert events == [("onedrive", [("subscription", "secret", None)])]
-
-
 def test_bad_secret_and_resource_do_not_enqueue(monkeypatch):
     class Connection:
         def cursor(self): return self

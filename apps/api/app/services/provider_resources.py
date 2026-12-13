@@ -1,4 +1,4 @@
-"""Provider resource browsing and initial import for Drive and OneDrive."""
+"""Provider resource selection and initial import for Google Drive."""
 
 from __future__ import annotations
 
@@ -13,17 +13,14 @@ import httpx
 import psycopg
 
 from app.core.errors import AppError, ForbiddenError
-from app.core.provider_secrets import decrypt_provider_credentials, encrypt_provider_credentials
+from app.core.provider_secrets import encrypt_provider_credentials
 from app.services import connections as connections_service
 from app.services import items as items_service
 from app.services.classification import classify_saved_item
 from app.services.provider_oauth import provider_config
 
-_GRAPH = "https://graph.microsoft.com/v1.0"
 _GOOGLE = "https://www.googleapis.com/drive/v3"
-_MAX_PAGE = 100
 _IMPORT_BATCH = 40
-_MAX_SCOPE_FILES = 2000
 _MAX_BYTES = 20 * 1024 * 1024
 
 
@@ -173,74 +170,19 @@ def google_image_preview(conn: psycopg.Connection, *, item_id: UUID, user_id: st
         raise AppError("Google Drive could not be reached to load this image preview.", code="provider_unavailable", status_code=502) from exc
 
 
-def _graph_resource(token: str, resource_id: str) -> dict[str, Any]:
-    return _request_json(
-        f"{_GRAPH}/me/drive/items/{quote(resource_id, safe='')}", token,
-        params={"$select": "id,name,folder,file,webUrl,size,lastModifiedDateTime,parentReference,eTag,fileSystemInfo"},
-    )
-
-
 def _resource_response(value: dict[str, Any], provider: str) -> dict[str, Any]:
-    if provider == "google_drive":
-        return {
-            "id": value["id"], "name": value.get("name", "Untitled"),
-            "resource_type": "folder" if value.get("mimeType") == "application/vnd.google-apps.folder" else "file",
-            "mime_type": value.get("mimeType"), "web_url": value.get("webViewLink"),
-            "modified_at": value.get("modifiedTime"), "size": int(value["size"]) if value.get("size") else None,
-            "parent_id": (value.get("parents") or [None])[0],
-        }
-    parent = value.get("parentReference") or {}
     return {
         "id": value["id"], "name": value.get("name", "Untitled"),
-        "resource_type": "folder" if "folder" in value else "file",
-        "mime_type": (value.get("file") or {}).get("mimeType"), "web_url": value.get("webUrl"),
-        "modified_at": value.get("lastModifiedDateTime"), "size": value.get("size"),
-        "parent_id": parent.get("id"),
+        "resource_type": "folder" if value.get("mimeType") == "application/vnd.google-apps.folder" else "file",
+        "mime_type": value.get("mimeType"), "web_url": value.get("webViewLink"),
+        "modified_at": value.get("modifiedTime"), "size": int(value["size"]) if value.get("size") else None,
+        "parent_id": (value.get("parents") or [None])[0],
     }
 
 
-def list_resources(
-    conn: psycopg.Connection, *, connection_id: UUID, user_id: str,
-    parent_id: str | None, page_token: str | None,
-) -> dict[str, Any]:
-    account, token = _account_and_token(conn, connection_id=connection_id, user_id=user_id)
-    if account["provider"] == "google_drive":
-        raise AppError("Choose Google Drive files with the Picker. Folder browsing is not supported with the current limited Drive permission.", code="google_picker_required", status_code=409)
-    if page_token:
-        try:
-            cursor = decrypt_provider_credentials(page_token)
-        except (ValueError, RuntimeError) as exc:
-            raise AppError("Invalid provider page token.", code="invalid_page_token", status_code=422) from exc
-        if cursor.get("connection_id") != str(connection_id) or cursor.get("parent_id") != parent_id:
-            raise AppError("This page token does not match the current folder.", code="invalid_page_token", status_code=422)
-        next_url = cursor.get("url")
-        parsed = urlparse(next_url or "")
-        if parsed.scheme != "https" or parsed.netloc != "graph.microsoft.com" or not parsed.path.startswith("/v1.0/"):
-            raise AppError("Invalid provider page token.", code="invalid_page_token", status_code=422)
-        result = _request_json(next_url, token)
-    else:
-        path = f"/me/drive/items/{quote(parent_id, safe='')}/children" if parent_id else "/me/drive/root/children"
-        result = _request_json(f"{_GRAPH}{path}", token, params={
-            "$select": "id,name,folder,file,webUrl,size,lastModifiedDateTime,parentReference,eTag",
-            "$top": _MAX_PAGE,
-        })
-    next_link = result.get("@odata.nextLink")
-    next_page_token = None
-    if next_link:
-        parsed = urlparse(next_link)
-        if parsed.scheme != "https" or parsed.netloc != "graph.microsoft.com" or not parsed.path.startswith("/v1.0/"):
-            raise AppError("The provider returned an invalid page link.", code="invalid_page_token", status_code=502)
-        next_page_token = encrypt_provider_credentials({
-            "connection_id": str(connection_id), "parent_id": parent_id, "url": next_link,
-        })
-    return {"items": [_resource_response(item, "onedrive") for item in result.get("value", [])],
-            "next_page_token": next_page_token}
-
-
 def _verify_selected_resource(token: str, provider: str, external_id: str) -> dict[str, Any]:
-    value = _google_resource(token, external_id) if provider == "google_drive" else _graph_resource(token, external_id)
-    result = _resource_response(value, provider)
-    if provider == "google_drive" and result["resource_type"] == "folder":
+    result = _resource_response(_google_resource(token, external_id), provider)
+    if result["resource_type"] == "folder":
         raise AppError("Select individual Google Drive files. Folder access does not reliably include its descendants with the current limited permission.", code="google_folder_selection_unsupported", status_code=422)
     return result
 
@@ -310,31 +252,6 @@ def _google_file_content(token: str, item: dict[str, Any]) -> tuple[str | None, 
         return None, "extraction_unavailable"
 
 
-def _onedrive_file_content(token: str, item: dict[str, Any]) -> tuple[str | None, str]:
-    mime = ((item.get("file") or {}).get("mimeType") or "application/octet-stream").lower()
-    is_pdf = mime == "application/pdf"
-    if not (mime.startswith("text/") or mime in ("application/json", "application/xml") or is_pdf):
-        return None, "metadata_only"
-    try:
-        response = httpx.get(f"{_GRAPH}/me/drive/items/{quote(item['id'], safe='')}/content", headers={"Authorization": f"Bearer {token}"}, follow_redirects=False, timeout=20, trust_env=False)
-        if response.status_code != 302 or not response.headers.get("location"):
-            response.raise_for_status()
-            return None, "extraction_unavailable"
-        download_url = response.headers["location"]
-        parsed = urlparse(download_url)
-        if parsed.scheme != "https" or not (parsed.hostname or "").endswith((".sharepoint.com", ".1drv.com")):
-            return None, "extraction_unavailable"
-        download = httpx.get(download_url, timeout=30, trust_env=False)
-        download.raise_for_status()
-        if len(download.content) > _MAX_BYTES:
-            return None, "too_large"
-        if is_pdf:
-            return _extract_pdf(download.content)
-        return download.content.decode("utf-8", errors="replace")[:100_000], "extracted"
-    except httpx.HTTPError:
-        return None, "extraction_unavailable"
-
-
 def _extract_pdf(data: bytes) -> tuple[str | None, str]:
     try:
         from pypdf import PdfReader
@@ -351,7 +268,7 @@ def _update_imported_item(conn, *, item_id: UUID, user_id: str, item: dict[str, 
     source_url = resource.get("web_url") or (f"https://drive.google.com/open?id={resource['id']}" if provider == "google_drive" else None)
     hint = "text" if (indexed_text or resource.get("mime_type", "").startswith("text/") or resource.get("mime_type") == "application/vnd.google-apps.document") else None
     classification = classify_saved_item(source_url=source_url, mime_type=resource.get("mime_type"), content_type_hint=hint)
-    provider_name = "Google Drive" if provider == "google_drive" else "OneDrive"
+    provider_name = "Google Drive"
     searchable_text = f"{provider_name} {indexed_text or ''}"[:20_000]
     metadata = {"provider": provider, "provider_account_id": account_id, "provider_resource_id": resource["id"],
                 "provider_name": provider_name, "mime_type": resource.get("mime_type"),
@@ -372,19 +289,17 @@ def _update_imported_item(conn, *, item_id: UUID, user_id: str, item: dict[str, 
 def _import_one(conn, *, user_id: str, account: dict, token: str, external_id: str,
                 selection_id: UUID | None) -> tuple[str, str | None]:
     provider = account["provider"]
-    value = _google_resource(token, external_id) if provider == "google_drive" else _graph_resource(token, external_id)
+    value = _google_resource(token, external_id)
     resource = _resource_response(value, provider)
     if resource["resource_type"] != "file":
         raise AppError("Folders are imported through their selected scope, not as file items.", code="invalid_import_resource", status_code=422)
     if resource.get("size") and resource["size"] > _MAX_BYTES:
         indexed_text, extraction_status = None, "too_large"
-    elif provider == "google_drive":
-        indexed_text, extraction_status = _google_file_content(token, value)
     else:
-        indexed_text, extraction_status = _onedrive_file_content(token, value)
-    source_url = resource.get("web_url") or (f"https://drive.google.com/open?id={external_id}" if provider == "google_drive" else None)
+        indexed_text, extraction_status = _google_file_content(token, value)
+    source_url = resource.get("web_url") or f"https://drive.google.com/open?id={external_id}"
     hint = "text" if indexed_text is not None or (resource.get("mime_type") or "").startswith("text/") or resource.get("mime_type") == "application/vnd.google-apps.document" else None
-    provider_name = "Google Drive" if provider == "google_drive" else "OneDrive"
+    provider_name = "Google Drive"
     searchable_text = f"{provider_name} {indexed_text or ''}"[:20_000]
     metadata = {"provider": provider, "provider_account_id": account["provider_account_id"],
                 "provider_resource_id": external_id, "provider_name": provider_name,
@@ -419,43 +334,6 @@ def _import_one(conn, *, user_id: str, account: dict, token: str, external_id: s
     return outcome, extraction_status
 
 
-def _collect_folder_files(token: str, folder_id: str) -> tuple[list[str], bool]:
-    queue = [folder_id]
-    files: list[str] = []
-    truncated = False
-    while queue and len(files) <= _MAX_SCOPE_FILES:
-        folder = queue.pop(0)
-        result = _request_json(f"{_GRAPH}/me/drive/items/{quote(folder, safe='')}/children", token,
-                               params={"$select": "id,name,folder,file,webUrl,size,lastModifiedDateTime,parentReference,eTag", "$top": _MAX_PAGE})
-        for child in result.get("value", []):
-            if "folder" in child:
-                queue.append(child["id"])
-            elif "file" in child:
-                files.append(child["id"])
-                if len(files) > _MAX_SCOPE_FILES:
-                    truncated = True
-                    break
-        # Large folder paging is capped for a synchronous initial import.
-        if result.get("@odata.nextLink") and len(files) <= _MAX_SCOPE_FILES:
-            while result.get("@odata.nextLink") and len(files) <= _MAX_SCOPE_FILES:
-                next_link = result["@odata.nextLink"]
-                parsed = urlparse(next_link)
-                if parsed.scheme != "https" or parsed.netloc != "graph.microsoft.com" or not parsed.path.startswith("/v1.0/"):
-                    raise AppError("The provider returned an invalid page link.", code="invalid_page_token", status_code=502)
-                result = _request_json(next_link, token)
-                for child in result.get("value", []):
-                    if "folder" in child:
-                        queue.append(child["id"])
-                    elif "file" in child:
-                        files.append(child["id"])
-                        if len(files) > _MAX_SCOPE_FILES:
-                            truncated = True
-                            break
-            if result.get("@odata.nextLink") and len(files) > _MAX_SCOPE_FILES:
-                truncated = True
-    return files[:_MAX_SCOPE_FILES], bool(queue) or truncated or len(files) > _MAX_SCOPE_FILES
-
-
 def import_selected(
     conn: psycopg.Connection, *, connection_id: UUID, user_id: str, selection_ids: list[UUID], cursor: int = 0,
 ) -> dict[str, Any]:
@@ -478,16 +356,8 @@ def import_selected(
     for row in selections:
         if row["resource_type"] == "file":
             file_scopes[row["external_id"]] = row["id"]
-    if folder_ids and account["provider"] == "google_drive":
+    if folder_ids:
         raise AppError("Google Drive folder imports are not available with the current limited permission. Select individual files instead.", code="google_folder_selection_unsupported", status_code=422)
-    truncated = False
-    for folder_id, selection_id in folder_ids.items():
-        discovered, folder_truncated = _collect_folder_files(token, folder_id)
-        truncated = truncated or folder_truncated
-        for external_id in discovered:
-            file_scopes.setdefault(external_id, selection_id)
-    if truncated:
-        raise AppError("This folder contains more than 2,000 files. Select smaller folders or individual files.", code="import_scope_too_large", status_code=422)
     all_files = list(file_scopes)
     directly_selected = {row["external_id"] for row in selections if row["resource_type"] == "file"}
     if all_files:
@@ -505,22 +375,6 @@ def import_selected(
     failed: list[dict[str, str]] = []
     for external_id in deduped:
         try:
-            # Bind each discovered descendant to a selected ancestor before import.
-            selected_file_ids = {row["external_id"] for row in selections if row["resource_type"] == "file"}
-            if external_id not in selected_file_ids:
-                value = _graph_resource(token, external_id) if account["provider"] == "onedrive" else _google_resource(token, external_id)
-                parent_id = ((value.get("parentReference") or {}).get("id")) if account["provider"] == "onedrive" else (value.get("parents") or [None])[0]
-                allowed = external_id in selected_file_ids
-                for _depth in range(16):
-                    if parent_id in folder_ids:
-                        allowed = True
-                        break
-                    if not parent_id:
-                        break
-                    parent = _graph_resource(token, parent_id) if account["provider"] == "onedrive" else _google_resource(token, parent_id)
-                    parent_id = ((parent.get("parentReference") or {}).get("id")) if account["provider"] == "onedrive" else (parent.get("parents") or [None])[0]
-                if not allowed:
-                    raise ForbiddenError("The file is outside the selected folder scope.")
             outcome, extraction_status = _import_one(conn, user_id=user_id, account=account, token=token,
                                                      external_id=external_id, selection_id=file_scopes[external_id])
             if outcome == "imported":

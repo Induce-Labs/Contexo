@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.db import get_connection
 from app.schemas.items import ItemResponse, ListItemsResponse
-from app.schemas.spaces import AddSpaceItemsRequest, CreateSpaceRequest, ListSpacesResponse, SpaceResponse, UpdateSpaceRequest
+from app.schemas.spaces import AddSpaceFolderRequest, AddSpaceItemsRequest, CreateSpaceRequest, ListSpacesResponse, SpaceResponse, UpdateSpaceRequest
 from app.services import spaces as service
 
 router = APIRouter(prefix="/spaces", tags=["spaces"])
@@ -52,6 +52,21 @@ def add_items(space_id: UUID,payload: AddSpaceItemsRequest,user: AuthenticatedUs
 @router.delete("/{space_id}/items/{item_id}",status_code=204)
 def remove_item(space_id: UUID,item_id: UUID,user: AuthenticatedUser=Depends(get_current_user)) -> Response:
     with get_connection() as conn: service.remove_item(conn,space_id,item_id,user.user_id); conn.commit()
+    return Response(status_code=204)
+
+@router.get("/{space_id}/folders")
+def list_folders(space_id: UUID, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+    with get_connection() as conn: rows=service.list_folders(conn,space_id,user.user_id)
+    return {"items":[{"id":str(r["id"]),"name":r["name"],"provider":r["provider"],"item_count":r["item_count"],"added_at":r["added_at"].isoformat()} for r in rows]}
+
+@router.post("/{space_id}/folders", status_code=204)
+def add_folder(space_id: UUID, payload: AddSpaceFolderRequest, user: AuthenticatedUser = Depends(get_current_user)) -> Response:
+    with get_connection() as conn: service.add_folder(conn,space_id,user.user_id,payload.folder_id); conn.commit()
+    return Response(status_code=204)
+
+@router.delete("/{space_id}/folders/{folder_id}", status_code=204)
+def remove_folder(space_id: UUID, folder_id: UUID, user: AuthenticatedUser = Depends(get_current_user)) -> Response:
+    with get_connection() as conn: service.remove_folder(conn,space_id,folder_id,user.user_id); conn.commit()
     return Response(status_code=204)
 
 @router.get("/{space_id}/extractions")

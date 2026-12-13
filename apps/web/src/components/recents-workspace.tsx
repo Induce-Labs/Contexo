@@ -64,7 +64,7 @@ export function RecentsWorkspace() {
   }, []);
 
   async function openItem(item: RecentItemResponse) {
-    if (item.source_domain === "notion.so" && item.content_type === "text") { window.location.assign(`/notion/${item.id}`); return; }
+    if (item.source_domain === "notion.so" && item.content_type === "text") { window.location.assign(`/recents/notion/${item.id}`); return; }
     if (!item.source_url) {
       try { const { url } = await fetchUploadedFileUrl(await getAccessJwt(), item.id); window.open(url, "_blank", "noopener,noreferrer"); } catch (error) { setStatus(error instanceof Error ? error.message : "Could not open item."); }
       return;
@@ -95,7 +95,7 @@ export function RecentsWorkspace() {
       {items.length > 0 ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {items.map((item) => {
-            if (item.content_type === "folder" && item.category_id === "imported-folders") return <div key={item.id} className="relative min-w-0"><ImportedFolderActions folderId={item.id} name={item.title || "Imported folder"} onStatus={setStatus} onDeleted={() => setItems(current => current.filter(entry => entry.id !== item.id))} /><Link href={`/categories/imported-folders/${item.id}`} className="block h-full min-w-0 rounded-2xl border border-border bg-surface p-5"><FolderGlyph tone="pdfs" /><h2 className="truncate font-semibold">{item.title || "Imported folder"}</h2><div className="mt-3 flex justify-between gap-2 text-xs text-muted"><span>Imported folder</span><time dateTime={item.activity_at}>{formatActivity(item.activity_at)}</time></div></Link></div>;
+            if (item.content_type === "folder" && item.category_id === "imported-folders") return <div key={item.id} className="relative min-w-0"><ImportedFolderActions folderId={item.id} name={item.title || "Imported folder"} onStatus={setStatus} onDeleted={() => setItems(current => current.filter(entry => entry.id !== item.id))} /><Link href={`/recents/folders/${item.id}`} className="block h-full min-w-0 rounded-2xl border border-border bg-surface p-5"><FolderGlyph tone="pdfs" /><h2 className="truncate font-semibold">{item.title || "Imported folder"}</h2><div className="mt-3 flex justify-between gap-2 text-xs text-muted"><span>Imported folder</span><time dateTime={item.activity_at}>{formatActivity(item.activity_at)}</time></div></Link></div>;
             return (
               <article key={item.id} className="relative flex min-w-0 flex-col rounded-2xl border border-border bg-surface p-3" onContextMenu={(event) => { event.preventDefault(); setContextItem(item.id); }}>
                 <div className="relative min-w-0">

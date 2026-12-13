@@ -3,12 +3,14 @@
 import { useState } from "react";
 import { ItemActionsMenu } from "@/components/items/ItemActionsMenu";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ChooseSpacesDialog } from "@/components/spaces/ChooseSpacesDialog";
 import { deleteImportedFolder } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
 
 export function ImportedFolderActions({ folderId, name, onDeleted, onStatus }: { folderId: string; name: string; onDeleted: () => void; onStatus: (message: string) => void }) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [chooseSpace, setChooseSpace] = useState(false);
   async function remove() {
     setBusy(true);
     try { await deleteImportedFolder(await getAccessJwt(), folderId); setConfirm(false); onDeleted(); }
@@ -16,7 +18,8 @@ export function ImportedFolderActions({ folderId, name, onDeleted, onStatus }: {
     finally { setBusy(false); }
   }
   return <>
-    <ItemActionsMenu itemId={folderId} currentName={name} disabled={busy} showRename={false} onRemove={() => setConfirm(true)} />
-    <ConfirmDialog open={confirm} title="Delete this folder?" description={`“${name}” and everything imported into it will be deleted from Contexo. The original in Google Drive, OneDrive or Notion is not touched.`} busy={busy} onCancel={() => setConfirm(false)} onConfirm={() => void remove()} />
+    <ItemActionsMenu itemId={folderId} currentName={name} disabled={busy} showRename={false} onRemove={() => setConfirm(true)} onAddToSpace={() => setChooseSpace(true)} />
+    {chooseSpace && <ChooseSpacesDialog folderId={folderId} onClose={() => setChooseSpace(false)} onAdded={onStatus} />}
+    <ConfirmDialog open={confirm} title="Delete this folder?" description={`“${name}” and everything imported into it will be deleted from Contexo. The original in Google Drive or Notion is not touched.`} busy={busy} onCancel={() => setConfirm(false)} onConfirm={() => void remove()} />
   </>;
 }

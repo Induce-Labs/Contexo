@@ -14,7 +14,7 @@ export default function CategoriesPage() {
       </header>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <CategoryCard category={{ id: "imported-folders", name: "Imported folders", description: "What you can save", previewLabels: ["Folders from Google Drive", "Folders from OneDrive", "Files organized together"], tone: "pdfs" }} />
+        <CategoryCard category={{ id: "imported-folders", name: "Imported folders", description: "What you can save", previewLabels: ["Folders from Google Drive", "Databases from Notion", "Files organized together"], tone: "pdfs" }} />
         {CATEGORIES.map((category) => (
           <CategoryCard key={category.id} category={category} />
         ))}

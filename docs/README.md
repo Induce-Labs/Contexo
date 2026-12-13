@@ -21,7 +21,7 @@
 | [features/dark-mode.md](./features/dark-mode.md) | Light/dark theme toggle, dark sidebar/dashboard colors |
 | [features/branding.md](./features/branding.md) | Logo, favicon, and extension icon pipeline |
 | [security-secrets.md](./security-secrets.md) | Secret inventory names, storage rules, rotation |
-| [features/provider-connections.md](./features/provider-connections.md) | Google Drive and OneDrive OAuth, account lifecycle, and current limits |
+| [features/provider-connections.md](./features/provider-connections.md) | Google Drive and Notion OAuth, account lifecycle, and current limits |
 | [phase2-oauth-setup.md](./phase2-oauth-setup.md) | OAuth app registration, scopes, callback URLs, and lifecycle defaults |
 | [phase2-lifecycle-decisions.md](./phase2-lifecycle-decisions.md) | Selection, deletion, disconnect, and revoked-access defaults |
 | [phase2-provider-research.md](./phase2-provider-research.md) | Provider capability and API research |

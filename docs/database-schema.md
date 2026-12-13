@@ -105,7 +105,7 @@ Object-storage pointers for uploaded/captured binaries.
 
 ### `connected_accounts`
 
-OAuth-connected providers (Drive, Notion, Dropbox, OneDrive).
+OAuth-connected providers (Google Drive, Notion).
 
 - `id UUID PRIMARY KEY`
 - `user_id TEXT NOT NULL`
