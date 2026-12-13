@@ -17,11 +17,16 @@ const emptyEnrichment: ItemCardEnrichment = { reelCaptions:{},reelCovers:{},prof
 function ExtractionProgressCard({x,title,onRetry}:{x:SpaceExtraction;title:string;onRetry:()=>void}) {
   const isPost=x.extraction_type==="social_post";
   const isProfile=x.extraction_type==="social_profile";
+  const isDocument=x.extraction_type==="document";
+  const isImage=x.extraction_type==="image";
+  const extractionMessage=typeof x.data?.extraction==="object"&&x.data.extraction!==null&&"message" in x.data.extraction&&typeof (x.data.extraction as {message?:unknown}).message==="string"?(x.data.extraction as {message:string}).message:null;
   const reelTotal=x.reels_total||0, reelDone=x.reels_completed||0;
-  const pct=x.status==="completed"||x.status==="partially_completed"?100:x.stage==="processing_reels"?Math.min(95,75+Math.round(20*reelDone/Math.max(1,reelTotal))):x.stage==="extracting_posts"?55:x.status==="running"?20:0;
-  const label=x.status==="completed"?"Completed":x.status==="partially_completed"?"Partially completed":x.status==="failed"?"Failed":x.status==="running"?({fetching_profile:"Fetching profile",extracting_posts:"Extracting posts",processing_reels:"Processing transcripts"}[x.stage]||"In progress"):"Queued";
-  const countLabel=isPost?"Individual post / Reel":isProfile?`${x.posts_completed}/${x.posts_total||20} posts${reelTotal?` · transcripts ${reelDone}/${reelTotal}`:""}`:"Webpage content extraction";
-  return <div className="rounded-xl border border-border px-4 py-3"><div className="flex items-center justify-between gap-3 text-xs"><span className="truncate font-medium">{title}</span><span>{label}</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-border"><div className="h-full rounded-full bg-accent transition-all" style={{width:`${pct}%`}}/></div><div className="mt-1 text-[11px] text-muted">{countLabel}{x.status==="failed"&&<button className="ml-3 underline" onClick={onRetry}>Retry</button>}</div>{x.last_error&&<p className="mt-2 text-xs text-red-600">{x.last_error}</p>}</div>;
+  const stagePct=isDocument?({downloading_file:8,detecting_format:15,extracting_text:Math.min(78,20+Math.round(55*x.pages_completed/Math.max(1,x.pages_total))),running_ocr:Math.min(88,65+Math.round(20*x.pages_completed/Math.max(1,x.pages_total))),structuring_content:94}[x.stage]||20):x.stage==="processing_reels"?Math.min(95,75+Math.round(20*reelDone/Math.max(1,reelTotal))):x.stage==="extracting_posts"?55:x.status==="running"?20:0;
+  const pct=x.status==="completed"||x.status==="partially_completed"?100:stagePct;
+  const labels:Record<string,string>={fetching_profile:"Fetching profile",extracting_posts:"Extracting posts",processing_reels:"Processing transcripts",downloading_file:"Downloading file",detecting_format:"Detecting format",extracting_text:"Extracting text",running_ocr:"Running OCR",structuring_content:"Structuring content"};
+  const label=x.status==="completed"?"Completed":x.status==="partially_completed"?"Partially completed":x.status==="failed"?"Failed":x.status==="running"?(labels[x.stage]||"In progress"):"Queued";
+  const countLabel=isPost?"Individual post / Reel":isProfile?`${x.posts_completed}/${x.posts_total||20} posts${reelTotal?` · transcripts ${reelDone}/${reelTotal}`:""}`:isImage?extractionMessage||"Image OCR":isDocument?x.pages_total?`${x.pages_completed}/${x.pages_total} pages processed`:"Document text extraction":"Webpage content extraction";
+  return <div className="rounded-xl border border-border px-4 py-3"><div className="flex items-center justify-between gap-3 text-xs"><span className="truncate font-medium">{title}</span><span>{label}</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-border"><div className="h-full rounded-full bg-accent transition-all" style={{width:`${pct}%`}}/></div><div className="mt-1 text-[11px] text-muted">{countLabel}{(x.status==="failed"||x.status==="partially_completed")&&<button className="ml-3 underline" onClick={onRetry}>Retry</button>}</div>{x.last_error&&<p className="mt-2 text-xs text-red-600">{x.last_error}</p>}</div>;
 }
 
 export function SpaceWorkspace({ spaceId }: { spaceId: string }) {

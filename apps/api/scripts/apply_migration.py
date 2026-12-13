@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 import psycopg
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +22,11 @@ def main() -> None:
         type=Path,
         help="Path to SQL migration relative to repo root or absolute",
     )
+    parser.add_argument(
+        "--unpooled",
+        action="store_true",
+        help="Use DATABASE_URL_UNPOOLED from apps/api/.env for schema migrations",
+    )
     args = parser.parse_args()
 
     migration_path = args.migration
@@ -31,7 +36,7 @@ def main() -> None:
         print(f"Migration not found: {migration_path}", file=sys.stderr)
         sys.exit(1)
 
-    url = os.environ.get("DATABASE_URL")
+    url = (dotenv_values(ROOT / ".env").get("DATABASE_URL_UNPOOLED") if args.unpooled else None) or os.environ.get("DATABASE_URL")
     if not url:
         print("DATABASE_URL is missing", file=sys.stderr)
         sys.exit(1)

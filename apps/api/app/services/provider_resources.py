@@ -170,6 +170,64 @@ def google_image_preview(conn: psycopg.Connection, *, item_id: UUID, user_id: st
         raise AppError("Google Drive could not be reached to load this image preview.", code="provider_unavailable", status_code=502) from exc
 
 
+def google_drive_image_content(conn: psycopg.Connection, *, item_id: UUID, user_id: str) -> tuple[bytes, str, str]:
+    """Download the original image bytes for OCR using the owner's Drive connection."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """SELECT ca.id AS connection_id, si.metadata->>'provider_resource_id' AS external_id,
+                      si.metadata->>'mime_type' AS mime_type, si.title
+               FROM saved_items si
+               JOIN sync_states ss ON ss.item_id=si.id
+               JOIN connected_accounts ca ON ca.id=ss.connected_account_id
+               WHERE si.id=%s AND si.user_id=%s AND ca.user_id=%s
+                 AND ca.provider='google_drive'
+                 AND si.metadata->>'provider_resource_id' IS NOT NULL
+               ORDER BY ss.last_synced_at DESC NULLS LAST LIMIT 1""",
+            (item_id, user_id, user_id),
+        )
+        row = cur.fetchone()
+    if not row:
+        raise AppError("Reconnect Google Drive or select this image for sync before extracting it.", code="provider_resource_unavailable", status_code=404)
+
+    _, token = _account_and_token(conn, connection_id=row["connection_id"], user_id=user_id)
+    try:
+        with httpx.Client(timeout=30, trust_env=False) as client:
+            with client.stream(
+                "GET", f"{_GOOGLE}/files/{quote(row['external_id'], safe='')}",
+                headers={"Authorization": f"Bearer {token}"},
+                params={"alt": "media", "supportsAllDrives": "true"},
+            ) as response:
+                response.raise_for_status()
+                mime = response.headers.get("content-type", "").split(";", 1)[0].lower()
+                if not mime.startswith("image/") and (row.get("mime_type") or "").startswith("image/"):
+                    mime = row["mime_type"].lower()
+                if not mime.startswith("image/"):
+                    raise AppError("Google Drive did not return an image file.", code="provider_resource_unavailable", status_code=422)
+                from app.services.upload_formats import MAX_UPLOAD_BYTES
+                if int(response.headers.get("content-length") or 0) > MAX_UPLOAD_BYTES:
+                    raise AppError("Images must be 25 MB or smaller.", code="file_too_large", status_code=413)
+                data = bytearray()
+                for chunk in response.iter_bytes():
+                    data.extend(chunk)
+                    if len(data) > MAX_UPLOAD_BYTES:
+                        raise AppError("Images must be 25 MB or smaller.", code="file_too_large", status_code=413)
+    except AppError:
+        raise
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in (401, 403):
+            raise AppError("Google Drive denied access to this image. Reconnect Drive and retry.", code="provider_resource_unavailable", status_code=403) from exc
+        raise AppError("Google Drive could not download this image. Retry the extraction.", code="provider_unavailable", status_code=502) from exc
+    except httpx.HTTPError as exc:
+        raise AppError("Google Drive could not be reached to download this image.", code="provider_unavailable", status_code=502) from exc
+
+    title = row.get("title") or "drive-image"
+    extension = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}.get(mime)
+    if not extension:
+        raise AppError("Google Drive returned an unsupported image format.", code="provider_resource_unavailable", status_code=422)
+    filename = f"{title.rsplit('.', 1)[0] if '.' in title else title}{extension}"
+    from app.services.upload_formats import detect_upload_format
+    detected = detect_upload_format(filename, bytes(data))
+    return bytes(data), detected.mime, filename
 def _resource_response(value: dict[str, Any], provider: str) -> dict[str, Any]:
     return {
         "id": value["id"], "name": value.get("name", "Untitled"),

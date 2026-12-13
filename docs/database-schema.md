@@ -103,6 +103,15 @@ Object-storage pointers for uploaded/captured binaries.
 - `metadata JSONB NOT NULL DEFAULT '{}'`
 - `created_at TIMESTAMPTZ`
 
+### Space-level extractions
+
+Migration `018_space_extractions` adds reusable `item_extractions`, extraction jobs, item links, and AnyAPI cost records. `019_space_item_extractions` stores Space-specific status/progress references. Migration `025_document_extractions` enables file-backed jobs with a nullable `source_url`, page progress, duration, and the `document` extraction type. Migration `026_document_extraction_search` indexes the shared JSONB content for full-text search. Migration `027_backfill_space_documents` queues uploaded files already present in Spaces.
+
+- `item_extractions` is the canonical extraction/job state for each saved item.
+- `document_extraction_results` stores one normalized JSONB document per extraction, shared by every Space containing that item. Original binaries remain in `uploaded_assets` / Neon Object Storage.
+- `space_item_extractions` stores each Space association's status and live progress; it does not duplicate document JSONB.
+- Full-text search within a Space includes shared JSONB content without duplicating it as a plain-text column or changing Collection save/search indexing.
+
 ### `connected_accounts`
 
 OAuth-connected providers (Google Drive, Notion).
@@ -180,6 +189,7 @@ No blanket JSONB GIN indexes until a concrete containment query needs them.
 
 1. Prefer the `development` branch for local work.
 2. Apply SQL files in `db/migrations/` in order.
+   Use `scripts/apply_migration.py ... --unpooled` for schema changes when `DATABASE_URL_UNPOOLED` is configured.
 3. Do not use MCP chat history as schema source of truth.
 4. Promote to `production` only after review.
 
