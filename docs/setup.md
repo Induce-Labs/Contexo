@@ -147,6 +147,10 @@ Sign-in starts from the extension popup and completes in a normal browser tab (s
 
 Details: `docs/features/extension-auth.md`. Optional build env: `VITE_WEB_APP_ORIGIN`, `VITE_API_BASE_URL`.
 
+## Space-triggered extraction
+
+Set `ANYAPI_API_KEY` in `apps/api/.env`; it is used only by the API worker. Apply migrations through `019_space_item_extractions.sql` before adding URLs to a Space. The API background worker handles queued extraction with retries. Per-Space item results are available from `GET /api/v1/spaces/{space_id}/extractions`; request a refresh with `POST /api/v1/spaces/{space_id}/items/{item_id}/extraction/refresh`.
+
 ## Documentation rule
 
 When implementing or changing a feature, update the relevant docs in the same change (`docs/`, README links, schema/API notes). Documentation is part of feature completion.

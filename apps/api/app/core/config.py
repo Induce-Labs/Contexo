@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     notion_oauth_client_secret: str | None = Field(default=None, alias="NOTION_OAUTH_CLIENT_SECRET", repr=False)
     notion_oauth_redirect_uri: str | None = Field(default=None, alias="NOTION_OAUTH_REDIRECT_URI")
     notion_webhook_bootstrap_secret: str | None = Field(default=None, alias="NOTION_WEBHOOK_BOOTSTRAP_SECRET", repr=False)
+    anyapi_api_key: str | None = Field(default=None, alias="ANYAPI_API_KEY", repr=False)
     neon_storage_endpoint: str | None = Field(default=None, alias="NEON_STORAGE_ENDPOINT")
     neon_storage_region: str = Field(default="aws-ap-southeast-1", alias="NEON_STORAGE_REGION")
     neon_storage_access_key_id: str | None = Field(

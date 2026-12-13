@@ -53,3 +53,36 @@ def add_items(space_id: UUID,payload: AddSpaceItemsRequest,user: AuthenticatedUs
 def remove_item(space_id: UUID,item_id: UUID,user: AuthenticatedUser=Depends(get_current_user)) -> Response:
     with get_connection() as conn: service.remove_item(conn,space_id,item_id,user.user_id); conn.commit()
     return Response(status_code=204)
+
+@router.get("/{space_id}/extractions")
+def list_extractions(space_id: UUID, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+    with get_connection() as conn:
+        service._space(conn,space_id,user.user_id)
+        with conn.cursor() as cur:
+            cur.execute("""SELECT si.item_id,e.id AS extraction_id,e.source_url,e.extraction_type,
+                           sx.status,sx.stage,sx.posts_total,sx.posts_completed,sx.reels_total,sx.reels_completed,
+                           sx.data,sx.extracted_text,sx.last_error,sx.extracted_at,sx.updated_at
+                           FROM space_item_extractions sx JOIN space_items si ON si.space_id=sx.space_id AND si.item_id=sx.item_id
+                           LEFT JOIN item_extractions e ON e.id=sx.extraction_id
+                           WHERE sx.space_id=%s ORDER BY sx.updated_at DESC""", (space_id,))
+            rows=cur.fetchall()
+    return {"items":[{**r,"item_id":str(r["item_id"]),"extraction_id":str(r["extraction_id"]) if r["extraction_id"] else None,"extracted_at":r["extracted_at"].isoformat() if r["extracted_at"] else None,"updated_at":r["updated_at"].isoformat()} for r in rows]}
+
+@router.post("/{space_id}/items/{item_id}/extraction/refresh", status_code=202)
+def refresh_extraction(space_id: UUID, item_id: UUID, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+    with get_connection() as conn:
+        service._space(conn,space_id,user.user_id)
+        with conn.cursor() as cur:
+            cur.execute("""SELECT sx.extraction_id FROM space_item_extractions sx JOIN saved_items i ON i.id=sx.item_id
+                           WHERE sx.space_id=%s AND sx.item_id=%s AND i.user_id=%s FOR UPDATE OF sx""", (space_id,item_id,user.user_id))
+            row=cur.fetchone()
+            if not row or not row["extraction_id"]:
+                from app.core.errors import AppError
+                raise AppError("Extraction not found",code="not_found",status_code=404)
+            extraction_id=row["extraction_id"]
+            cur.execute("UPDATE item_extractions SET status='pending',updated_at=now() WHERE id=%s", (extraction_id,))
+            cur.execute("UPDATE space_item_extractions SET status='pending',data=NULL,extracted_text=NULL,last_error=NULL,extracted_at=NULL,updated_at=now() WHERE extraction_id=%s", (extraction_id,))
+            cur.execute("UPDATE item_extraction_jobs SET status='dead',updated_at=now() WHERE extraction_id=%s AND status IN ('pending','running')", (extraction_id,))
+            cur.execute("INSERT INTO item_extraction_jobs(extraction_id) VALUES(%s)", (extraction_id,))
+        conn.commit()
+    return {"status":"pending"}

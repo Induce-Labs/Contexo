@@ -11,5 +11,5 @@ CREATE TABLE IF NOT EXISTS import_jobs (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS import_jobs_owner_created ON import_jobs(user_id, created_at DESC);
-INSERT INTO schema_migrations(version) VALUES ('018_import_jobs') ON CONFLICT (version) DO NOTHING;
+INSERT INTO schema_migrations(version) VALUES ('023_import_jobs') ON CONFLICT (version) DO NOTHING;
 COMMIT;

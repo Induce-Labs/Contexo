@@ -2,6 +2,7 @@
 
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
+import asyncio
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -41,10 +42,28 @@ def create_app() -> FastAPI:
             api_prefix=settings.api_prefix,
         )
         worker_stop = start_worker()
+        worker = asyncio.create_task(_extraction_loop())
         try:
             yield
         finally:
+            worker.cancel()
+            try:
+                await worker
+            except asyncio.CancelledError:
+                pass
             stop_worker(worker_stop)
+
+    async def _extraction_loop() -> None:
+        from app.services.extraction_worker import run_once
+        while True:
+            try:
+                found = await asyncio.to_thread(run_once)
+                await asyncio.sleep(0.25 if found else 3)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("extraction_worker_iteration_failed")
+                await asyncio.sleep(5)
 
     app = FastAPI(
         title=settings.app_name,

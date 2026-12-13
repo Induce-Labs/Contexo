@@ -199,6 +199,9 @@ export function fetchSpaceItems(accessToken: string, spaceId: string, opts: { q?
 }
 export function addItemsToSpace(accessToken: string, spaceId: string, itemIds: string[]): Promise<void> { return apiPost(`/spaces/${spaceId}/items`, { item_ids: itemIds }, { accessToken }); }
 export function removeItemFromSpace(accessToken: string, spaceId: string, itemId: string): Promise<void> { return apiDelete(`/spaces/${spaceId}/items/${itemId}`, { accessToken }); }
+export type SpaceExtraction = { item_id:string; extraction_id:string|null; source_url:string|null; extraction_type:string|null; status:string; stage:string; posts_total:number; posts_completed:number; reels_total:number; reels_completed:number; last_error:string|null; updated_at:string };
+export function fetchSpaceExtractions(accessToken:string,spaceId:string):Promise<{items:SpaceExtraction[]}>{return apiGet(`/spaces/${spaceId}/extractions`,{accessToken});}
+export function refreshSpaceExtraction(accessToken:string,spaceId:string,itemId:string):Promise<{status:string}>{return apiPost(`/spaces/${spaceId}/items/${itemId}/extraction/refresh`,{}, {accessToken});}
 
 export type SourceSectionResponse = {
   id: string;
