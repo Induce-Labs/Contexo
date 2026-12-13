@@ -7,13 +7,15 @@ import { OneDriveFiles } from "@/components/connections/OneDriveFiles";
 
 type Status = { connected: boolean; needs_reauthorization: boolean; direct?: boolean; connection_id?: string };
 
+let lastOneDriveStatus: Status | null = null;
+
 export function OneDriveConnection() {
-  const [status, setStatus] = useState<Status | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [status, setStatus] = useState<Status | null>(lastOneDriveStatus);
+  const [loading, setLoading] = useState(!lastOneDriveStatus);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const refresh = useCallback(async () => {
-    try { setStatus(await apiGet<Status>("/connections/onedrive/status", { accessToken: await getAccessJwt() })); setMessage(""); }
+    try { const next = await apiGet<Status>("/connections/onedrive/status", { accessToken: await getAccessJwt() }); lastOneDriveStatus = next; setStatus(next); setMessage(""); }
     catch (error) { setMessage(error instanceof Error ? error.message : "Could not check OneDrive."); }
     finally { setLoading(false); }
   }, []);

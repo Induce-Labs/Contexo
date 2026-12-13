@@ -1,6 +1,7 @@
 """Direct Google Drive and OneDrive manual import endpoints."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from urllib.parse import parse_qs, quote, urlparse
 import re
 
@@ -19,6 +20,7 @@ from app.services import connections as connections_service, provider_oauth, pro
 
 router = APIRouter(prefix="/connections", tags=["connections"])
 logger = get_logger(__name__)
+import_cancel_check: ContextVar = ContextVar("drive_import_cancel_check", default=None)
 
 
 def _direct_available(provider: str) -> bool:
@@ -72,6 +74,16 @@ def google_drive_status(response: Response, user: AuthenticatedUser = Depends(ge
     if account:
         result["connection_id"] = str(account["id"])
         if account["status"] == "connected":
+            headers = _direct_headers(user.user_id, account)
+            try:
+                check = httpx.get("https://oauth2.googleapis.com/tokeninfo", headers=headers, timeout=10, trust_env=False)
+                if check.status_code in (400, 401, 403):
+                    result["connected"] = False
+                    result["needs_reauthorization"] = True
+                    return result
+                check.raise_for_status()
+            except httpx.HTTPError as exc:
+                raise AppError("Could not verify Google Drive right now.", code="provider_unavailable", status_code=503) from exc
             with get_connection() as conn:
                 credentials = connections_service.get_provider_credentials_for_user(conn, connection_id=account["id"], user_id=user.user_id)
             scopes = credentials.get("scope", "").split()
@@ -312,6 +324,9 @@ def expand_drive_folders(payload: ExpandDriveFolders, user: AuthenticatedUser = 
     seen: set[str] = set()
     files: dict[str, dict] = {}
     while pending:
+        check = import_cancel_check.get()
+        if check:
+            check()
         folder_id = pending.pop()
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", folder_id):
             raise AppError("Invalid folder ID.", code="invalid_folder_id", status_code=400)
@@ -325,6 +340,8 @@ def expand_drive_folders(payload: ExpandDriveFolders, user: AuthenticatedUser = 
             raise AppError("The selected folder is unavailable.", code="drive_folder_unavailable", status_code=404)
         page_token = None
         while True:
+            if check:
+                check()
             params = {"pageSize": "100", "fields": "nextPageToken,files(id,name,mimeType)", "q": f"'{folder_id}' in parents and trashed = false", "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"}
             if page_token:
                 params["pageToken"] = page_token
@@ -336,8 +353,8 @@ def expand_drive_folders(payload: ExpandDriveFolders, user: AuthenticatedUser = 
                     pending.append(item["id"])
                 else:
                     files[item["id"]] = {"id": item["id"], "name": item.get("name") or "Untitled"}
-                    if len(files) > 50:
-                        raise AppError("This selection has more than 50 accessible files. Choose a smaller folder.", code="too_many_files", status_code=413)
+                    if len(files) > 2000:
+                        raise AppError("This folder contains more than 2,000 accessible files. Choose a smaller folder.", code="too_many_files", status_code=413)
             page_token = page.get("nextPageToken")
             if not page_token:
                 break

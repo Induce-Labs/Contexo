@@ -280,18 +280,23 @@ def delete_item_for_user(
     user_id: str,
 ) -> None:
     get_item_for_user(conn, item_id=item_id, user_id=user_id)
+    if delete_items_for_user(conn, item_ids=[item_id], user_id=user_id) != 1:
+        raise ForbiddenError("You do not have access to this item")
+
+
+def delete_items_for_user(conn: psycopg.Connection, *, item_ids: list[UUID], user_id: str) -> int:
+    """Delete owned items in bulk; returns how many were removed."""
     with conn.cursor() as cur:
         # Suppress an item removed locally from a selected folder; remove a direct-file
         # selection. In either case the source file itself stays in Drive/OneDrive.
-        cur.execute("""UPDATE sync_states AS st SET status='deleted',metadata=metadata || '{"user_removed":true}'::jsonb
-                      FROM connected_accounts AS c WHERE st.item_id=%s AND c.id=st.connected_account_id
-                        AND c.user_id=%s""", (item_id, user_id))
+        cur.execute("""UPDATE sync_states AS st SET status='deleted',metadata=st.metadata || '{"user_removed":true}'::jsonb
+                      FROM connected_accounts AS c WHERE st.item_id=ANY(%s) AND c.id=st.connected_account_id
+                        AND c.user_id=%s""", (item_ids, user_id))
         cur.execute("""DELETE FROM sync_selections AS s USING sync_states AS st, connected_accounts AS c
-                      WHERE st.item_id=%s AND st.selection_id=s.id AND s.resource_type='file'
-                        AND c.id=st.connected_account_id AND c.user_id=%s""", (item_id, user_id))
-        cur.execute("DELETE FROM saved_items WHERE id = %s AND user_id = %s", (item_id, user_id))
-        if cur.rowcount != 1:
-            raise ForbiddenError("You do not have access to this item")
+                      WHERE st.item_id=ANY(%s) AND st.selection_id=s.id AND s.resource_type='file'
+                        AND c.id=st.connected_account_id AND c.user_id=%s""", (item_ids, user_id))
+        cur.execute("DELETE FROM saved_items WHERE id = ANY(%s) AND user_id = %s", (item_ids, user_id))
+        return cur.rowcount
 
 
 def _like_pattern(query: str) -> str:

@@ -25,9 +25,9 @@ def _config() -> tuple[str, str, str]:
     return values
 
 
-def begin(conn, *, user_id: str) -> str:
+def begin(conn, *, user_id: str, popup: bool = False) -> str:
     client_id, _, redirect_uri = _config()
-    state = secrets.token_urlsafe(32)
+    state = ("popup." if popup else "") + secrets.token_urlsafe(32)
     with conn.cursor() as cur:
         cur.execute("DELETE FROM notion_oauth_states WHERE expires_at < now()")
         cur.execute("INSERT INTO notion_oauth_states(state_hash,user_id,expires_at) VALUES (%s,%s,%s)",

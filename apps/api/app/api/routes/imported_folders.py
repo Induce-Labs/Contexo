@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends
 from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.db import get_connection
 from app.core.errors import AppError
+from app.services import items as items_service
 
 router = APIRouter(prefix="/connections", tags=["connections"])
 
@@ -36,3 +37,28 @@ def get_imported_folder(folder_id: str, user: AuthenticatedUser = Depends(get_cu
                        WHERE fi.folder_id=%s AND i.user_id=%s ORDER BY i.created_at DESC""", (folder_uuid, user.user_id))
         rows = cur.fetchall()
         return {"id": str(folder["id"]), "name": folder["name"], "provider": folder["provider"], "items": [{**row, "id": str(row["id"]), "created_at": row["created_at"].isoformat(), "updated_at": row["updated_at"].isoformat()} for row in rows]}
+
+
+@router.delete("/imported-folders/{folder_id}", status_code=204)
+def delete_imported_folder(folder_id: str, user: AuthenticatedUser = Depends(get_current_user)) -> None:
+    """Delete a folder and everything imported into it; the source in Drive/Notion is untouched."""
+    try:
+        folder_uuid = UUID(folder_id)
+    except ValueError as exc:
+        raise AppError("Folder not found.", code="folder_not_found", status_code=404) from exc
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT id FROM imported_folders WHERE id=%s AND user_id=%s", (folder_uuid, user.user_id))
+        if not cur.fetchone():
+            raise AppError("Folder not found.", code="folder_not_found", status_code=404)
+        # Include Notion subpages of database entries; keep items another folder still holds.
+        cur.execute("""WITH RECURSIVE tree AS (
+                           SELECT item_id FROM imported_folder_items WHERE folder_id=%s
+                           UNION SELECT n.item_id FROM notion_imported_pages n JOIN tree t ON n.parent_item_id=t.item_id WHERE n.user_id=%s)
+                       SELECT item_id FROM tree t WHERE NOT EXISTS
+                           (SELECT 1 FROM imported_folder_items o WHERE o.item_id=t.item_id AND o.folder_id<>%s)""",
+                    (folder_uuid, user.user_id, folder_uuid))
+        item_ids = [row["item_id"] for row in cur.fetchall()]
+        if item_ids:
+            items_service.delete_items_for_user(conn, item_ids=item_ids, user_id=user.user_id)
+        cur.execute("DELETE FROM imported_folders WHERE id=%s AND user_id=%s", (folder_uuid, user.user_id))
+        conn.commit()

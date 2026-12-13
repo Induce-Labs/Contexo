@@ -55,14 +55,26 @@ async function apiRequest<T>(
     headers["Content-Type"] = "application/json";
   }
 
-  const response = await fetch(url, {
-    method: opts?.method ?? "GET",
-    headers,
-    cache: "no-store",
-    body: opts?.body !== undefined ? JSON.stringify(opts.body) : undefined,
-  });
+  const method = opts?.method ?? "GET";
+  let response: Response | undefined;
+  for (let attempt = 0; attempt < (method === "GET" ? 3 : 1); attempt++) {
+    try {
+      response = await fetch(url, {
+        method, headers, cache: "no-store",
+        body: opts?.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      });
+      if (![502, 503, 504].includes(response.status) || method !== "GET") break;
+    } catch (error) {
+      if (method !== "GET" || attempt === 2) throw error;
+      response = undefined;
+    }
+    if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
+  }
+  if (!response) throw new Error("Could not reach Contexo. Check your connection and retry.");
 
   if (!response.ok) {
+    // Lets the cached access token be dropped (see lib/auth/access-token.ts) without importing client code here.
+    if (response.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event("contexo-auth-rejected"));
     let payload: ErrorPayload = {};
     try {
       payload = (await response.json()) as ErrorPayload;
@@ -408,4 +420,9 @@ export function startGoogleOnePick(accessToken: string, connectionId: string): P
 
 export function fetchPickerToken(accessToken: string, connectionId: string): Promise<{ access_token: string }> {
   return apiPost(`/connections/${connectionId}/picker-token`, {}, { accessToken });
+}
+
+/** Deletes an imported folder and the items saved in it; the Drive/Notion source is untouched. */
+export function deleteImportedFolder(accessToken: string, folderId: string): Promise<void> {
+  return apiDelete(`/connections/imported-folders/${encodeURIComponent(folderId)}`, { accessToken });
 }

@@ -148,9 +148,16 @@ def test_direct_provider_requests_use_native_endpoints(monkeypatch) -> None:
 
 
 def test_folder_expansion_uses_owned_connection_and_recurses(monkeypatch) -> None:
+    from contextlib import contextmanager
+    @contextmanager
+    def db():
+        yield object()
     app = create_app()
     app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(user_id="test-user", email=None, name=None, claims={})
     monkeypatch.setattr("app.api.routes.cloud_imports._drive_headers", lambda user_id: {"Connection-Id": "owned"})
+    monkeypatch.setattr("app.api.routes.cloud_imports._direct_account", lambda user_id, provider: {"id": "owned"})
+    monkeypatch.setattr("app.api.routes.cloud_imports.get_connection", db)
+    monkeypatch.setattr("app.api.routes.cloud_imports.connections_service.get_provider_credentials_for_user", lambda *args, **kwargs: {"scope": "https://www.googleapis.com/auth/drive.readonly"})
     def drive(path, headers, params):
         assert headers["Connection-Id"] == "owned"
         if path.startswith("files/"):

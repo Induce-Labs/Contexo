@@ -52,6 +52,17 @@ def test_start_stores_only_state_hash_and_binds_user():
     assert stored[0] != params["state"][0]
 
 
+def test_popup_authorization_marks_callback_without_exposing_state():
+    from app.api.routes import notion_direct
+    conn = Database()
+    params = parse_qs(urlparse(notion_oauth.begin(conn, user_id="owner", popup=True)).query)
+    state = params["state"][0]
+    assert state.startswith("popup.")
+    assert conn.queries[-1][1][0] != state
+    response = notion_direct.callback(state=state, code=None, error="access_denied")
+    assert "notion_popup=1" in response.headers["location"]
+
+
 def test_invalid_state_never_exchanges_code(monkeypatch):
     monkeypatch.setattr(notion_oauth, "_exchange", lambda *args: pytest.fail("unexpected token request"))
     with pytest.raises(AppError) as exc:

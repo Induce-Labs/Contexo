@@ -10,6 +10,7 @@ from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
+from app.api.routes.import_jobs import start_worker, stop_worker
 
 
 class RedactQueryStringFromAccessLogs:
@@ -39,7 +40,11 @@ def create_app() -> FastAPI:
             environment=settings.environment,
             api_prefix=settings.api_prefix,
         )
-        yield
+        worker_stop = start_worker()
+        try:
+            yield
+        finally:
+            stop_worker(worker_stop)
 
     app = FastAPI(
         title=settings.app_name,

@@ -1,0 +1,22 @@
+"use client";
+
+import { useState } from "react";
+import { ItemActionsMenu } from "@/components/items/ItemActionsMenu";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { deleteImportedFolder } from "@/lib/api";
+import { getAccessJwt } from "@/lib/auth/access-token";
+
+export function ImportedFolderActions({ folderId, name, onDeleted, onStatus }: { folderId: string; name: string; onDeleted: () => void; onStatus: (message: string) => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function remove() {
+    setBusy(true);
+    try { await deleteImportedFolder(await getAccessJwt(), folderId); setConfirm(false); onDeleted(); }
+    catch (error) { onStatus(error instanceof Error ? error.message : "Could not delete folder."); }
+    finally { setBusy(false); }
+  }
+  return <>
+    <ItemActionsMenu itemId={folderId} currentName={name} disabled={busy} showRename={false} onRemove={() => setConfirm(true)} />
+    <ConfirmDialog open={confirm} title="Delete this folder?" description={`“${name}” and everything imported into it will be deleted from Contexo. The original in Google Drive, OneDrive or Notion is not touched.`} busy={busy} onCancel={() => setConfirm(false)} onConfirm={() => void remove()} />
+  </>;
+}

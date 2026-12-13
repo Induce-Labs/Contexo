@@ -18,7 +18,38 @@ export function isJwtAccessToken(value: string | null | undefined): value is str
  * session.token). Fall back to GET /api/auth/token when the session field is
  * still the opaque cookie session token.
  */
-export async function getAccessJwt(): Promise<string> {
+let pendingToken: Promise<string> | null = null;
+// Reuse the JWT until shortly before it expires instead of asking the auth server on every API call.
+let cachedToken: { token: string; expiresAt: number } | null = null;
+
+export function getAccessJwt(): Promise<string> {
+  if (cachedToken && cachedToken.expiresAt - 60_000 > Date.now()) {
+    return Promise.resolve(cachedToken.token);
+  }
+  if (!pendingToken) {
+    pendingToken = loadAccessJwt()
+      .then((token) => { cachedToken = { token, expiresAt: jwtExpiresAt(token) }; return token; })
+      .finally(() => { pendingToken = null; });
+  }
+  return pendingToken;
+}
+
+/** Call on sign-out so another account in this tab never reuses the old token. */
+export function clearAccessJwt(): void {
+  cachedToken = null;
+}
+if (typeof window !== "undefined") window.addEventListener("contexo-auth-rejected", clearAccessJwt);
+
+function jwtExpiresAt(token: string): number {
+  try {
+    const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))) as { exp?: unknown };
+    return typeof payload.exp === "number" ? payload.exp * 1000 : 0;
+  } catch {
+    return 0; // Unknown expiry: do not cache.
+  }
+}
+
+async function loadAccessJwt(): Promise<string> {
   let headerJwt: string | null = null;
 
   const { data, error } = await authClient.getSession({

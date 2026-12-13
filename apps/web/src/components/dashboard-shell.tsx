@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { DashboardHeader } from "@/components/dashboard-header";
 import { MobileNav } from "@/components/mobile-nav";
 import { Sidebar } from "@/components/sidebar";
+import { ImportJobs } from "@/components/connections/ImportJobs";
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   return (
@@ -22,6 +23,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               {children}
             </Suspense>
           </main>
+          <ImportJobs />
         </div>
       </div>
     </div>
