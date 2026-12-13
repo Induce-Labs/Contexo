@@ -1,0 +1,13 @@
+BEGIN;
+ALTER TABLE item_extractions ADD COLUMN IF NOT EXISTS stage TEXT NOT NULL DEFAULT 'queued';
+ALTER TABLE item_extractions ADD COLUMN IF NOT EXISTS posts_total INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE item_extractions ADD COLUMN IF NOT EXISTS posts_completed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE item_extractions ADD COLUMN IF NOT EXISTS reels_total INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE item_extractions ADD COLUMN IF NOT EXISTS reels_completed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE space_item_extractions ADD COLUMN IF NOT EXISTS stage TEXT NOT NULL DEFAULT 'queued';
+ALTER TABLE space_item_extractions ADD COLUMN IF NOT EXISTS posts_total INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE space_item_extractions ADD COLUMN IF NOT EXISTS posts_completed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE space_item_extractions ADD COLUMN IF NOT EXISTS reels_total INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE space_item_extractions ADD COLUMN IF NOT EXISTS reels_completed INTEGER NOT NULL DEFAULT 0;
+INSERT INTO schema_migrations(version) VALUES ('021_extraction_progress') ON CONFLICT(version) DO NOTHING;
+COMMIT;

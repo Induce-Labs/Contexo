@@ -89,9 +89,37 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
         if cur.fetchone()["n"] != len(set(item_ids)):
             raise AppError("One or more items were not found", code="item_not_found", status_code=404)
         cur.execute("INSERT INTO space_items(space_id,item_id) SELECT %s, unnest(%s::uuid[]) ON CONFLICT DO NOTHING", (space_id,item_ids))
+        cur.execute("""INSERT INTO item_extractions(user_id,source_key,source_url,extraction_type)
+                       SELECT i.user_id, lower(trim(trailing '/' from i.source_url)), i.source_url,
+                         CASE WHEN i.source_url ~* '^https?://(www\\.)?instagram\\.com/(p|reel|reels|tv)/'
+                                    OR i.source_url ~* '^https?://(www\\.)?linkedin\\.com/posts/'
+                                    OR i.source_url ~* '^https?://(www\\.)?(twitter\\.com|x\\.com)/[^/]+/status/' THEN 'social_post'
+                              WHEN i.source_url ~* '^https?://(www\\.)?instagram\\.com/'
+                                    OR i.source_url ~* '^https?://(www\\.)?linkedin\\.com/in/'
+                                    OR i.source_url ~* '^https?://(www\\.)?(twitter\\.com|x\\.com)/[^/]+/?$' THEN 'social_profile'
+                              ELSE 'webpage' END
+                       FROM saved_items i WHERE i.user_id=%s AND i.id=ANY(%s::uuid[]) AND i.source_url IS NOT NULL
+                       ON CONFLICT(user_id,source_key,extraction_type) DO NOTHING""", (user_id,item_ids))
+        cur.execute("""INSERT INTO item_extraction_items(extraction_id,item_id)
+                       SELECT e.id,i.id FROM saved_items i JOIN item_extractions e ON e.user_id=i.user_id
+                       AND e.source_key=lower(trim(trailing '/' from i.source_url))
+                       WHERE i.user_id=%s AND i.id=ANY(%s::uuid[]) AND i.source_url IS NOT NULL
+                       ON CONFLICT DO NOTHING""", (user_id,item_ids))
+        cur.execute("""INSERT INTO item_extraction_jobs(extraction_id)
+                       SELECT e.id FROM item_extractions e JOIN item_extraction_items x ON x.extraction_id=e.id
+                       WHERE x.item_id=ANY(%s::uuid[]) AND e.status IN ('pending','failed')
+                       AND NOT EXISTS(SELECT 1 FROM item_extraction_jobs j WHERE j.extraction_id=e.id AND j.status IN ('pending','running'))
+                       ON CONFLICT DO NOTHING""", (item_ids,))
+        cur.execute("""INSERT INTO space_item_extractions(space_id,item_id,extraction_id,status,data,extracted_text,last_error,extracted_at)
+                       SELECT %s,i.id,e.id,e.status,e.data,e.extracted_text,e.last_error,e.refreshed_at
+                       FROM saved_items i JOIN item_extraction_items x ON x.item_id=i.id
+                       JOIN item_extractions e ON e.id=x.extraction_id
+                       WHERE i.user_id=%s AND i.id=ANY(%s::uuid[])
+                       ON CONFLICT(space_id,item_id) DO NOTHING""", (space_id,user_id,item_ids))
 
 
 def remove_item(conn: psycopg.Connection, space_id: UUID, item_id: UUID, user_id: str) -> None:
     _space(conn, space_id, user_id)
     with conn.cursor() as cur:
+        cur.execute("DELETE FROM space_item_extractions WHERE space_id=%s AND item_id=%s", (space_id,item_id))
         cur.execute("DELETE FROM space_items si USING saved_items i WHERE si.space_id=%s AND si.item_id=%s AND i.id=si.item_id AND i.user_id=%s", (space_id,item_id,user_id))
