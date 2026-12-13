@@ -3,12 +3,19 @@ from __future__ import annotations
 
 import json
 import re
-from uuid import uuid4
+import time
+from uuid import UUID, uuid4
 
 import httpx
 import psycopg
+from psycopg.rows import dict_row
 
 from app.core.config import get_settings
+from app.core.errors import AppError
+from app.core.storage import asset_bucket, get_storage_client
+from app.services.document_extraction import ExtractionError, extract_document
+from app.services import provider_resources
+from app.services.remote_images import fetch_remote_image
 
 _RUN_URL = "https://api.getanyapi.com/v1/run/{}"
 _MAX_COST_USD = "0.50"
@@ -143,12 +150,12 @@ def _set_progress(settings, extraction_id, **values):
 
 def run_once() -> bool:
     settings = get_settings()
-    if not settings.anyapi_api_key or not settings.database_url:
+    if not settings.database_url:
         return False
     with psycopg.connect(settings.database_url) as conn:
         with conn.cursor() as cur:
             cur.execute("""WITH candidate AS (
-                SELECT j.id,j.extraction_id,e.source_url,e.extraction_type
+                SELECT j.id,j.extraction_id,e.source_url,e.extraction_type,e.source_key,e.user_id
                 FROM item_extraction_jobs j JOIN item_extractions e ON e.id=j.extraction_id
                 WHERE (j.status='pending' AND j.available_at<=now())
                    OR (j.status='running' AND j.lease_expires_at<now())
@@ -158,36 +165,105 @@ def run_once() -> bool:
             if not job:
                 conn.commit()
                 return False
-            job_id, extraction_id, url, kind = job
+            job_id, extraction_id, url, kind, source_key, user_id = job
             lease = uuid4()
+            started = time.monotonic()
             cur.execute("UPDATE item_extraction_jobs SET status='running',attempts=attempts+1,lease_token=%s,lease_expires_at=now()+interval '10 minutes' WHERE id=%s", (lease, job_id))
-            cur.execute("UPDATE item_extractions SET status='running',stage='fetching_profile',posts_total=0,posts_completed=0,reels_total=0,reels_completed=0,updated_at=now() WHERE id=%s", (extraction_id,))
-            cur.execute("UPDATE space_item_extractions SET status='running',stage='fetching_profile',posts_total=0,posts_completed=0,reels_total=0,reels_completed=0,updated_at=now() WHERE extraction_id=%s", (extraction_id,))
+            start_stage = 'downloading_file' if kind in {'document','image'} else 'fetching_profile'
+            cur.execute("UPDATE item_extractions SET status='running',stage=%s,posts_total=0,posts_completed=0,reels_total=0,reels_completed=0,pages_total=0,pages_completed=0,updated_at=now() WHERE id=%s", (start_stage,extraction_id))
+            cur.execute("UPDATE space_item_extractions SET status='running',stage=%s,posts_total=0,posts_completed=0,reels_total=0,reels_completed=0,pages_total=0,pages_completed=0,updated_at=now() WHERE extraction_id=%s", (start_stage,extraction_id))
             conn.commit()
     calls: list[dict] = []
+    retryable = True
     try:
-        result, calls = _extract(kind, url, settings.anyapi_api_key, calls, lambda **v: _set_progress(settings, extraction_id, **v))
-        success, error = True, None
+        if kind in {"document", "image"}:
+            progress = lambda **v: _set_progress(settings, extraction_id, **v)
+            if kind == "image":
+                progress(stage="downloading_file")
+                item_id = UUID(source_key.removeprefix("image:"))
+                with psycopg.connect(settings.database_url, row_factory=dict_row) as conn, conn.cursor() as cur:
+                    cur.execute("""SELECT i.title,i.metadata,a.storage_key,a.mime_type,a.metadata AS asset_metadata
+                                   FROM saved_items i
+                                   LEFT JOIN LATERAL (SELECT storage_key,mime_type,metadata FROM uploaded_assets
+                                                      WHERE item_id=i.id AND user_id=i.user_id ORDER BY created_at DESC LIMIT 1) a ON true
+                                   WHERE i.id=%s AND i.user_id=%s""", (item_id,user_id))
+                    image_item = cur.fetchone()
+                if not image_item:
+                    raise ExtractionError("The saved image item could not be found.")
+                if image_item.get("storage_key"):
+                    stored = get_storage_client().get_object(Bucket=asset_bucket(image_item.get("asset_metadata")), Key=image_item["storage_key"])
+                    raw = stored["Body"].read()
+                    filename = (image_item.get("asset_metadata") or {}).get("original_filename") or image_item["title"] or "saved-image.png"
+                    mime = image_item.get("mime_type") or "application/octet-stream"
+                elif (image_item.get("metadata") or {}).get("provider") == "google_drive":
+                    with psycopg.connect(settings.database_url, row_factory=dict_row) as conn:
+                        raw, mime, filename = provider_resources.google_drive_image_content(conn, item_id=item_id, user_id=user_id)
+                        conn.commit()
+                else:
+                    raw, mime, filename = fetch_remote_image(url)
+            else:
+                with psycopg.connect(settings.database_url) as conn, conn.cursor() as cur:
+                    item_id = source_key.removeprefix("file:")
+                    cur.execute("""SELECT a.storage_key,a.mime_type,a.metadata,i.title
+                               FROM uploaded_assets a JOIN saved_items i ON i.id=a.item_id AND i.user_id=a.user_id
+                               WHERE a.item_id=%s AND a.user_id=%s ORDER BY a.created_at DESC LIMIT 1""", (item_id,user_id))
+                    asset = cur.fetchone()
+                if not asset:
+                    raise ExtractionError("The uploaded source file could not be found.")
+                progress(stage="downloading_file")
+                stored = get_storage_client().get_object(Bucket=asset_bucket(asset[2]), Key=asset[0])
+                raw = stored["Body"].read()
+                filename = (asset[2] or {}).get("original_filename") or asset[3] or "uploaded-file"
+                mime = asset[1] or "application/octet-stream"
+            result = extract_document(raw, filename=filename, mime_type=mime, progress=progress)
+            document_text = None
+            success, error = True, None
+        else:
+            result, calls = _extract(kind, url, settings.anyapi_api_key, calls, lambda **v: _set_progress(settings, extraction_id, **v))
+            document_text = _text(result)
+            success, error = True, None
     except AnyAPIRequestError as exc:
         result, success, error, failed_sku = None, False, exc.code, exc.sku
+        document_text = None
+    except AppError as exc:
+        result, success, error, failed_sku, document_text = None, False, exc.message[:1000], "image.provider", None
+        retryable = exc.status_code >= 500 or exc.status_code == 429
+    except (ExtractionError, OSError) as exc:
+        result, success, error, failed_sku, document_text = None, False, str(exc)[:1000], "document.local", None
+        retryable = not isinstance(exc, ExtractionError)
     except (ValueError, KeyError, TypeError):
         result, success, error, failed_sku = None, False, "invalid_provider_response", _sku(kind)
+        document_text = None
+    except Exception as exc:
+        result, success, error, failed_sku, document_text = None, False, f"extraction_failed:{type(exc).__name__}", _sku(kind), None
     with psycopg.connect(settings.database_url) as conn:
         with conn.cursor() as cur:
+            duration_ms = max(0, int((time.monotonic() - started) * 1000))
             for call in calls:
                 cur.execute("INSERT INTO anyapi_requests(extraction_id,sku,provider,cost_usd,succeeded) VALUES(%s,%s,%s,%s,%s)", (extraction_id, call["sku"], call["provider"], call.get("cost"), call.get("succeeded", True)))
             if success:
-                final_status = "partially_completed" if any(not call.get("succeeded", True) for call in calls) else "completed"
-                cur.execute("UPDATE item_extractions SET status=%s,data=%s::jsonb,extracted_text=%s,last_error=NULL,stage='completed',refreshed_at=now(),updated_at=now() WHERE id=%s", (final_status,json.dumps(result),_text(result),extraction_id))
+                partial_error = result.get("extraction", {}).get("error") if kind in {"document", "image"} else None
+                final_status = "partially_completed" if partial_error or any(not call.get("succeeded", True) for call in calls) else "completed"
+                if kind in {"document", "image"}:
+                    cur.execute("""INSERT INTO document_extraction_results(extraction_id,filename,mime_type,data,updated_at)
+                                   SELECT %s,%s,a.mime_type,%s::jsonb,now()
+                                   FROM uploaded_assets a JOIN item_extraction_items x ON x.item_id=a.item_id
+                                   WHERE x.extraction_id=%s AND a.mime_type IS NOT NULL ORDER BY a.created_at DESC LIMIT 1
+                                   ON CONFLICT(extraction_id) DO UPDATE SET filename=EXCLUDED.filename,mime_type=EXCLUDED.mime_type,data=EXCLUDED.data,updated_at=now()""",
+                                (extraction_id,result["document"]["filename"],json.dumps(result),extraction_id))
+                cur.execute("UPDATE item_extractions SET status=%s,data=%s::jsonb,extracted_text=%s,last_error=%s,stage='completed',pages_total=%s,pages_completed=%s,duration_ms=%s,refreshed_at=now(),updated_at=now() WHERE id=%s", (final_status,None if kind == "document" else json.dumps(result),document_text,partial_error, result.get("extraction",{}).get("pages_processed",0) if kind == "document" else 0,result.get("extraction",{}).get("pages_processed",0) if kind == "document" else 0,duration_ms,extraction_id))
                 cur.execute("""UPDATE space_item_extractions SET status=%s,data=%s::jsonb,extracted_text=%s,
-                               last_error=NULL,stage='completed',extracted_at=now(),updated_at=now() WHERE extraction_id=%s""",
-                            (final_status,json.dumps(result),_text(result),extraction_id))
+                               last_error=%s,stage='completed',pages_total=%s,pages_completed=%s,duration_ms=%s,extracted_at=now(),updated_at=now() WHERE extraction_id=%s""",
+                            (final_status,None if kind == "document" else json.dumps(result),None if kind == "document" else document_text,partial_error,result.get("extraction",{}).get("pages_processed",0) if kind == "document" else 0,result.get("extraction",{}).get("pages_processed",0) if kind == "document" else 0,duration_ms,extraction_id))
                 cur.execute("UPDATE item_extraction_jobs SET status='completed',lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE id=%s AND lease_token=%s", (job_id, lease))
             else:
-                cur.execute("INSERT INTO anyapi_requests(extraction_id,sku,provider,succeeded) VALUES(%s,%s,'AnyAPI',false)", (extraction_id, failed_sku))
-                cur.execute("UPDATE item_extractions SET status='failed',last_error=%s,updated_at=now() WHERE id=%s", (error, extraction_id))
-                cur.execute("UPDATE space_item_extractions SET status='failed',last_error=%s,updated_at=now() WHERE extraction_id=%s", (error,extraction_id))
-                cur.execute("UPDATE item_extraction_jobs SET status=CASE WHEN attempts>=5 THEN 'dead' ELSE 'pending' END,available_at=now()+make_interval(secs=>least(3600,power(2,attempts)::int*30)),lease_token=NULL,lease_expires_at=NULL,last_error=%s,updated_at=now() WHERE id=%s AND lease_token=%s", (error, job_id, lease))
+                if kind in {"document", "image"}:
+                    cur.execute("DELETE FROM document_extraction_results WHERE extraction_id=%s", (extraction_id,))
+                else:
+                    cur.execute("INSERT INTO anyapi_requests(extraction_id,sku,provider,succeeded) VALUES(%s,%s,'AnyAPI',false)", (extraction_id, failed_sku))
+                cur.execute("UPDATE item_extractions SET status='failed',last_error=%s,duration_ms=%s,updated_at=now() WHERE id=%s", (error,duration_ms,extraction_id))
+                cur.execute("UPDATE space_item_extractions SET status='failed',last_error=%s,duration_ms=%s,updated_at=now() WHERE extraction_id=%s", (error,duration_ms,extraction_id))
+                cur.execute("UPDATE item_extraction_jobs SET status=CASE WHEN attempts>=5 OR %s=false THEN 'dead' ELSE 'pending' END,available_at=now()+make_interval(secs=>least(3600,power(2,attempts)::int*30)),lease_token=NULL,lease_expires_at=NULL,last_error=%s,updated_at=now() WHERE id=%s AND lease_token=%s", (retryable,error,job_id,lease))
     return True
 
 
