@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import time
+from contextvars import ContextVar, copy_context
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -16,6 +18,9 @@ from app.core.errors import AppError
 from app.services import connections as connections_service, notion_oauth
 
 router = APIRouter(tags=["notion"])
+import_cancel_check: ContextVar = ContextVar("notion_import_cancel_check", default=None)
+import_progress: ContextVar = ContextVar("notion_import_progress", default=None)
+_http_client = httpx.Client(timeout=30, trust_env=False)
 
 
 class _DirectHeaders(dict):
@@ -54,10 +59,13 @@ def _headers(user_id: str) -> dict:
 
 
 def _request(headers: dict, method: str, path: str, *, body: dict | None = None, params: dict | None = None) -> dict:
+    check = import_cancel_check.get()
+    if check:
+        check()
     try:
         refreshed = False
-        for attempt in range(3):
-            response = httpx.request(method, "https://api.notion.com/v1/" + path, headers=dict(headers), json=body, params=params, timeout=30, trust_env=False)
+        for attempt in range(5):
+            response = _http_client.request(method, "https://api.notion.com/v1/" + path, headers=dict(headers), json=body, params=params)
             if isinstance(headers, _DirectHeaders) and response.status_code == 401 and not refreshed:
                 rejected_token = headers["Authorization"].removeprefix("Bearer ")
                 with get_connection() as conn:
@@ -66,13 +74,18 @@ def _request(headers: dict, method: str, path: str, *, body: dict | None = None,
                 headers["Authorization"] = f"Bearer {token}"
                 refreshed = True
                 continue
-            if response.status_code != 429 or attempt == 2:
+            if response.status_code not in (429, 502, 503, 529) or attempt == 4:
                 break
             try:
-                delay = min(2, max(0, int(response.headers.get("Retry-After", "1"))))
+                delay = max(0.5, float(response.headers.get("Retry-After", "1")))
             except ValueError:
                 delay = 1
-            time.sleep(delay)
+            # Sleep in slices so a cancelled import stops while rate-limited.
+            deadline = time.monotonic() + min(delay, 30)
+            while time.monotonic() < deadline:
+                if check:
+                    check()
+                time.sleep(min(0.5, max(0, deadline - time.monotonic())))
         response.raise_for_status()
         result = response.json()
         if not isinstance(result, dict):
@@ -159,57 +172,91 @@ def _properties(page: dict) -> dict:
     return result
 
 
-def _snapshot(headers: dict, page_id: str, parent: str | None, seen: set[str]) -> tuple[list[dict], list[str]]:
-    page_id = _id(page_id)
-    if page_id in seen:
-        return [], []
-    if len(seen) >= 500:
-        raise AppError("This import contains more than 500 pages. Select a smaller page or database.", code="notion_import_too_large", status_code=400)
-    seen.add(page_id)
-    page = _request(headers, "GET", f"pages/{page_id}")
-    warnings = []
-    children = []
+def _snapshot(headers: dict, page_id: str, parent: str | None, seen: set[str], *, include_children: bool = True) -> tuple[list[dict], list[str]]:
+    return _walk(headers, [(_id(page_id), parent, None)], seen, strict_roots=True, include_children=include_children)
 
-    def blocks_for(block_id: str, depth: int = 0) -> list[dict]:
-        if depth > 30:
-            raise AppError("This page is nested too deeply to import.", code="notion_import_too_large", status_code=400)
-        result = []
-        for block in _pages(headers, f"blocks/{_id(block_id)}/children"):
-            kind = block.get("type", "unsupported")
-            data = block.get(kind) if isinstance(block.get(kind), dict) else {}
-            if kind == "child_page":
-                child_id = _id(block["id"])
-                children.append(child_id)
-                result.append({"type": "child_page", "notion_id": child_id, "rich_text": []})
-                continue
-            if kind == "child_database":
-                warnings.append("A child database was not imported; select it separately from Connections.")
-                continue
-            rich = _safe_rich(data.get("rich_text") or data.get("caption"))
-            entry = {"type": kind, "rich_text": rich}
-            if kind == "to_do":
-                entry["checked"] = bool(data.get("checked"))
-            if kind in ("image", "file", "pdf", "video", "audio", "embed", "bookmark"):
-                entry["attachment"] = True
-            if block.get("has_children"):
-                entry["children"] = blocks_for(block["id"], depth + 1)
-            result.append(entry)
-        return result
 
-    blocks = blocks_for(page_id)
-    url = page.get("url") if isinstance(page.get("url"), str) else None
-    if url and urlparse(url).scheme != "https":
-        url = None
-    snapshots = [{"id": page_id, "parent": parent, "title": _title(page), "url": url, "blocks": blocks, "properties": _properties(page)}]
-    for child in children:
-        try:
-            sub, child_warnings = _snapshot(headers, child, page_id, seen)
-            snapshots.extend(sub)
-            warnings.extend(child_warnings)
-        except AppError as exc:
-            if exc.code == "notion_import_too_large":
-                raise
-            warnings.append("A child page could not be refreshed; any saved copy was kept.")
+def _walk(headers: dict, roots: list[tuple[str, str | None, dict | None]], seen: set[str], *, strict_roots: bool, include_children: bool = True) -> tuple[list[dict], list[str]]:
+    """Fetch pages in bounded parallel waves, preserving parent-before-child order.
+
+    Each root/child may carry its page object already (database rows, child_page blocks),
+    which saves one Notion request per page.
+    """
+    def fetch_page(page_id: str, parent: str | None, page: dict | None):
+        if page is None:
+            page = _request(headers, "GET", f"pages/{page_id}")
+        warnings = []
+        children = []
+
+        def blocks_for(block_id: str, depth: int = 0) -> list[dict]:
+            if depth > 30:
+                raise AppError("This page is nested too deeply to import.", code="notion_import_too_large", status_code=400)
+            result = []
+            for block in _pages(headers, f"blocks/{_id(block_id)}/children"):
+                kind = block.get("type", "unsupported")
+                data = block.get(kind) if isinstance(block.get(kind), dict) else {}
+                if kind == "child_page":
+                    child_id = _id(block["id"])
+                    # A child page's only property is its title, which the block already carries.
+                    children.append((child_id, {"title": [{"plain_text": str(data.get("title") or "")}],
+                                                "url": "https://www.notion.so/" + child_id.replace("-", "")}))
+                    result.append({"type": "child_page", "notion_id": child_id, "rich_text": []})
+                    continue
+                if kind == "child_database":
+                    warnings.append("A child database was not imported; select it separately from Connections.")
+                    continue
+                rich = _safe_rich(data.get("rich_text") or data.get("caption"))
+                entry = {"type": kind, "rich_text": rich}
+                if kind == "to_do":
+                    entry["checked"] = bool(data.get("checked"))
+                if kind in ("image", "file", "pdf", "video", "audio", "embed", "bookmark"):
+                    entry["attachment"] = True
+                if block.get("has_children"):
+                    entry["children"] = blocks_for(block["id"], depth + 1)
+                result.append(entry)
+            return result
+
+        blocks = blocks_for(page_id)
+        url = page.get("url") if isinstance(page.get("url"), str) else None
+        if url and urlparse(url).scheme != "https":
+            url = None
+
+        snapshot = {"id": page_id, "parent": parent, "title": _title(page), "url": url, "blocks": blocks, "properties": _properties(page)}
+        source = page.get("parent") if isinstance(page.get("parent"), dict) else {}
+        if parent is None and source.get("database_id"):
+            snapshot["database_id"] = source["database_id"]
+        return snapshot, children, warnings
+
+    frontier = roots
+    snapshots, warnings = [], []
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        while frontier:
+            current = []
+            for child_id, parent_id, page in frontier:
+                if child_id in seen:
+                    continue
+                if len(seen) >= 500:
+                    raise AppError("This import contains more than 500 pages. Select a smaller page or database.", code="notion_import_too_large", status_code=400)
+                seen.add(child_id)
+                current.append((child_id, parent_id, page))
+            futures = [executor.submit(copy_context().run, fetch_page, *entry) for entry in current]
+            frontier = []
+            for (child_id, parent_id, _), future in zip(current, futures):
+                try:
+                    snapshot, children, child_warnings = future.result()
+                except AppError as exc:
+                    if exc.code == "notion_import_too_large" or (parent_id is None and strict_roots):
+                        raise
+                    warnings.append("A child page could not be refreshed; any saved copy was kept." if parent_id
+                                    else "A database entry could not be refreshed; any saved copy was kept.")
+                    continue
+                snapshots.append(snapshot)
+                warnings.extend(child_warnings)
+                if include_children:
+                    frontier.extend((child, child_id, page) for child, page in children)
+                notify = import_progress.get()
+                if notify:
+                    notify(len(snapshots))
     return snapshots, warnings
 
 
@@ -221,39 +268,52 @@ def _block_text(blocks: list[dict]) -> str:
     return "\n".join(part for part in parts if part)
 
 
-def _save(user_id: str, snapshots: list[dict], warnings: list[str], database: dict | None = None) -> int:
+def _save(user_id: str, snapshots: list[dict], warnings: list[str], database: dict | None = None, *, include_children: bool = True) -> int:
     with get_connection() as conn, conn.cursor() as cur:
+        # Overlapping parent/child selections write the same rows; transaction-scoped so it is safe behind a pooler.
+        # New key: older session locks on "notion-import:" may still be leaked on pooler backends.
+        cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("notion-save:" + user_id,))
         folder_id = None
         if database:
             cur.execute("""INSERT INTO imported_folders(user_id,provider,external_id,name) VALUES (%s,'notion',%s,%s)
                         ON CONFLICT(user_id,provider,external_id) DO UPDATE SET name=EXCLUDED.name,updated_at=now() RETURNING id""", (user_id, database["id"], database["title"]))
             folder_id = cur.fetchone()["id"]
-        ids = {}
+        cur.execute("SELECT notion_id,item_id FROM notion_imported_pages WHERE user_id=%s AND notion_id=ANY(%s::text[])", (user_id, [page["id"] for page in snapshots]))
+        existing = {row["notion_id"]: row["item_id"] for row in cur.fetchall()}
+        # Batched statements: one pipelined round trip per statement instead of several per page.
+        texts = {}
         for page in snapshots:
-            cur.execute("SELECT item_id FROM notion_imported_pages WHERE user_id=%s AND notion_id=%s", (user_id, page["id"]))
-            old = cur.fetchone()
             body = _block_text(page["blocks"])
-            if old:
-                item_id = old["item_id"]
-                cur.execute("""UPDATE saved_items SET title=%s,source_url=%s,extracted_text=%s,indexed_text=%s,updated_at=now(),activity_at=now() WHERE id=%s AND user_id=%s""", (page["title"], page["url"], body, (body + " " + " ".join(page["properties"].values()))[:20000], item_id, user_id))
-            else:
-                cur.execute("""INSERT INTO saved_items(user_id,category_id,content_type,title,source_url,source_domain,source_section,extracted_text,indexed_text,metadata,activity_at)
-                            VALUES (%s,'texts','text',%s,%s,'notion.so','others',%s,%s,'{}'::jsonb,now()) RETURNING id""", (user_id, page["title"], page["url"], body, (body + " " + " ".join(page["properties"].values()))[:20000]))
-                item_id = cur.fetchone()["id"]
-            ids[page["id"]] = item_id
-            cur.execute("""INSERT INTO notion_imported_pages(item_id,user_id,notion_id,parent_item_id,blocks,properties,warning)
+            texts[page["id"]] = (body, (body + " " + " ".join(page["properties"].values()))[:20000])
+        ids = {page["id"]: existing[page["id"]] for page in snapshots if page["id"] in existing}
+        if ids:
+            cur.executemany("""UPDATE saved_items SET title=%s,source_url=%s,extracted_text=%s,indexed_text=%s,updated_at=now(),activity_at=now() WHERE id=%s AND user_id=%s""",
+                            [(page["title"], page["url"], *texts[page["id"]], ids[page["id"]], user_id) for page in snapshots if page["id"] in ids])
+        new = [page for page in snapshots if page["id"] not in ids]
+        if new:
+            cur.executemany("""INSERT INTO saved_items(user_id,category_id,content_type,title,source_url,source_domain,source_section,extracted_text,indexed_text,metadata,activity_at)
+                            VALUES (%s,'texts','text',%s,%s,'notion.so','others',%s,%s,'{}'::jsonb,now()) RETURNING id""",
+                            [(user_id, page["title"], page["url"], *texts[page["id"]]) for page in new], returning=True)
+            for page in new:
+                ids[page["id"]] = cur.fetchone()["id"]
+                cur.nextset()
+        note = " ".join(dict.fromkeys(warnings)) or None
+        cur.executemany("""INSERT INTO notion_imported_pages(item_id,user_id,notion_id,parent_item_id,blocks,properties,warning)
                         VALUES (%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s) ON CONFLICT(user_id,notion_id) DO UPDATE SET
                         parent_item_id=COALESCE(EXCLUDED.parent_item_id, notion_imported_pages.parent_item_id),blocks=EXCLUDED.blocks,properties=EXCLUDED.properties,warning=EXCLUDED.warning""",
-                        (item_id, user_id, page["id"], ids.get(page["parent"]), json.dumps(page["blocks"]), json.dumps(page["properties"]), " ".join(dict.fromkeys(warnings)) or None))
-            if folder_id and page["parent"] is None:
-                cur.execute("INSERT INTO imported_folder_items(folder_id,item_id) VALUES (%s,%s) ON CONFLICT DO NOTHING", (folder_id, item_id))
+                        [(ids[page["id"]], user_id, page["id"], ids.get(page["parent"]), json.dumps(page["blocks"]), json.dumps(page["properties"]), note) for page in snapshots])
+        if folder_id:
+            cur.executemany("INSERT INTO imported_folder_items(folder_id,item_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                            [(folder_id, ids[page["id"]]) for page in snapshots if page["parent"] is None])
         # Never delete previously imported children or database entries when they
         # disappear from Notion's accessible results; tell the reader instead.
-        if ids:
+        # A page-only import did not look at children, so it must not flag them.
+        if ids and include_children:
             cur.execute("""UPDATE notion_imported_pages SET warning=%s WHERE user_id=%s
                         AND (parent_item_id=ANY(%s) OR item_id=ANY(%s)) AND NOT (item_id=ANY(%s))""",
                         ("This page was unavailable during the latest refresh; the saved copy was kept.", user_id, list(ids.values()), list(ids.values()), list(ids.values())))
-        if folder_id:
+        # Only a whole-database import knows which entries vanished; a single entry must not flag its siblings.
+        if folder_id and not database.get("partial"):
             cur.execute("""UPDATE notion_imported_pages SET warning=%s WHERE user_id=%s
                         AND item_id IN (SELECT item_id FROM imported_folder_items WHERE folder_id=%s)
                         AND NOT (item_id=ANY(%s::uuid[]))""",
@@ -269,13 +329,22 @@ def notion_status(response: Response, user: AuthenticatedUser = Depends(get_curr
     result = {"connected": bool(account and account["status"] == "connected"), "needs_reauthorization": bool(account and account["status"] == "error"), "direct": True}
     if account:
         result["connection_id"] = str(account["id"])
+        if account["status"] == "connected":
+            try:
+                _request(_headers(user.user_id), "POST", "search", body={"page_size": 1})
+            except AppError as exc:
+                if exc.status_code in (401, 403):
+                    result["connected"] = False
+                    result["needs_reauthorization"] = True
+                else:
+                    raise
     return result
 
 
 @router.post("/connections/notion/connect-session")
-def notion_connect(response: Response, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+def notion_connect(response: Response, popup: bool = False, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
     with get_connection() as conn:
-        link = notion_oauth.begin(conn, user_id=user.user_id)
+        link = notion_oauth.begin(conn, user_id=user.user_id, popup=popup)
         conn.commit()
     response.headers["Cache-Control"] = "no-store"
     return {"connect_link": link}
@@ -296,16 +365,53 @@ def notion_items(query: str = Query(default="", max_length=200), cursor: str | N
             if row["object"] == "data_source":
                 item_id = _id((row.get("parent") or {}).get("database_id"))
             parent = row.get("parent") or {}
-            parent_id = parent.get("page_id") if isinstance(parent, dict) else None
+            parent_id = (parent.get("page_id") or parent.get("database_id")) if row["object"] == "page" and isinstance(parent, dict) else None
             items.append({"id": item_id, "type": "database" if row["object"] in ("data_source", "database") else "page", "title": _title(row), "parent_id": _id(parent_id) if parent_id else None})
         except AppError:
             continue
     return {"items": list({(i["type"], i["id"]): i for i in items}.values()), "next_cursor": result.get("next_cursor") if result.get("has_more") else None}
 
 
+def _database_rows(headers: dict, database_id: str) -> tuple[dict, list[dict]]:
+    db = _request(headers, "GET", f"databases/{database_id}")
+    sources = db.get("data_sources")
+    if sources is None:
+        query_paths = [f"databases/{database_id}/query"]
+    elif isinstance(sources, list):
+        query_paths = [f"data_sources/{_id(source.get('id'))}/query" for source in sources]
+    else:
+        raise AppError("Notion did not return this database's data sources.", code="notion_invalid_response", status_code=502)
+    return db, [row for path in query_paths for row in _pages(headers, path, "POST") if row.get("object") == "page"]
+
+
+@router.get("/connections/notion/children")
+def notion_children(id: str = Query(max_length=64), type: str = Query(pattern="^(page|database)$"), user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+    """List what sits directly inside a page or database so single entries can be picked."""
+    headers = _headers(user.user_id)
+    parent_id = _id(id)
+    if type == "database":
+        _, rows = _database_rows(headers, parent_id)
+        items = [{"id": _id(row["id"]), "type": "page", "title": _title(row), "parent_id": parent_id} for row in rows]
+    else:
+        items = []
+        def scan(block_id: str, depth: int) -> None:
+            # Subpages can sit inside columns or toggles; never descend into a subpage itself.
+            for block in _pages(headers, f"blocks/{_id(block_id)}/children"):
+                kind = block.get("type")
+                data = block.get(kind) if isinstance(block.get(kind), dict) else {}
+                if kind in ("child_page", "child_database"):
+                    items.append({"id": _id(block["id"]), "type": "page" if kind == "child_page" else "database",
+                                  "title": str(data.get("title") or "Untitled")[:500], "parent_id": parent_id})
+                elif block.get("has_children") and depth < 3:
+                    scan(block["id"], depth + 1)
+        scan(parent_id, 0)
+    return {"items": items}
+
+
 class Selection(BaseModel):
     id: str
     type: str = Field(pattern="^(page|database)$")
+    include_children: bool = True
 
 
 class ImportRequest(BaseModel):
@@ -323,30 +429,29 @@ def notion_import(payload: ImportRequest, user: AuthenticatedUser = Depends(get_
             snapshots, warnings = [], []
             database = None
             if selection.type == "database":
-                db = _request(headers, "GET", f"databases/{external_id}")
+                db, raw_rows = _database_rows(headers, external_id)
                 database = {"id": external_id, "title": _title(db)}
-                sources = db.get("data_sources")
-                if sources is None:
-                    query_paths = [f"databases/{external_id}/query"]
-                elif isinstance(sources, list):
-                    query_paths = [f"data_sources/{_id(source.get('id'))}/query" for source in sources]
-                else:
-                    raise AppError("Notion did not return this database's data sources.", code="notion_invalid_response", status_code=502)
-                for path in query_paths:
-                    for row in _pages(headers, path, "POST"):
-                        if row.get("object") != "page":
-                            continue
-                        try:
-                            pages, page_warnings = _snapshot(headers, row["id"], None, seen)
-                            snapshots.extend(pages)
-                            warnings.extend(page_warnings)
-                        except AppError as exc:
-                            if exc.code == "notion_import_too_large":
-                                raise
-                            warnings.append("A database entry could not be refreshed; any saved copy was kept.")
+                rows = []
+                for row in raw_rows:
+                    try:
+                        rows.append((_id(row.get("id")), None, row))
+                    except AppError:
+                        warnings.append("A database entry could not be refreshed; any saved copy was kept.")
+                # Query rows are full page objects, so all entries are fetched in parallel without re-reading each page.
+                snapshots, row_warnings = _walk(headers, rows, seen, strict_roots=False)
+                warnings.extend(row_warnings)
             else:
-                snapshots, warnings = _snapshot(headers, external_id, None, seen)
-            count = _save(user.user_id, snapshots, warnings, database)
+                snapshots, warnings = _snapshot(headers, external_id, None, seen, include_children=selection.include_children)
+                # An entry picked from inside a database is saved into that database's folder, not on its own.
+                parent_db = snapshots[0].get("database_id") if snapshots else None
+                if parent_db:
+                    try:
+                        database = {"id": _id(parent_db), "title": _title(_request(headers, "GET", f"databases/{_id(parent_db)}")), "partial": True}
+                    except AppError as exc:
+                        if exc.code in ("notion_import_too_large",):
+                            raise
+                        database = None  # Database not shared with Contexo: keep the entry standalone.
+            count = _save(user.user_id, snapshots, warnings, database, include_children=selection.include_children)
             results.append({"id": selection.id, "ok": True, "count": count, "warnings": list(dict.fromkeys(warnings))})
         except AppError as exc:
             # A failed refresh must leave the snapshot intact, but make its state visible.

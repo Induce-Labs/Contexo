@@ -181,7 +181,6 @@ def test_direct_connection_routes_require_authentication() -> None:
         assert client.get("/api/v1/connections").status_code == 401
         assert client.get(f"/api/v1/connections/{uuid4()}").status_code == 401
         assert client.post("/api/v1/connections/oauth/google-drive/start").status_code == 401
-        assert client.post("/api/v1/connections/oauth/onedrive/start").status_code == 401
 
 
 def test_search_requires_authentication() -> None:

@@ -17,7 +17,6 @@ from app.core.errors import AppError, ConflictError, NotFoundError
 from app.services import connections as connections_service
 
 _GOOGLE = "google_drive"
-_ONEDRIVE = "onedrive"
 
 
 def provider_config(provider: str) -> dict:
@@ -31,16 +30,6 @@ def provider_config(provider: str) -> dict:
                 "authorize": "https://accounts.google.com/o/oauth2/v2/auth", "token": "https://oauth2.googleapis.com/token",
                 "scopes": ["openid", "email", "profile", "https://www.googleapis.com/auth/drive.file", "https://www.googleapis.com/auth/drive.readonly"],
                 "jwks": "https://www.googleapis.com/oauth2/v3/certs", "issuer": "https://accounts.google.com"}
-    if provider == _ONEDRIVE:
-        values = (settings.microsoft_oauth_client_id, settings.microsoft_oauth_client_secret,
-                  settings.microsoft_oauth_redirect_uri)
-        if not all(values):
-            raise AppError("OneDrive connection is not configured yet.", code="provider_not_configured", status_code=503)
-        return {"client_id": values[0], "client_secret": values[1], "redirect_uri": values[2],
-                "authorize": "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize",
-                "token": "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
-                "scopes": ["openid", "profile", "email", "offline_access", "Files.Read"],
-                "jwks": "https://login.microsoftonline.com/consumers/discovery/v2.0/keys"}
     raise AppError("Unsupported provider.", code="unsupported_provider", status_code=404)
 
 
@@ -183,15 +172,9 @@ def finish_oauth(conn, *, provider: str, state: str, code: str) -> str:
         signing_key = jwks.get_signing_key_from_jwt(tokens["id_token"]).key
         claims = jwt.decode(tokens["id_token"], signing_key, algorithms=["RS256"],
                             audience=config["client_id"], options={"verify_iss": provider == _GOOGLE})
-        if provider == _GOOGLE:
-            if claims.get("iss") not in ("https://accounts.google.com", "accounts.google.com"):
-                raise ValueError("invalid issuer")
-            account_id = claims["sub"]
-        else:
-            tenant = claims.get("tid")
-            if tenant != "9188040d-6c67-4c5b-b112-36a304b66dad" or claims.get("iss") != f"https://login.microsoftonline.com/{tenant}/v2.0":
-                raise ValueError("invalid issuer")
-            account_id = f"{tenant}:{claims['oid']}"
+        if claims.get("iss") not in ("https://accounts.google.com", "accounts.google.com"):
+            raise ValueError("invalid issuer")
+        account_id = claims["sub"]
         if claims.get("nonce") != state_payload["nonce"]:
             raise ValueError("invalid nonce")
     except (httpx.HTTPError, KeyError, ValueError, jwt.PyJWTError) as exc:

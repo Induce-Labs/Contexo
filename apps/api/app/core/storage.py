@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from uuid import uuid4
 
 import boto3
@@ -57,6 +58,7 @@ def _storage_settings() -> tuple[str, str, str, str, str, int]:
     )
 
 
+@lru_cache(maxsize=1)
 def get_storage_client() -> BaseClient:
     endpoint, region, access_key, secret_key, _bucket, _ttl = _storage_settings()
     return boto3.client(

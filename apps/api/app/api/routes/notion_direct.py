@@ -25,12 +25,13 @@ def start(response: Response, user: AuthenticatedUser = Depends(get_current_user
 def callback(state: str | None = Query(default=None), code: str | None = Query(default=None),
              error: str | None = Query(default=None)) -> RedirectResponse:
     base = get_settings().web_app_origin.rstrip("/") + "/connections"
+    popup = "&notion_popup=1" if state and state.startswith("popup.") else ""
     if error or not state or not code:
-        return RedirectResponse(base + "?provider_result=error&reason=authorization_denied", status_code=303)
+        return RedirectResponse(base + "?provider_result=error&reason=authorization_denied" + popup, status_code=303)
     try:
         with get_connection() as conn:
             notion_oauth.finish(conn, state=state, code=code)
             conn.commit()
     except AppError:
-        return RedirectResponse(base + "?provider_result=error&reason=authorization_failed", status_code=303)
-    return RedirectResponse(base + "?provider_result=connected", status_code=303)
+        return RedirectResponse(base + "?provider_result=error&reason=authorization_failed" + popup, status_code=303)
+    return RedirectResponse(base + "?provider_result=connected" + popup, status_code=303)

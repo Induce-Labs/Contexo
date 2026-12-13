@@ -11,6 +11,7 @@ from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
+from app.api.routes.import_jobs import start_worker, stop_worker
 
 
 class RedactQueryStringFromAccessLogs:
@@ -40,6 +41,7 @@ def create_app() -> FastAPI:
             environment=settings.environment,
             api_prefix=settings.api_prefix,
         )
+        worker_stop = start_worker()
         worker = asyncio.create_task(_extraction_loop())
         try:
             yield
@@ -49,6 +51,7 @@ def create_app() -> FastAPI:
                 await worker
             except asyncio.CancelledError:
                 pass
+            stop_worker(worker_stop)
 
     async def _extraction_loop() -> None:
         from app.services.extraction_worker import run_once

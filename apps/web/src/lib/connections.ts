@@ -8,5 +8,4 @@ export type ConnectionProvider = {
 
 export const CONNECTION_PROVIDERS: ConnectionProvider[] = [
   { id: "google_drive", name: "Google Drive", status: "not_connected" },
-  { id: "onedrive", name: "OneDrive", status: "not_connected" },
 ];

@@ -14,10 +14,8 @@ from app.schemas.connections import (
     ConnectionResponse,
     ImportResourcesRequest,
     ImportResourcesResponse,
-    ListProviderResourcesResponse,
     ListConnectionsResponse,
     ListSyncSelectionsResponse,
-    ProviderResourceResponse,
     ReplaceSelectionsRequest,
     SyncSelectionResponse,
 )
@@ -29,7 +27,7 @@ from app.core.errors import AppError
 
 router = APIRouter(prefix="/connections", tags=["connections"])
 
-PROVIDER_SLUGS = {"google-drive": "google_drive", "onedrive": "onedrive"}
+PROVIDER_SLUGS = {"google-drive": "google_drive"}
 
 
 @router.post("/oauth/{provider}/start")
@@ -188,25 +186,6 @@ def list_selections(
             )
             for row in rows
         ]
-    )
-
-
-@router.get("/{connection_id}/resources", response_model=ListProviderResourcesResponse)
-def list_provider_resources(
-    connection_id: UUID,
-    user: AuthenticatedUser = Depends(get_current_user),
-    parent_id: str | None = Query(default=None, max_length=512),
-    page_token: str | None = Query(default=None, max_length=4096),
-) -> ListProviderResourcesResponse:
-    with db_connection() as conn:
-        result = provider_resources.list_resources(
-            conn, connection_id=connection_id, user_id=user.user_id,
-            parent_id=parent_id, page_token=page_token,
-        )
-        conn.commit()
-    return ListProviderResourcesResponse(
-        items=[ProviderResourceResponse(**item) for item in result["items"]],
-        next_page_token=result["next_page_token"],
     )
 
 

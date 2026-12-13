@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { addItemsToSpace, fetchSpaces, type SpaceResponse } from "@/lib/api";
+import { addFolderToSpace, addItemsToSpace, fetchSpaces, type SpaceResponse } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
 
-export function ChooseSpacesDialog({ itemId, onClose, onAdded }: { itemId: string; onClose: () => void; onAdded: (message: string) => void }) {
+/** Adds either one saved item or one whole imported folder to a Space. */
+export function ChooseSpacesDialog({ itemId, folderId, onClose, onAdded }: { itemId?: string; folderId?: string; onClose: () => void; onAdded: (message: string) => void }) {
   const root = useRef<HTMLDivElement>(null);
   const [spaces, setSpaces] = useState<SpaceResponse[]>([]);
   const [loading, setLoading] = useState(true);
@@ -20,7 +21,7 @@ export function ChooseSpacesDialog({ itemId, onClose, onAdded }: { itemId: strin
   useEffect(() => { function outside(event: MouseEvent) { if (!busy && !root.current?.contains(event.target as Node)) onClose(); } document.addEventListener("mousedown", outside); return () => document.removeEventListener("mousedown", outside); }, [onClose, busy]);
   async function add(spaceId: string) {
     setBusy(true); setError("");
-    try { const token = await getAccessJwt(); await addItemsToSpace(token, spaceId, [itemId]); onAdded("Added to Space."); onClose(); }
+    try { const token = await getAccessJwt(); if (folderId) await addFolderToSpace(token, spaceId, folderId); else if (itemId) await addItemsToSpace(token, spaceId, [itemId]); onAdded(folderId ? "Folder added to Space." : "Added to Space."); onClose(); }
     catch (e) { setError(e instanceof Error ? e.message : "Could not add item to Spaces."); }
     finally { setBusy(false); }
   }

@@ -411,6 +411,7 @@ export function FolderContents({
                 onRename={(title) => onRenameItem(item, title)}
                 onRemove={() => setPendingDelete({ kind: "item", item })}
                 onDownload={() => void onDownloadImage(item)}
+                onAddToSpace={() => setContextItem(item.id)}
               />
             </div>
           ))}

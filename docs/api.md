@@ -61,10 +61,9 @@ Item creation returns the classified item. Duplicate saves can return `409`; inv
 | GET | `/connections/{connection_id}` | Bearer | Reads one owned connection. |
 | POST | `/connections/{connection_id}/disconnect` | Bearer | Marks an owned connection disconnected and retains imported items. |
 | GET | `/connections/{connection_id}/selections` | Bearer | Lists selections for an owned connection. |
-| GET | `/connections/{connection_id}/resources` | Bearer | Lists direct children of an owned OneDrive folder; Google Drive uses the browser Picker and does not expose broad listing. |
 | PUT | `/connections/{connection_id}/selections` | Bearer | Replaces this owned connection's selected file/folder scopes after provider-side resource validation. |
 | POST | `/connections/{connection_id}/import` | Bearer | Imports currently selected resources in bounded batches and reports partial extraction/failures. |
-| POST | `/connections/oauth/{provider}/start` | Bearer | Creates a user-bound, one-time OAuth attempt and returns the provider authorization URL. Supported provider slugs: `google-drive`, `onedrive`. |
+| POST | `/connections/oauth/{provider}/start` | Bearer | Creates a user-bound, one-time OAuth attempt and returns the provider authorization URL. Supported provider slug: `google-drive`. |
 | POST | `/connections/{connection_id}/google-onepick/start` | Bearer | Starts Google's top-level `drive.file` OnePick flow for the owned Google Drive connection; avoids embedded Picker third-party-cookie issues. |
 | POST | `/connections/{connection_id}/picker-token` | Bearer | Returns a short-lived Google Drive access token for the inline Picker; response is `no-store` and ownership checked. |
 | GET | `/connections/oauth/{provider}/callback` | Provider redirect | Consumes OAuth state, validates provider identity, stores encrypted tokens, and redirects to the Connections page. |

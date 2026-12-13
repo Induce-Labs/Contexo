@@ -3,6 +3,7 @@
 import { useFormStatus } from "react-dom";
 
 import { signOutAction } from "@/components/sign-out-action";
+import { clearAccessJwt } from "@/lib/auth/access-token";
 
 function SignOutSubmitButton() {
   const { pending } = useFormStatus();
@@ -20,7 +21,7 @@ function SignOutSubmitButton() {
 
 export function SignOutButton() {
   return (
-    <form action={signOutAction}>
+    <form action={signOutAction} onSubmit={clearAccessJwt}>
       <SignOutSubmitButton />
     </form>
   );

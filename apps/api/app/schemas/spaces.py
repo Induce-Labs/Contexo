@@ -28,3 +28,7 @@ class UpdateSpaceRequest(BaseModel):
 
 class AddSpaceItemsRequest(BaseModel):
     item_ids: list[UUID] = Field(min_length=1, max_length=100)
+
+
+class AddSpaceFolderRequest(BaseModel):
+    folder_id: UUID

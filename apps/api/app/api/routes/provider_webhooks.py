@@ -7,7 +7,6 @@ import hmac
 import json
 
 from fastapi import APIRouter, Request, Response
-from fastapi.responses import PlainTextResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.core.db import get_connection
@@ -61,39 +60,6 @@ async def google_drive_notification(request: Request) -> Response:
     if channel and secret and resource and max(map(len, (channel, secret, resource))) <= 512:
         await run_in_threadpool(_enqueue_matching, "google_drive", [(channel, secret, resource)])
     return Response(status_code=204)
-
-
-@router.post("/onedrive")
-async def onedrive_notification(request: Request) -> Response:
-    validation = request.query_params.get("validationToken")
-    if validation is not None:
-        if len(validation) > 4096:
-            return Response(status_code=400)
-        return PlainTextResponse(validation, headers={"X-Content-Type-Options": "nosniff"})
-    body = await _read_body(request)
-    if body is None:
-        return Response(status_code=413)
-    try:
-        payload = json.loads(body)
-    except (ValueError, UnicodeDecodeError):
-        return Response(status_code=400)
-    notices = payload.get("value") if isinstance(payload, dict) else None
-    if not isinstance(notices, list) or len(notices) > 1000:
-        return Response(status_code=400)
-    # Coalesce duplicate hints; provider delta remains the source of truth.
-    seen: set[tuple[str, str]] = set()
-    for notice in notices:
-        if not isinstance(notice, dict):
-            continue
-        subscription, secret = notice.get("subscriptionId"), notice.get("clientState")
-        if not isinstance(subscription, str) or not isinstance(secret, str) or not subscription or not secret:
-            continue
-        if max(len(subscription), len(secret)) > 512 or (subscription, secret) in seen:
-            continue
-        seen.add((subscription, secret))
-    if seen:
-        await run_in_threadpool(_enqueue_matching, "onedrive", [(subscription, secret, None) for subscription, secret in seen])
-    return Response(status_code=202)
 
 
 def _notion_secret(candidate: str | None = None) -> tuple[str | None, bool]:

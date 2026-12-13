@@ -1,7 +1,7 @@
-"""Direct Google Drive and OneDrive manual import endpoints."""
+"""Direct Google Drive manual import endpoints."""
 
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import parse_qs, quote, urlparse
+from contextvars import ContextVar
 import re
 
 import httpx
@@ -19,15 +19,13 @@ from app.services import connections as connections_service, provider_oauth, pro
 
 router = APIRouter(prefix="/connections", tags=["connections"])
 logger = get_logger(__name__)
+import_cancel_check: ContextVar = ContextVar("drive_import_cancel_check", default=None)
 
 
 def _direct_available(provider: str) -> bool:
     settings = get_settings()
-    prefix = "google" if provider == "google_drive" else "microsoft"
-    return bool(getattr(settings, f"{prefix}_oauth_client_id", None)
-                and getattr(settings, f"{prefix}_oauth_client_secret", None)
-                and getattr(settings, f"{prefix}_oauth_redirect_uri", None)
-                and getattr(settings, "provider_token_encryption_key", None))
+    return provider == "google_drive" and bool(settings.google_oauth_client_id and settings.google_oauth_client_secret
+                                               and settings.google_oauth_redirect_uri and settings.provider_token_encryption_key)
 
 
 def _direct_account(user_id: str, provider: str) -> dict | None:
@@ -72,174 +70,21 @@ def google_drive_status(response: Response, user: AuthenticatedUser = Depends(ge
     if account:
         result["connection_id"] = str(account["id"])
         if account["status"] == "connected":
+            headers = _direct_headers(user.user_id, account)
+            try:
+                check = httpx.get("https://oauth2.googleapis.com/tokeninfo", headers=headers, timeout=10, trust_env=False)
+                if check.status_code in (400, 401, 403):
+                    result["connected"] = False
+                    result["needs_reauthorization"] = True
+                    return result
+                check.raise_for_status()
+            except httpx.HTTPError as exc:
+                raise AppError("Could not verify Google Drive right now.", code="provider_unavailable", status_code=503) from exc
             with get_connection() as conn:
                 credentials = connections_service.get_provider_credentials_for_user(conn, connection_id=account["id"], user_id=user.user_id)
             scopes = credentials.get("scope", "").split()
             result["folder_access"] = any(scope in scopes for scope in ("https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/drive"))
     return result
-
-
-@router.get("/onedrive/status")
-def onedrive_status(response: Response, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
-    account = _direct_account(user.user_id, "onedrive")
-    response.headers["Cache-Control"] = "no-store"
-    result = {"connected": bool(account and account["status"] == "connected"), "needs_reauthorization": bool(account and account["status"] == "error"), "direct": True}
-    if account:
-        result["connection_id"] = str(account["id"])
-    return result
-
-
-@router.post("/onedrive/connect-session")
-def start_onedrive_connection(response: Response, user: AuthenticatedUser = Depends(get_current_user)) -> dict[str, str]:
-    with get_connection() as conn:
-        link = provider_oauth.begin_oauth(conn, provider="onedrive", user_id=user.user_id)
-        conn.commit()
-    response.headers["Cache-Control"] = "no-store"
-    return {"connect_link": link}
-
-
-def _onedrive_headers(user_id: str) -> dict[str, str]:
-    account = _direct_account(user_id, "onedrive")
-    if not account:
-        raise AppError("Connect OneDrive first.", code="onedrive_not_connected", status_code=409)
-    return _direct_headers(user_id, account)
-
-
-def _onedrive_id(value: str) -> str:
-    if not re.fullmatch(r"[A-Za-z0-9!._-]{1,256}", value) or value in (".", ".."):
-        raise AppError("Invalid OneDrive item ID.", code="invalid_onedrive_id", status_code=400)
-    return quote(value, safe="")
-
-
-def _onedrive_base() -> str:
-    return "https://graph.microsoft.com/v1.0/me/drive/"
-
-
-def _onedrive_json(path: str, headers: dict, params: dict | None = None) -> dict:
-    try:
-        result = httpx.get(_onedrive_base() + path, headers=headers, params=params, timeout=30, trust_env=False)
-        result.raise_for_status()
-        value = result.json()
-        if not isinstance(value, dict):
-            raise ValueError("Invalid response")
-        return value
-    except (httpx.HTTPError, ValueError) as exc:
-        raise AppError("Could not read OneDrive. Check your connection and permissions.", code="onedrive_request_failed", status_code=502) from exc
-
-
-def _onedrive_children(headers: dict, folder_id: str | None, page_token: str | None = None) -> tuple[list[dict], str | None]:
-    path = "root/children" if folder_id is None else "items/" + _onedrive_id(folder_id) + "/children"
-    params = {"$top": "100", "$select": "id,name,folder,file,size"}
-    if page_token:
-        params["$skipToken"] = page_token
-    page = _onedrive_json(path, headers, params)
-    items = page.get("value")
-    if not isinstance(items, list):
-        raise AppError("OneDrive returned an invalid file list.", code="onedrive_request_failed", status_code=502)
-    next_link = page.get("@odata.nextLink")
-    next_token = None
-    if next_link:
-        parsed = urlparse(next_link)
-        query = {key.lower().lstrip("$"): value for key, value in parse_qs(parsed.query).items()}
-        if parsed.scheme != "https" or parsed.hostname not in ("graph.microsoft.com", "api.onedrive.com") or not query.get("skiptoken"):
-            raise AppError("OneDrive returned an invalid page link.", code="onedrive_request_failed", status_code=502)
-        next_token = query["skiptoken"][0]
-    return [item for item in items if isinstance(item, dict) and isinstance(item.get("id"), str)], next_token
-
-
-@router.get("/onedrive/files")
-def list_onedrive_files(folder_id: str | None = Query(default=None, max_length=256), page_token: str | None = Query(default=None, max_length=4096), user: AuthenticatedUser = Depends(get_current_user)) -> dict:
-    items, token = _onedrive_children(_onedrive_headers(user.user_id), folder_id, page_token)
-    return {"items": [{"id": item["id"], "name": item.get("name") or "Untitled", "is_folder": "folder" in item, "size": item.get("size")} for item in items], "next_page_token": token}
-
-
-class ImportOneDrive(BaseModel):
-    item_ids: list[str] = Field(min_length=1, max_length=50)
-
-
-@router.post("/onedrive/import")
-def import_onedrive(payload: ImportOneDrive, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
-    headers = _onedrive_headers(user.user_id)
-    pending = list(dict.fromkeys(payload.item_ids))
-    seen: set[str] = set()
-    files: list[dict] = []
-    folder_count = 0
-    imported_folder_id = None
-    while pending:
-        item_id = pending.pop()
-        encoded = _onedrive_id(item_id)
-        if item_id in seen:
-            continue
-        seen.add(item_id)
-        if len(seen) > 150:
-            raise AppError("Choose no more than 100 folders and 50 files at a time.", code="onedrive_selection_too_large", status_code=413)
-        info = _onedrive_json("items/" + encoded, headers, {"$select": "id,name,size,file,folder"})
-        if info.get("id") != item_id:
-            raise AppError("A selected OneDrive item is unavailable.", code="onedrive_item_unavailable", status_code=404)
-        if "folder" in info:
-            folder_count += 1
-            if len(payload.item_ids) == 1 and item_id == payload.item_ids[0]:
-                imported_folder_id = _imported_folder(user.user_id, "onedrive", item_id, str(info.get("name") or "Untitled folder"))
-            if folder_count > 100:
-                raise AppError("Choose at most 100 folders at a time.", code="onedrive_selection_too_large", status_code=413)
-            token = None
-            page_count = 0
-            while True:
-                children, token = _onedrive_children(headers, item_id, token)
-                pending.extend(child["id"] for child in children)
-                page_count += 1
-                if len(pending) + len(seen) > 150 or page_count > 100:
-                    raise AppError("This folder has too many items. Choose a smaller folder.", code="onedrive_selection_too_large", status_code=413)
-                if not token:
-                    break
-        elif "file" in info:
-            files.append(info)
-            if len(files) > 50:
-                raise AppError("Choose at most 50 files at a time.", code="onedrive_selection_too_large", status_code=413)
-        else:
-            raise AppError("A selected item cannot be imported.", code="onedrive_unsupported_item", status_code=415)
-    imported = skipped = 0
-    failed = []
-    for info in files:
-        item_id = info["id"]
-        try:
-            if isinstance(info.get("size"), int) and info["size"] > MAX_UPLOAD_BYTES:
-                raise AppError("File exceeds the 25 MB limit.", code="file_too_large", status_code=413)
-            with get_connection() as conn, conn.cursor() as cur:
-                cur.execute("SELECT id FROM saved_items WHERE user_id=%s AND metadata->>'onedrive_file_id'=%s LIMIT 1", (user.user_id, item_id))
-                existing = cur.fetchone()
-                if existing:
-                    if imported_folder_id: _attach_imported_item(user.user_id, imported_folder_id, str(existing["id"]))
-                    skipped += 1
-                    continue
-            data = bytearray()
-            with httpx.stream("GET", _onedrive_base() + "items/" + _onedrive_id(item_id) + "/content", headers=headers, timeout=60, trust_env=False, follow_redirects=False) as response:
-                if response.status_code in (301, 302, 303, 307, 308):
-                    parsed = urlparse(response.headers.get("location", ""))
-                    host = parsed.hostname or ""
-                    if parsed.scheme != "https" or parsed.username or parsed.password or parsed.port not in (None, 443) or not any(host.endswith("." + suffix) for suffix in ("1drv.com", "sharepoint.com", "onedrive.com")):
-                        raise AppError("OneDrive returned an unsafe download location.", code="onedrive_invalid_download", status_code=502)
-                    with httpx.stream("GET", response.headers["location"], timeout=60, trust_env=False, follow_redirects=False) as download:
-                        download.raise_for_status()
-                        for chunk in download.iter_bytes():
-                            data.extend(chunk)
-                            if len(data) > MAX_UPLOAD_BYTES:
-                                raise AppError("File exceeds the 25 MB limit.", code="file_too_large", status_code=413)
-                else:
-                    response.raise_for_status()
-                    for chunk in response.iter_bytes():
-                        data.extend(chunk)
-                        if len(data) > MAX_UPLOAD_BYTES:
-                            raise AppError("File exceeds the 25 MB limit.", code="file_too_large", status_code=413)
-            name = str(info.get("name") or "Untitled").replace("/", "_").replace("\\", "_")[:240]
-            saved = store_file(user.user_id, name, bytes(data), extra_metadata={"onedrive_file_id": item_id, "source_provider": "onedrive"})
-            if imported_folder_id: _attach_imported_item(user.user_id, imported_folder_id, saved["item_id"])
-            imported += 1
-        except AppError as exc:
-            failed.append({"id": item_id, "reason": exc.message})
-        except (httpx.HTTPError, ValueError):
-            failed.append({"id": item_id, "reason": "OneDrive could not provide this file."})
-    return {"imported": imported, "skipped": skipped, "failed": failed}
 
 
 def _drive_headers(user_id: str) -> dict[str, str]:
@@ -312,6 +157,9 @@ def expand_drive_folders(payload: ExpandDriveFolders, user: AuthenticatedUser = 
     seen: set[str] = set()
     files: dict[str, dict] = {}
     while pending:
+        check = import_cancel_check.get()
+        if check:
+            check()
         folder_id = pending.pop()
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", folder_id):
             raise AppError("Invalid folder ID.", code="invalid_folder_id", status_code=400)
@@ -325,6 +173,8 @@ def expand_drive_folders(payload: ExpandDriveFolders, user: AuthenticatedUser = 
             raise AppError("The selected folder is unavailable.", code="drive_folder_unavailable", status_code=404)
         page_token = None
         while True:
+            if check:
+                check()
             params = {"pageSize": "100", "fields": "nextPageToken,files(id,name,mimeType)", "q": f"'{folder_id}' in parents and trashed = false", "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"}
             if page_token:
                 params["pageToken"] = page_token
@@ -336,8 +186,8 @@ def expand_drive_folders(payload: ExpandDriveFolders, user: AuthenticatedUser = 
                     pending.append(item["id"])
                 else:
                     files[item["id"]] = {"id": item["id"], "name": item.get("name") or "Untitled"}
-                    if len(files) > 50:
-                        raise AppError("This selection has more than 50 accessible files. Choose a smaller folder.", code="too_many_files", status_code=413)
+                    if len(files) > 2000:
+                        raise AppError("This folder contains more than 2,000 accessible files. Choose a smaller folder.", code="too_many_files", status_code=413)
             page_token = page.get("nextPageToken")
             if not page_token:
                 break
