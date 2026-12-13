@@ -105,7 +105,7 @@ Object-storage pointers for uploaded/captured binaries.
 
 ### Space-level extractions
 
-Migration `018_space_extractions` adds reusable `item_extractions`, extraction jobs, item links, and AnyAPI cost records. `019_space_item_extractions` stores Space-specific status/progress references. Migration `023_document_extractions` enables file-backed jobs with a nullable `source_url`, page progress, duration, and the `document` extraction type. Migration `024_document_extraction_search` indexes the shared JSONB content for full-text search. Migration `025_backfill_space_documents` queues uploaded files already present in Spaces.
+Migration `018_space_extractions` adds reusable `item_extractions`, extraction jobs, item links, and AnyAPI cost records. `019_space_item_extractions` stores Space-specific status/progress references. Migration `025_document_extractions` enables file-backed jobs with a nullable `source_url`, page progress, duration, and the `document` extraction type. Migration `026_document_extraction_search` indexes the shared JSONB content for full-text search. Migration `027_backfill_space_documents` queues uploaded files already present in Spaces.
 
 - `item_extractions` is the canonical extraction/job state for each saved item.
 - `document_extraction_results` stores one normalized JSONB document per extraction, shared by every Space containing that item. Original binaries remain in `uploaded_assets` / Neon Object Storage.

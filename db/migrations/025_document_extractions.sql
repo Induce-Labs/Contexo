@@ -22,5 +22,5 @@ CREATE TABLE IF NOT EXISTS document_extraction_results (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-INSERT INTO schema_migrations(version) VALUES ('023_document_extractions') ON CONFLICT(version) DO NOTHING;
+INSERT INTO schema_migrations(version) VALUES ('025_document_extractions') ON CONFLICT(version) DO NOTHING;
 COMMIT;

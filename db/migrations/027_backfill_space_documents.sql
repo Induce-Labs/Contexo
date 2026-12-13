@@ -36,5 +36,5 @@ JOIN item_extractions e ON e.user_id=i.user_id AND e.source_key='file:'||i.id::t
 WHERE i.source_url IS NULL
 ON CONFLICT(space_id,item_id) DO NOTHING;
 
-INSERT INTO schema_migrations(version) VALUES ('025_backfill_space_documents') ON CONFLICT(version) DO NOTHING;
+INSERT INTO schema_migrations(version) VALUES ('027_backfill_space_documents') ON CONFLICT(version) DO NOTHING;
 COMMIT;
