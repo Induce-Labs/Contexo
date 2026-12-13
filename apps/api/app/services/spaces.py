@@ -68,15 +68,21 @@ def list_items(conn: psycopg.Connection, space_id: UUID, user_id: str, *, limit:
     clauses = ["si.space_id=%s", "i.user_id=%s"]
     params: list[Any] = [space_id,user_id]
     if q:
-        clauses.append("i.search_vector @@ websearch_to_tsquery('english', %s)"); params.append(q)
+        clauses.append("(i.search_vector @@ websearch_to_tsquery('english', %s) OR to_tsvector('english', coalesce(e.extracted_text,'')) @@ websearch_to_tsquery('english', %s) OR to_tsvector('english', d.data::text) @@ websearch_to_tsquery('english', %s))"); params.extend([q,q,q])
     if content_type:
         clauses.append("i.content_type=%s"); params.append(content_type)
     if source_section:
         clauses.append("i.source_section=%s"); params.append(source_section)
     params.extend([limit, offset])
     with conn.cursor() as cur:
-        cur.execute(f"""SELECT i.id,i.category_id,i.content_type,i.title,i.source_url,i.source_domain,i.source_section,i.extracted_text,i.created_at,i.updated_at,si.added_at
-                       FROM space_items si JOIN saved_items i ON i.id=si.item_id WHERE {' AND '.join(clauses)} ORDER BY {order}, i.id LIMIT %s OFFSET %s""", tuple(params))
+        cur.execute(f"""SELECT i.id,i.category_id,i.content_type,i.title,i.source_url,i.source_domain,i.source_section,
+                              coalesce(sx.extracted_text,e.extracted_text,i.extracted_text) AS extracted_text,
+                              i.created_at,i.updated_at,si.added_at
+                       FROM space_items si JOIN saved_items i ON i.id=si.item_id
+                       LEFT JOIN space_item_extractions sx ON sx.space_id=si.space_id AND sx.item_id=si.item_id
+                       LEFT JOIN item_extractions e ON e.id=sx.extraction_id
+                       LEFT JOIN document_extraction_results d ON d.extraction_id=e.id
+                       WHERE {' AND '.join(clauses)} ORDER BY {order}, i.id LIMIT %s OFFSET %s""", tuple(params))
         return list(cur.fetchall())
 
 
@@ -90,8 +96,10 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
             raise AppError("One or more items were not found", code="item_not_found", status_code=404)
         cur.execute("INSERT INTO space_items(space_id,item_id) SELECT %s, unnest(%s::uuid[]) ON CONFLICT DO NOTHING", (space_id,item_ids))
         cur.execute("""INSERT INTO item_extractions(user_id,source_key,source_url,extraction_type)
-                       SELECT i.user_id, lower(trim(trailing '/' from i.source_url)), i.source_url,
-                         CASE WHEN i.source_url ~* '^https?://(www\\.)?instagram\\.com/(p|reel|reels|tv)/'
+                       SELECT i.user_id, CASE WHEN i.content_type='image' THEN 'image:'||i.id::text ELSE lower(trim(trailing '/' from i.source_url)) END,
+                         CASE WHEN i.content_type='image' AND i.extracted_text ~* '^https?://' THEN i.extracted_text ELSE i.source_url END,
+                         CASE WHEN i.content_type='image' THEN 'image'
+                              WHEN i.source_url ~* '^https?://(www\\.)?instagram\\.com/(p|reel|reels|tv)/'
                                     OR i.source_url ~* '^https?://(www\\.)?linkedin\\.com/posts/'
                                     OR i.source_url ~* '^https?://(www\\.)?(twitter\\.com|x\\.com)/[^/]+/status/' THEN 'social_post'
                               WHEN i.source_url ~* '^https?://(www\\.)?instagram\\.com/'
@@ -100,20 +108,39 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
                               ELSE 'webpage' END
                        FROM saved_items i WHERE i.user_id=%s AND i.id=ANY(%s::uuid[]) AND i.source_url IS NOT NULL
                        ON CONFLICT(user_id,source_key,extraction_type) DO NOTHING""", (user_id,item_ids))
+        # Uploaded assets are extracted only after they enter a Space. The stable
+        # item key shares one parsed result if the item is added to more Spaces.
+        cur.execute("""INSERT INTO item_extractions(user_id,source_key,source_url,extraction_type)
+                       SELECT i.user_id,'file:'||i.id::text,NULL,'document'
+                       FROM saved_items i JOIN uploaded_assets a ON a.item_id=i.id AND a.user_id=i.user_id
+                       WHERE i.user_id=%s AND i.id=ANY(%s::uuid[]) AND i.source_url IS NULL
+                       ON CONFLICT(user_id,source_key,extraction_type) DO NOTHING""", (user_id,item_ids))
         cur.execute("""INSERT INTO item_extraction_items(extraction_id,item_id)
                        SELECT e.id,i.id FROM saved_items i JOIN item_extractions e ON e.user_id=i.user_id
-                       AND e.source_key=lower(trim(trailing '/' from i.source_url))
+                       AND e.source_key=CASE WHEN i.content_type='image' THEN 'image:'||i.id::text ELSE lower(trim(trailing '/' from i.source_url)) END
                        WHERE i.user_id=%s AND i.id=ANY(%s::uuid[]) AND i.source_url IS NOT NULL
+                       ON CONFLICT DO NOTHING""", (user_id,item_ids))
+        cur.execute("""INSERT INTO item_extraction_items(extraction_id,item_id)
+                       SELECT e.id,i.id FROM saved_items i JOIN item_extractions e ON e.user_id=i.user_id
+                       AND e.source_key='file:'||i.id::text AND e.extraction_type='document'
+                       JOIN uploaded_assets a ON a.item_id=i.id AND a.user_id=i.user_id
+                       WHERE i.user_id=%s AND i.id=ANY(%s::uuid[]) AND i.source_url IS NULL
                        ON CONFLICT DO NOTHING""", (user_id,item_ids))
         cur.execute("""INSERT INTO item_extraction_jobs(extraction_id)
                        SELECT e.id FROM item_extractions e JOIN item_extraction_items x ON x.extraction_id=e.id
                        WHERE x.item_id=ANY(%s::uuid[]) AND e.status IN ('pending','failed')
                        AND NOT EXISTS(SELECT 1 FROM item_extraction_jobs j WHERE j.extraction_id=e.id AND j.status IN ('pending','running'))
                        ON CONFLICT DO NOTHING""", (item_ids,))
-        cur.execute("""INSERT INTO space_item_extractions(space_id,item_id,extraction_id,status,data,extracted_text,last_error,extracted_at)
-                       SELECT %s,i.id,e.id,e.status,e.data,e.extracted_text,e.last_error,e.refreshed_at
+        cur.execute("""INSERT INTO space_item_extractions(space_id,item_id,extraction_id,status,data,extracted_text,last_error,extracted_at,stage,posts_total,posts_completed,reels_total,reels_completed,pages_total,pages_completed)
+                       SELECT %s,i.id,e.id,e.status,e.data,e.extracted_text,e.last_error,e.refreshed_at,e.stage,e.posts_total,e.posts_completed,e.reels_total,e.reels_completed,e.pages_total,e.pages_completed
                        FROM saved_items i JOIN item_extraction_items x ON x.item_id=i.id
                        JOIN item_extractions e ON e.id=x.extraction_id
+                       WHERE i.user_id=%s AND i.id=ANY(%s::uuid[])
+                       ON CONFLICT(space_id,item_id) DO NOTHING""", (space_id,user_id,item_ids))
+        cur.execute("""INSERT INTO space_item_extractions(space_id,item_id,extraction_id,status,data,extracted_text,last_error,extracted_at,stage,pages_total,pages_completed)
+                       SELECT %s,i.id,e.id,e.status,NULL,e.extracted_text,e.last_error,e.refreshed_at,e.stage,e.pages_total,e.pages_completed
+                       FROM saved_items i JOIN item_extractions e ON e.user_id=i.user_id
+                         AND e.source_key='file:'||i.id::text AND e.extraction_type='document'
                        WHERE i.user_id=%s AND i.id=ANY(%s::uuid[])
                        ON CONFLICT(space_id,item_id) DO NOTHING""", (space_id,user_id,item_ids))
 

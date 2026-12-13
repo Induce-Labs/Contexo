@@ -50,7 +50,7 @@ Apply migration:
 
 ```bash
 cd apps/api
-.\.venv\Scripts\python.exe scripts\apply_migration.py db/migrations/001_phase1_core_schema.sql
+.\.venv\Scripts\python.exe scripts\apply_migration.py db/migrations/001_phase1_core_schema.sql --unpooled
 ```
 
 ## Dependencies introduced
@@ -67,7 +67,7 @@ cd apps/api
 
 ## Known limitations
 
-- Neon MCP tools are not available in this Cursor agent session yet (CLI used instead). Re-enable/authorize Neon MCP in Cursor if you want IDE MCP inspect tools.
+- Direct Postgres host resolution can fail on restricted local networks; the Neon management API may still be available for branch-scoped operations.
 - Schema is on `development` only; `production` not migrated in this step
 - Authorization / cross-user tests are not part of this section
 
@@ -75,4 +75,4 @@ cd apps/api
 
 - Promote migration to `production` after review
 - Optional RLS with a restricted role
-- Neon MCP verify in Cursor after reload/auth
+- Verify migrations with Neon MCP when local direct Postgres DNS is unavailable

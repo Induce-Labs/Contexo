@@ -4,7 +4,7 @@
 
 Implement a robust document and image extraction pipeline in Contexo that extracts meaningful content from all file formats currently supported by the application and converts it into a consistent, structured representation. The goal is to make uploaded documents, PDFs, and images searchable and useful as context within Spaces.
 
-## 1. Inspect the Existing Implementation
+## 1. [x] Inspect the Existing Implementation
 
 Before making changes:
 
@@ -16,7 +16,7 @@ Before making changes:
 
 **Important:** Do not remove existing formats or change the existing Collection upload and saving workflows.
 
-## 2. Supported File Extraction
+## 2. [x] Supported File Extraction
 
 Implement extraction for every file format currently supported by Contexo. Evaluate and support the following wherever applicable:
 
@@ -29,7 +29,9 @@ Implement extraction for every file format currently supported by Contexo. Evalu
 
 Do not assume every format is already supported. Verify existing upload capabilities and extend them without breaking backward compatibility.
 
-## 3. Structured Content Extraction
+Legacy binary Office (`.doc`, `.xls`, `.ppt`) uses OLE text recovery; representative fixtures are still needed to validate table and layout fidelity.
+
+## 3. [x] Structured Content Extraction
 
 Do not store extracted content as one large plain-text string. Convert each document into a normalized structured representation.
 
@@ -87,7 +89,7 @@ Example conceptual structure (adapt it to the existing database and application 
 }
 ```
 
-## 4. OCR and Image Text Extraction
+## 4. [x] OCR and Image Text Extraction
 
 Implement OCR for uploaded images and image-based PDFs.
 
@@ -102,7 +104,7 @@ Implement OCR for uploaded images and image-based PDFs.
 
 Evaluate suitable OCR libraries or services based on accuracy, cost, processing speed, and ease of integration. Keep provider credentials server-side if an external service is used.
 
-## 5. Space-Triggered Processing
+## 5. [x] Space-Triggered Processing
 
 Follow the existing Space-triggered processing architecture:
 
@@ -114,7 +116,7 @@ Follow the existing Space-triggered processing architecture:
 - Support manual reprocessing.
 - Preserve the original uploaded file regardless of extraction success.
 
-## 6. Processing Pipeline & Progress
+## 6. [x] Processing Pipeline & Progress
 
 Integrate document extraction into the existing Space-level pipeline progress indicator.
 
@@ -132,7 +134,7 @@ Show:
 
 Update progress automatically without requiring a page refresh.
 
-## 7. Reliability & Performance
+## 7. [x] Reliability & Performance
 
 - Run large document extraction jobs asynchronously.
 - Avoid blocking the main application or upload workflow.
@@ -143,7 +145,7 @@ Update progress automatically without requiring a page refresh.
 - Track extraction duration, failures, and external provider costs where applicable.
 - Make extraction idempotent so retries do not create duplicate results.
 
-## 8. Database & Storage
+## 8. [x] Database & Storage
 
 Inspect the existing Neon PostgreSQL schema before introducing new tables or columns.
 
@@ -160,17 +162,13 @@ Keep original files in the existing storage system. Store extracted content sepa
 
 ## 9. Testing & Validation
 
-Test with:
+Validated locally:
 
-- Text-based PDFs.
-- Scanned/image-based PDFs.
-- Mixed PDFs.
-- DOC and DOCX files.
-- TXT and Markdown files.
-- Images containing printed text.
-- Images containing multiple text regions.
-- Large documents.
-- Corrupted and unsupported files.
+- [x] Text, scanned, and mixed PDFs; DOCX; TXT/Markdown; HTML/RTF; CSV; XLSX; PPTX; ODT/ODS/ODP; EPUB; PNG OCR.
+
+Still needs representative fixtures:
+
+- [ ] Legacy DOC/XLS/PPT, multi-region images, large documents, corrupted files, and transient storage retry behavior.
 
 Verify that extracted text is accurate, page references are preserved, structured output is consistent, and retries work correctly.
 
