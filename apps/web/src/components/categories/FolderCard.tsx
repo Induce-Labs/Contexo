@@ -31,6 +31,7 @@ export function FolderCard({
   source,
   peek = [],
   note,
+  showSticker = true,
 }: {
   tone: FolderTone;
   name: string;
@@ -41,6 +42,8 @@ export function FolderCard({
   peek?: string[];
   /** Short description shown on the frosted front, up to two lines. */
   note?: string;
+  /** Hide the decorative sticker when its label would be misleading. */
+  showSticker?: boolean;
 }) {
   return (
     <span className="cx-folder" style={{ "--c": `var(--fmt-${tone})` } as React.CSSProperties}>
@@ -52,7 +55,7 @@ export function FolderCard({
           <i />
         </span>
       ))}
-      <span className="cx-sticker" aria-hidden>{STICKERS[tone]}</span>
+      {showSticker ? <span className="cx-sticker" aria-hidden>{STICKERS[tone]}</span> : null}
       <span className="cx-folder-front">
         <span className="truncate font-display text-[15px] font-bold">{name}</span>
         {note ? <span className="line-clamp-2 text-[11px] leading-snug text-foreground/80">{note}</span> : null}

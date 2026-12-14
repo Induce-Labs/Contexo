@@ -5,6 +5,7 @@ import csv
 import html
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -13,13 +14,40 @@ import unicodedata
 import zipfile
 from datetime import datetime, timezone
 from html.parser import HTMLParser
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Callable
 from xml.etree import ElementTree as ET
 
 from app.services.upload_formats import detect_upload_format
 
 Progress = Callable[..., None]
+
+
+def _tesseract_executable() -> str | None:
+    """Locate Tesseract even when the API process inherited a stale Windows PATH."""
+    configured = os.environ.get("TESSERACT_CMD", "").strip().strip('"')
+    if configured:
+        if Path(configured).is_file():
+            return configured
+        resolved = shutil.which(configured)
+        if resolved:
+            return resolved
+
+    resolved = shutil.which("tesseract")
+    if resolved:
+        return resolved
+
+    if os.name == "nt":
+        roots = {
+            os.environ.get("ProgramFiles", r"C:\Program Files"),
+            os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+            os.environ.get("ProgramW6432", r"C:\Program Files"),
+        }
+        for root in roots:
+            candidate = Path(root) / "Tesseract-OCR" / "tesseract.exe"
+            if candidate.is_file():
+                return str(candidate)
+    return None
 
 
 class ExtractionError(ValueError):
@@ -308,9 +336,9 @@ def _legacy_ole(raw: bytes, filename: str, mime: str) -> tuple[list[dict], dict]
 
 
 def _ocr(raw: bytes, mime: str, filename: str, progress: Progress) -> tuple[list[dict], dict]:
-    tesseract = shutil.which("tesseract")
+    tesseract = _tesseract_executable()
     if not tesseract:
-        raise ExtractionError("OCR is unavailable because Tesseract is not installed.")
+        raise ExtractionError("OCR is unavailable: Tesseract was not found. Install it or set TESSERACT_CMD, then restart the API.")
     ext = PurePosixPath(filename).suffix.lower() or ".bin"
     with tempfile.TemporaryDirectory(prefix="contexo-ocr-") as tmp:
         source = f"{tmp}/source{ext}"
@@ -337,7 +365,7 @@ def _ocr(raw: bytes, mime: str, filename: str, progress: Progress) -> tuple[list
 
 def _ocr_pdf_pages(raw: bytes, filename: str, page_numbers: list[int], total: int, native_pages: int, progress: Progress) -> tuple[list[dict], dict]:
     """Render only scanned pages so native PDF text is never OCRed twice."""
-    tesseract, renderer = shutil.which("tesseract"), shutil.which("pdftoppm")
+    tesseract, renderer = _tesseract_executable(), shutil.which("pdftoppm")
     if not tesseract or not renderer:
         missing = "Tesseract" if not tesseract else "Poppler (pdftoppm)"
         raise ExtractionError(f"Scanned PDF OCR is unavailable because {missing} is not installed.")

@@ -73,9 +73,11 @@ async function CategoryDetailContent({
             <span className="font-medium text-foreground">{category.name}</span>
           </nav>
         </div>
-        <Suspense fallback={<div className="h-10 w-28 rounded-full bg-accent-soft" />}>
-          <CategoryViewToggle />
-        </Suspense>
+        {category.id !== "pdfs" ? (
+          <Suspense fallback={<div className="h-10 w-28 rounded-full bg-accent-soft" />}>
+            <CategoryViewToggle />
+          </Suspense>
+        ) : null}
       </div>
 
       <CategoryWorkspace categoryId={category.id} categoryName={category.name} />

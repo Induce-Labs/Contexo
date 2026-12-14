@@ -108,7 +108,10 @@ export function LinkCard({
         <LinkLogo item={item} platform={platform} />
         <span className="grid min-w-0 gap-1">
           <span className="line-clamp-2 font-display text-[15px] font-bold leading-tight text-foreground">{title}</span>
-          <span className="truncate text-[11px] text-muted">{shortAddress(item)}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="inline-flex shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-bold text-muted-strong">{badge}</span>
+            <span className="truncate text-[11px] text-muted">{shortAddress(item)}</span>
+          </span>
           <span className="mt-1 flex items-center gap-2 pr-9">
             <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ink px-2.5 py-1 text-[11px] font-bold text-on-ink shadow-[0_6px_14px_-6px_var(--card-shadow)]">
               {action}
