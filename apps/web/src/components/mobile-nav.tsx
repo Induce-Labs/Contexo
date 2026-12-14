@@ -39,7 +39,7 @@ export function MobileNav() {
             aria-label="Close navigation"
             onClick={() => setOpen(false)}
           />
-          <div className="relative z-10 h-full overflow-hidden rounded-r-[24px] bg-sidebar shadow-lg">
+          <div className="relative z-10 h-full overflow-hidden rounded-r-[24px] bg-surface shadow-lg">
             <Sidebar />
             <button
               type="button"

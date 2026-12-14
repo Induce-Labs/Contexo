@@ -16,7 +16,7 @@ type SourcePageProps = {
 
 function SourcePageFallback() {
   return (
-    <div className="mx-auto w-full max-w-5xl">
+    <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center gap-3">
         <div className="h-10 w-20 animate-pulse rounded-full bg-accent-soft" />
         <div className="h-4 w-48 animate-pulse rounded bg-accent-soft" />
@@ -39,7 +39,7 @@ async function SourceFolderContent({ params }: SourcePageProps) {
   }
 
   return (
-    <div className="mx-auto w-full max-w-5xl">
+    <div className="w-full">
       <div className="mb-6 flex flex-wrap items-center gap-3">
         <Link
           href={`/categories/${categoryId}`}

@@ -8,7 +8,7 @@ import { SidebarNav, SidebarNavFallback } from "@/components/sidebar-nav";
 
 export function Sidebar() {
   return (
-    <aside className="flex h-full w-full flex-col bg-sidebar">
+    <aside className="flex h-full w-full flex-col">
       <div className="px-5 pb-8 pt-6">
         <Link href="/categories" className="flex items-center gap-2.5 text-foreground">
           <Image
@@ -19,7 +19,7 @@ export function Sidebar() {
             className="h-8 w-8 object-contain"
             priority
           />
-          <span className="text-[15px] font-semibold tracking-[0.04em]">CONTEXO</span>
+          <span className="text-[15px] font-extrabold tracking-[0.04em]">CONTEXO</span>
         </Link>
       </div>
       <Suspense fallback={<SidebarNavFallback />}>

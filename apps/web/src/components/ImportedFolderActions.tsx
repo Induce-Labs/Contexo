@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ItemActionsMenu } from "@/components/items/ItemActionsMenu";
+import { FOLDER_MENU_BOTTOM, ItemActionsMenu } from "@/components/items/ItemActionsMenu";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ChooseSpacesDialog } from "@/components/spaces/ChooseSpacesDialog";
 import { deleteImportedFolder } from "@/lib/api";
@@ -18,7 +18,7 @@ export function ImportedFolderActions({ folderId, name, onDeleted, onStatus }: {
     finally { setBusy(false); }
   }
   return <>
-    <ItemActionsMenu itemId={folderId} currentName={name} disabled={busy} showRename={false} onRemove={() => setConfirm(true)} onAddToSpace={() => setChooseSpace(true)} />
+    <ItemActionsMenu itemId={folderId} currentName={name} disabled={busy} showRename={false} bottom={FOLDER_MENU_BOTTOM} onRemove={() => setConfirm(true)} onAddToSpace={() => setChooseSpace(true)} />
     {chooseSpace && <ChooseSpacesDialog folderId={folderId} onClose={() => setChooseSpace(false)} onAdded={onStatus} />}
     <ConfirmDialog open={confirm} title="Delete this folder?" description={`“${name}” and everything imported into it will be deleted from Contexo. The original in Google Drive or Notion is not touched.`} busy={busy} onCancel={() => setConfirm(false)} onConfirm={() => void remove()} />
   </>;

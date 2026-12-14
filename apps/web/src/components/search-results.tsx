@@ -54,7 +54,7 @@ export function SearchResults() {
   }, [query]);
 
   return (
-    <div className="mx-auto w-full max-w-5xl">
+    <div className="w-full">
       <header className="mb-8">
         <h1 className="text-[40px] font-semibold leading-none tracking-tight text-foreground">
           Search

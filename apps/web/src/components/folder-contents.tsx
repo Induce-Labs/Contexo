@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
-import { ItemActionsMenu } from "@/components/items/ItemActionsMenu";
+import { ItemActionsMenu, menuBottomFor } from "@/components/items/ItemActionsMenu";
 import { ItemCardRouter } from "@/components/items/ItemCardRouter";
+import { ItemRow } from "@/components/items/ItemRow";
 import { imageDownloadUrl, filenameFromUrl } from "@/components/items/images/ImageCard";
 import { useLinkEnrichers } from "@/components/items/links/hooks/useLinkEnrichers";
 import { displayedItemTitle } from "@/components/items/links/link-preview";
@@ -367,15 +368,15 @@ export function FolderContents({
       ) : null}
 
       {!busy && items.length > 0 ? (
-        <div className={view === "grid" ? "mt-5 grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3" : "mt-5 flex flex-col gap-4"}>
+        <div className={view === "grid" ? "mt-5 cx-grid" : "mt-5 flex flex-col gap-2.5"}>
           {items.map((item) => (
             <div
               key={item.id}
               onContextMenu={(event) => { event.preventDefault(); setContextItem(item.id); }}
-              className={`relative min-w-0 rounded-xl ${selectedIds.has(item.id) ? "ring-2 ring-foreground" : ""}`}
+              className={`relative min-w-0 rounded-[26px] ${selectedIds.has(item.id) ? "ring-2 ring-ink ring-offset-2 ring-offset-background" : ""}`}
             >
               {contextItem === item.id && <ChooseSpacesDialog itemId={item.id} onClose={() => setContextItem(null)} onAdded={setStatus} />}
-              <ItemCardRouter
+              {view === "list" ? <ItemRow item={item} onOpen={(item) => void openItem(item)} /> : <ItemCardRouter
                 item={item}
                 onOpen={(item) => void openItem(item)}
                 enrichment={{
@@ -388,7 +389,7 @@ export function FolderContents({
                   markCoverBroken,
                   markProfileThumbBad,
                 }}
-              />
+              />}
               {choosing ? (
                 <label className="absolute left-2 top-2 z-20 inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-surface/95 px-2.5 py-1 text-xs font-medium text-foreground shadow-sm">
                   <input
@@ -411,6 +412,9 @@ export function FolderContents({
                 onRename={(title) => onRenameItem(item, title)}
                 onRemove={() => setPendingDelete({ kind: "item", item })}
                 onDownload={() => void onDownloadImage(item)}
+                inRow={view === "list"}
+                bottom={menuBottomFor(item.content_type)}
+                onMedia={item.content_type === "image" && view !== "list"}
                 onAddToSpace={() => setContextItem(item.id)}
               />
             </div>

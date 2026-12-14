@@ -3,19 +3,7 @@
 import type { ItemResponse } from "@/lib/api";
 
 import { ImageCard } from "./images/ImageCard";
-import { GenericLinkCard } from "./links/GenericLinkCard";
-import { InstagramProfileCard } from "./links/InstagramProfileCard";
-import { InstagramReelCard } from "./links/InstagramReelCard";
-import { LinkedInProfileCard } from "./links/LinkedInProfileCard";
-import {
-  instagramProfileHandleFromItem,
-  instagramReelTitle,
-  linkedInProfileFromItem,
-  xProfilePreview,
-  youtubePreview,
-} from "./links/link-preview";
-import { XCard } from "./links/XCard";
-import { YouTubeCard } from "./links/YouTubeCard";
+import { LinkCard } from "./links/LinkCard";
 import { PdfCard } from "./pdfs/PdfCard";
 import { TextCard } from "./texts/TextCard";
 
@@ -55,50 +43,6 @@ export function ItemCardRouter({
     return <PdfCard item={item} onOpen={onOpen} />;
   }
 
-  // Links (and unknown → treat as generic link)
-  if (instagramReelTitle(item)) {
-    return (
-      <InstagramReelCard
-        item={item}
-        onOpen={onOpen}
-        caption={enrichment.reelCaptions[item.id]}
-        enrichedCover={enrichment.reelCovers[item.id]}
-        coverBroken={Boolean(enrichment.brokenCovers[item.id])}
-        onCoverError={() => enrichment.markCoverBroken(item.id)}
-      />
-    );
-  }
-
-  if (instagramProfileHandleFromItem(item)) {
-    return (
-      <InstagramProfileCard
-        item={item}
-        onOpen={onOpen}
-        enrichedPhoto={enrichment.profilePhotos[item.id]}
-        onPhotoError={() => enrichment.markProfileThumbBad(item.id)}
-      />
-    );
-  }
-
-  if (linkedInProfileFromItem(item)) {
-    return (
-      <LinkedInProfileCard
-        item={item}
-        onOpen={onOpen}
-        enrichedPhoto={enrichment.linkedInPhotos[item.id]}
-      />
-    );
-  }
-
-  if (youtubePreview(item)) {
-    return <YouTubeCard item={item} onOpen={onOpen} />;
-  }
-
-  if (xProfilePreview(item)) {
-    return (
-      <XCard item={item} onOpen={onOpen} enrichedPhoto={enrichment.xAvatars[item.id]} />
-    );
-  }
-
-  return <GenericLinkCard item={item} onOpen={onOpen} />;
+  // Links (and unknown → treat as a link)
+  return <LinkCard item={item} onOpen={onOpen} reelCaption={enrichment.reelCaptions[item.id]} />;
 }

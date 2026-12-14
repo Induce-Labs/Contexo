@@ -3,14 +3,14 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { FolderGlyph } from "@/components/categories/FolderGlyph";
+import { FolderCard } from "@/components/categories/FolderCard";
 import {
   CATEGORY_VIEW_EVENT,
   readStoredView,
   type ViewMode,
 } from "@/components/category-view-toggle";
 import { PlusIcon } from "@/components/icons";
-import { ItemActionsMenu } from "@/components/items/ItemActionsMenu";
+import { FOLDER_MENU_BOTTOM, ItemActionsMenu } from "@/components/items/ItemActionsMenu";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
   createFolder,
@@ -212,7 +212,7 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
           <div
             className={
               view === "grid"
-                ? "mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+                ? "mt-5 cx-grid"
                 : "mt-5 flex flex-col gap-3"
             }
           >
@@ -225,20 +225,20 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
                 <div key={`${folder.kind}-${folder.id}`} className="relative">
                   <Link
                     href={href}
-                    className="block rounded-[20px] border border-border px-5 py-4 text-left transition-colors hover:border-foreground/20 hover:bg-accent-soft/40"
+                    className="block rounded-[24px] outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-4 focus-visible:ring-offset-background"
                   >
-                    <FolderGlyph tone={tone} />
-                    <p className="text-sm font-semibold text-foreground">{folder.name}</p>
-                    <p className="mt-1 text-xs text-muted">
-                      {folder.itemCount} {folder.itemCount === 1 ? "item" : "items"}
-                      {folder.kind === "source" ? " · system" : ""}
-                    </p>
+                    <FolderCard
+                      tone={tone}
+                      name={folder.name}
+                      meta={`${folder.itemCount} ${folder.itemCount === 1 ? "item" : "items"}${folder.kind === "source" ? " · system" : ""}`}
+                    />
                   </Link>
                   {folder.kind === "user" && folder.name.trim().toLowerCase() !== "general" ? (
                     <ItemActionsMenu
                       itemId={folder.id}
                       currentName={folder.name}
                       showRename={false}
+                      bottom={FOLDER_MENU_BOTTOM}
                       disabled={deletingFolderId === folder.id}
                       onRemove={() => requestDeleteFolder(folder)}
                     />

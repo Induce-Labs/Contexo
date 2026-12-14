@@ -27,6 +27,7 @@ export type CategoryDefinition = {
   id: CategoryId;
   name: string;
   description: string;
+  /** Short labels shown on the folder's peeking papers. */
   previewLabels: string[];
   tone: CategoryTone;
 };
@@ -35,45 +36,29 @@ export const CATEGORIES: CategoryDefinition[] = [
   {
     id: "links",
     name: "Links",
-    description: "What you can save",
-    previewLabels: [
-      "Web pages and articles",
-      "YouTube, LinkedIn, X, and Instagram links",
-      "Any bookmarkable URL from the extension",
-    ],
+    description: "Web pages and articles, plus YouTube, LinkedIn, X and Instagram links.",
+    previewLabels: ["Articles", "YouTube", "LinkedIn"],
     tone: "links",
   },
   {
     id: "images",
     name: "Images/Screenshots",
-    description: "What you can save",
-    previewLabels: [
-      "Right-click images from any webpage",
-      "Photos and UI screenshots",
-      "Instagram photo posts",
-    ],
+    description: "Images from any webpage, photos, UI screenshots and Instagram photo posts.",
+    previewLabels: ["Screenshots", "Photos", "Posts"],
     tone: "images",
   },
   {
     id: "texts",
     name: "Texts",
-    description: "What you can save",
-    previewLabels: [
-      "Highlighted selections from pages",
-      "Quotes and short notes",
-      "Tweet or post text via the extension",
-    ],
+    description: "Highlighted selections, quotes, short notes and post text from the extension.",
+    previewLabels: ["Quotes", "Notes", "Highlights"],
     tone: "texts",
   },
   {
     id: "pdfs",
     name: "Other formats",
-    description: "PDFs, documents, text files, spreadsheets, presentations, and other supported file formats.",
-    previewLabels: [
-      "PDFs and documents",
-      "Text files and spreadsheets",
-      "Presentations and other supported formats",
-    ],
+    description: "PDFs, Word docs, spreadsheets, slides and other files.",
+    previewLabels: ["PDF", "Docs", "Slides"],
     tone: "pdfs",
   },
 ];

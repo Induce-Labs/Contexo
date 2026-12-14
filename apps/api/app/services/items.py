@@ -90,8 +90,9 @@ def list_recent_items_for_user(
                   AND NOT EXISTS (SELECT 1 FROM imported_folder_items fi JOIN imported_folders f ON f.id = fi.folder_id WHERE fi.item_id = i.id AND f.user_id = i.user_id)
                   AND NOT EXISTS (SELECT 1 FROM notion_imported_pages np WHERE np.item_id = i.id AND np.parent_item_id IS NOT NULL)
                 UNION ALL
+                -- source_section carries the folder's provider (notion / google_drive) so cards can colour it.
                 SELECT f.id, f.user_id, 'imported-folders'::text, 'folder'::text, f.name, NULL::text,
-                       NULL::text, NULL::text, NULL::text, f.created_at, f.updated_at, f.updated_at
+                       NULL::text, f.provider, NULL::text, f.created_at, f.updated_at, f.updated_at
                 FROM imported_folders f WHERE f.user_id = %s
             ) recent
             ORDER BY activity_at DESC, created_at DESC
