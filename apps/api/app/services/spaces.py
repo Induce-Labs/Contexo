@@ -75,7 +75,7 @@ def list_items(conn: psycopg.Connection, space_id: UUID, user_id: str, *, limit:
         clauses.append("i.source_section=%s"); params.append(source_section)
     params.extend([limit, offset])
     with conn.cursor() as cur:
-        cur.execute(f"""SELECT i.id,i.category_id,i.content_type,i.title,i.source_url,i.source_domain,i.source_section,
+        cur.execute(f"""SELECT EXISTS (SELECT 1 FROM notion_imported_pages np WHERE np.item_id=i.id AND np.parent_item_id IS NOT NULL) AS notion_subpage,i.id,i.category_id,i.content_type,i.title,i.source_url,i.source_domain,i.source_section,
                               coalesce(sx.extracted_text,e.extracted_text,i.extracted_text) AS extracted_text,
                               i.created_at,i.updated_at,si.added_at
                        FROM space_items si JOIN saved_items i ON i.id=si.item_id

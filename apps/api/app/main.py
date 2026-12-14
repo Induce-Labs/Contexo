@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
 from app.api.routes.import_jobs import start_worker, stop_worker
+from app.services.sync_suggestions import start_background_sync
 
 
 class RedactQueryStringFromAccessLogs:
@@ -42,6 +43,7 @@ def create_app() -> FastAPI:
             api_prefix=settings.api_prefix,
         )
         worker_stop = start_worker()
+        sync_stop = start_background_sync()
         worker = asyncio.create_task(_extraction_loop())
         try:
             yield
@@ -52,6 +54,7 @@ def create_app() -> FastAPI:
             except asyncio.CancelledError:
                 pass
             stop_worker(worker_stop)
+            sync_stop.set()
 
     async def _extraction_loop() -> None:
         from app.services.extraction_worker import run_once

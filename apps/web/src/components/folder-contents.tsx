@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { ItemActionsMenu, menuBottomFor } from "@/components/items/ItemActionsMenu";
 import { ItemCardRouter } from "@/components/items/ItemCardRouter";
@@ -21,6 +21,7 @@ import {
   type ItemResponse,
 } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
+import { useImportFinished } from "@/lib/use-import-finished";
 
 type PendingDelete =
   | { kind: "item"; item: ItemResponse }
@@ -103,14 +104,23 @@ export function FolderContents({
     markProfileThumbBad,
   } = useLinkEnrichers(items, onEnricherError);
 
+  // Reload quietly (no "Loading…", selection kept) when an import finishes, so new items appear right away.
+  const [importReload, setImportReload] = useState(0);
+  const quietReload = useRef(false);
+  useImportFinished(() => { quietReload.current = true; setImportReload((value) => value + 1); });
+
   useEffect(() => {
     let cancelled = false;
 
     async function load() {
-      setBusy(true);
-      setStatus("");
-      setChoosing(false);
-      setSelectedIds(new Set());
+      const quiet = quietReload.current;
+      quietReload.current = false;
+      if (!quiet) {
+        setBusy(true);
+        setStatus("");
+        setChoosing(false);
+        setSelectedIds(new Set());
+      }
       try {
         const accessToken = await getAccessJwt();
         if (mode === "folder") {
@@ -151,7 +161,7 @@ export function FolderContents({
     return () => {
       cancelled = true;
     };
-  }, [mode, categoryId, folderId, sourceId, initialName, refreshVersion]);
+  }, [mode, categoryId, folderId, sourceId, initialName, refreshVersion, importReload]);
 
   const selectedCount = items.filter((item) => selectedIds.has(item.id)).length;
   const allSelected = items.length > 0 && selectedCount === items.length;

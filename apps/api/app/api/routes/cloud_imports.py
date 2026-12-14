@@ -15,6 +15,7 @@ from app.core.db import get_connection
 from app.core.logging import get_logger
 from app.api.routes.uploads import store_file
 from app.services.upload_formats import MAX_UPLOAD_BYTES
+from app.services.sync_schema import sync_schema_ready
 from app.services import connections as connections_service, provider_oauth, provider_resources
 
 router = APIRouter(prefix="/connections", tags=["connections"])
@@ -55,11 +56,12 @@ def _imported_folder(user_id: str, provider: str, external_id: str, name: str) -
         return folder_id
 
 
-def _attach_imported_item(user_id: str, folder_id: str, item_id: str) -> None:
+def _attach_imported_item(user_id: str, folder_id: str, item_id: str, picked_individually: bool = False) -> None:
+    """Put an item in an imported folder. Picked-on-its-own files still show as single cards in Recents."""
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute("""INSERT INTO imported_folder_items(folder_id,item_id)
-                       SELECT f.id,i.id FROM imported_folders f JOIN saved_items i ON i.user_id=f.user_id
-                       WHERE f.id=%s AND i.id=%s AND f.user_id=%s ON CONFLICT DO NOTHING""", (folder_id, item_id, user_id))
+        cur.execute("""INSERT INTO imported_folder_items(folder_id,item_id,picked_individually)
+                       SELECT f.id,i.id,%s FROM imported_folders f JOIN saved_items i ON i.user_id=f.user_id
+                       WHERE f.id=%s AND i.id=%s AND f.user_id=%s ON CONFLICT DO NOTHING""", (picked_individually, folder_id, item_id, user_id))
         conn.commit()
 
 @router.get("/google-drive/status")
@@ -136,6 +138,8 @@ def list_drive_files(page_token: str | None = Query(default=None, max_length=409
 class ImportDriveFiles(BaseModel):
     file_ids: list[str] = Field(max_length=50)
     folder_id: str | None = Field(default=None, max_length=256)
+    # Files the user picked on their own (their folder was looked up), not a whole-folder import.
+    picked_individually: bool = False
 
 
 class ExpandDriveFolders(BaseModel):
@@ -175,7 +179,7 @@ def expand_drive_folders(payload: ExpandDriveFolders, user: AuthenticatedUser = 
         while True:
             if check:
                 check()
-            params = {"pageSize": "100", "fields": "nextPageToken,files(id,name,mimeType)", "q": f"'{folder_id}' in parents and trashed = false", "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"}
+            params = {"pageSize": "100", "fields": "nextPageToken,files(id,name,mimeType,size)", "q": f"'{folder_id}' in parents and trashed = false", "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"}
             if page_token:
                 params["pageToken"] = page_token
             page = _drive_json("files", headers, params)
@@ -185,13 +189,32 @@ def expand_drive_folders(payload: ExpandDriveFolders, user: AuthenticatedUser = 
                 if item.get("mimeType") == "application/vnd.google-apps.folder":
                     pending.append(item["id"])
                 else:
-                    files[item["id"]] = {"id": item["id"], "name": item.get("name") or "Untitled"}
+                    files[item["id"]] = {"id": item["id"], "name": item.get("name") or "Untitled", "mime_type": item.get("mimeType"), "size": int(item["size"]) if str(item.get("size") or "").isdigit() else None}
                     if len(files) > 2000:
                         raise AppError("This folder contains more than 2,000 accessible files. Choose a smaller folder.", code="too_many_files", status_code=413)
             page_token = page.get("nextPageToken")
             if not page_token:
                 break
     return {"items": list(files.values())}
+
+
+def drive_parent_folder(file_id: str, user: AuthenticatedUser) -> str | None:
+    """The Drive folder a picked file lives in, so it lands in that imported folder. None for files at the
+    top of My Drive / a shared drive, or when the folder can't be read (the file then stays standalone)."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", file_id):
+        return None
+    try:
+        headers = _drive_headers(user.user_id)
+        parents = _drive_json("files/" + file_id, headers, {"fields": "parents", "supportsAllDrives": "true"}).get("parents") or []
+        if not parents or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", str(parents[0])):
+            return None
+        folder = _drive_json("files/" + parents[0], headers, {"fields": "id,mimeType,parents", "supportsAllDrives": "true"})
+    except AppError:
+        return None
+    # Drive roots have no parents of their own; only real folders become imported folders.
+    if folder.get("mimeType") != "application/vnd.google-apps.folder" or not folder.get("parents"):
+        return None
+    return str(folder["id"])
 
 
 @router.post("/google-drive/import")
@@ -215,7 +238,7 @@ def import_drive_files(payload: ImportDriveFiles, user: AuthenticatedUser = Depe
                 cur.execute("SELECT id FROM saved_items WHERE user_id=%s AND metadata->>'google_drive_file_id'=%s LIMIT 1", (user.user_id,file_id))
                 existing = cur.fetchone()
                 if existing:
-                    if folder_id: _attach_imported_item(user.user_id, folder_id, str(existing["id"]))
+                    if folder_id: _attach_imported_item(user.user_id, folder_id, str(existing["id"]), payload.picked_individually)
                     return ("skipped", None)
             info = _drive_json("files/" + file_id, headers, {"fields":"id,name,mimeType,size", "supportsAllDrives":"true"})
             if info.get("id") != file_id:
@@ -242,7 +265,14 @@ def import_drive_files(payload: ImportDriveFiles, user: AuthenticatedUser = Depe
                     if len(data) > MAX_UPLOAD_BYTES:
                         raise AppError("File exceeds the 25 MB limit.", code="file_too_large", status_code=413)
             saved = store_file(user.user_id, name, bytes(data), extra_metadata={"google_drive_file_id":file_id, "source_provider":"google_drive"})
-            if folder_id: _attach_imported_item(user.user_id, folder_id, saved["item_id"])
+            if folder_id: _attach_imported_item(user.user_id, folder_id, saved["item_id"], payload.picked_individually)
+            try:  # Bookkeeping only: never fail an import that already succeeded.
+                with get_connection() as conn, conn.cursor() as cur:
+                    if sync_schema_ready(conn):
+                        cur.execute("UPDATE import_suggestions SET status='imported',updated_at=now() WHERE user_id=%s AND provider='google_drive' AND external_id=%s AND status='pending'", (user.user_id, file_id))
+                        conn.commit()
+            except Exception:
+                logger.warning("drive_suggestion_mark_failed", file_id=file_id)
             return ("imported", None)
         except AppError as exc:
             return ("failed", {"id":file_id,"reason":exc.message})

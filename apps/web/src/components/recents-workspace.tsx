@@ -17,6 +17,7 @@ import {
   type RecentItemResponse,
 } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
+import { useImportFinished } from "@/lib/use-import-finished";
 
 function formatActivity(value: string): string {
   const date = new Date(value);
@@ -30,6 +31,8 @@ export function RecentsWorkspace() {
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(true);
   const [contextItem, setContextItem] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  useImportFinished(() => setReloadKey((key) => key + 1));
 
   const onEnricherError = useCallback((message: string) => setStatus(message), []);
   const enrichers = useLinkEnrichers(items, onEnricherError);
@@ -55,7 +58,7 @@ export function RecentsWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   async function openItem(item: RecentItemResponse) {
     if (item.source_domain === "notion.so" && item.content_type === "text") { window.location.assign(`/recents/notion/${item.id}`); return; }

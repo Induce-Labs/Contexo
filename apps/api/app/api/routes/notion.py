@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 from uuid import UUID
 
 import httpx
+import psycopg
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
@@ -16,6 +17,7 @@ from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.db import get_connection
 from app.core.errors import AppError
 from app.services import connections as connections_service, notion_oauth
+from app.services.sync_schema import sync_schema_ready
 
 router = APIRouter(tags=["notion"])
 import_cancel_check: ContextVar = ContextVar("notion_import_cancel_check", default=None)
@@ -221,10 +223,13 @@ def _walk(headers: dict, roots: list[tuple[str, str | None, dict | None]], seen:
         if url and urlparse(url).scheme != "https":
             url = None
 
-        snapshot = {"id": page_id, "parent": parent, "title": _title(page), "url": url, "blocks": blocks, "properties": _properties(page)}
+        snapshot = {"id": page_id, "parent": parent, "title": _title(page), "url": url, "blocks": blocks, "properties": _properties(page),
+                    "version": page.get("last_edited_time") if isinstance(page.get("last_edited_time"), str) else None}
         source = page.get("parent") if isinstance(page.get("parent"), dict) else {}
         if parent is None and source.get("database_id"):
             snapshot["database_id"] = source["database_id"]
+        if parent is None and source.get("page_id"):
+            snapshot["parent_page_id"] = str(source["page_id"])
         return snapshot, children, warnings
 
     frontier = roots
@@ -268,7 +273,8 @@ def _block_text(blocks: list[dict]) -> str:
     return "\n".join(part for part in parts if part)
 
 
-def _save(user_id: str, snapshots: list[dict], warnings: list[str], database: dict | None = None, *, include_children: bool = True) -> int:
+def _save(user_id: str, snapshots: list[dict], warnings: list[str], database: dict | None = None, *, include_children: bool = True) -> tuple[int, int]:
+    """Save snapshots; returns (pages saved, of which already in Contexo and only refreshed)."""
     with get_connection() as conn, conn.cursor() as cur:
         # Overlapping parent/child selections write the same rows; transaction-scoped so it is safe behind a pooler.
         # New key: older session locks on "notion-import:" may still be leaked on pooler backends.
@@ -278,7 +284,9 @@ def _save(user_id: str, snapshots: list[dict], warnings: list[str], database: di
             cur.execute("""INSERT INTO imported_folders(user_id,provider,external_id,name) VALUES (%s,'notion',%s,%s)
                         ON CONFLICT(user_id,provider,external_id) DO UPDATE SET name=EXCLUDED.name,updated_at=now() RETURNING id""", (user_id, database["id"], database["title"]))
             folder_id = cur.fetchone()["id"]
-        cur.execute("SELECT notion_id,item_id FROM notion_imported_pages WHERE user_id=%s AND notion_id=ANY(%s::text[])", (user_id, [page["id"] for page in snapshots]))
+        # Parents too, so a page can be linked under a parent saved in an earlier import.
+        lookup = [page["id"] for page in snapshots] + [page["parent"] for page in snapshots if page.get("parent")]
+        cur.execute("SELECT notion_id,item_id FROM notion_imported_pages WHERE user_id=%s AND notion_id=ANY(%s::text[])", (user_id, lookup))
         existing = {row["notion_id"]: row["item_id"] for row in cur.fetchall()}
         # Batched statements: one pipelined round trip per statement instead of several per page.
         texts = {}
@@ -301,7 +309,17 @@ def _save(user_id: str, snapshots: list[dict], warnings: list[str], database: di
         cur.executemany("""INSERT INTO notion_imported_pages(item_id,user_id,notion_id,parent_item_id,blocks,properties,warning)
                         VALUES (%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s) ON CONFLICT(user_id,notion_id) DO UPDATE SET
                         parent_item_id=COALESCE(EXCLUDED.parent_item_id, notion_imported_pages.parent_item_id),blocks=EXCLUDED.blocks,properties=EXCLUDED.properties,warning=EXCLUDED.warning""",
-                        [(ids[page["id"]], user_id, page["id"], ids.get(page["parent"]), json.dumps(page["blocks"]), json.dumps(page["properties"]), note) for page in snapshots])
+                        [(ids[page["id"]], user_id, page["id"], ids.get(page["parent"]) or existing.get(page["parent"]), json.dumps(page["blocks"]), json.dumps(page["properties"]), note) for page in snapshots])
+        if sync_schema_ready(conn):
+            try:
+                with conn.transaction():  # savepoint: bookkeeping must never block the import
+                    # Remember Notion's edit marker so later edits can be offered as updates; clear any update now applied.
+                    cur.executemany("UPDATE notion_imported_pages SET source_version=%s WHERE user_id=%s AND notion_id=%s",
+                                    [(page.get("version"), user_id, page["id"]) for page in snapshots])
+                    cur.execute("""UPDATE import_suggestions SET status='imported',updated_at=now() WHERE user_id=%s AND provider='notion'
+                                   AND status='pending' AND external_id=ANY(%s::text[])""", (user_id, [page["id"] for page in snapshots]))
+            except psycopg.Error:
+                pass
         if folder_id:
             cur.executemany("INSERT INTO imported_folder_items(folder_id,item_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
                             [(folder_id, ids[page["id"]]) for page in snapshots if page["parent"] is None])
@@ -319,7 +337,7 @@ def _save(user_id: str, snapshots: list[dict], warnings: list[str], database: di
                         AND NOT (item_id=ANY(%s::uuid[]))""",
                         ("This page was unavailable during the latest refresh; the saved copy was kept.", user_id, folder_id, list(ids.values())))
         conn.commit()
-    return len(snapshots)
+    return len(snapshots), sum(1 for page in snapshots if page["id"] in existing)
 
 
 @router.get("/connections/notion/status")
@@ -350,6 +368,50 @@ def notion_connect(response: Response, popup: bool = False, user: AuthenticatedU
     return {"connect_link": link}
 
 
+def _is_imported(user_id: str, notion_id: str) -> bool:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM notion_imported_pages WHERE user_id=%s AND notion_id=%s", (user_id, notion_id))
+        return cur.fetchone() is not None
+
+
+def _place_under_parent(headers: dict, user_id: str, snapshots: list[dict]) -> None:
+    """Keep a single subpage in its place: link it under its parent page, first saving any
+    ancestors not yet in Contexo (each page only, not their other subpages)."""
+    if not snapshots or snapshots[0].get("parent"):
+        return
+    parent_id = snapshots[0].get("parent_page_id")
+    chain: list[dict] = []
+    for _ in range(10):
+        if not parent_id or _is_imported(user_id, parent_id):
+            break
+        try:
+            ancestor = _snapshot(headers, parent_id, None, set(), include_children=False)[0][0]
+        except AppError:
+            parent_id = None  # parent not shared with Contexo: the page stays standalone
+            break
+        chain.append(ancestor)
+        parent_id = ancestor.get("parent_page_id")
+    chain.reverse()  # top-down, so each parent is saved before its child
+    for index, page in enumerate(chain):
+        page["parent"] = chain[index - 1]["id"] if index else parent_id
+    if chain:
+        _save(user_id, chain, [], include_children=False)
+    snapshots[0]["parent"] = chain[-1]["id"] if chain else parent_id
+
+
+def _mark_imported(user_id: str, items: list[dict]) -> list[dict]:
+    """Flag pages/databases already in Contexo so the picker can show them as "In Contexo"."""
+    ids = [item["id"] for item in items]
+    if not ids:
+        return items
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute("""SELECT notion_id AS id FROM notion_imported_pages WHERE user_id=%s AND notion_id=ANY(%s::text[])
+                       UNION SELECT external_id FROM imported_folders WHERE user_id=%s AND provider='notion' AND external_id=ANY(%s::text[])""",
+                    (user_id, ids, user_id, ids))
+        imported = {row["id"] for row in cur.fetchall()}
+    return [{**item, "imported": item["id"] in imported} for item in items]
+
+
 @router.get("/connections/notion/items")
 def notion_items(query: str = Query(default="", max_length=200), cursor: str | None = Query(default=None, max_length=500), user: AuthenticatedUser = Depends(get_current_user)) -> dict:
     body = {"page_size": 100, "query": query}
@@ -369,7 +431,8 @@ def notion_items(query: str = Query(default="", max_length=200), cursor: str | N
             items.append({"id": item_id, "type": "database" if row["object"] in ("data_source", "database") else "page", "title": _title(row), "parent_id": _id(parent_id) if parent_id else None})
         except AppError:
             continue
-    return {"items": list({(i["type"], i["id"]): i for i in items}.values()), "next_cursor": result.get("next_cursor") if result.get("has_more") else None}
+    unique = list({(i["type"], i["id"]): i for i in items}.values())
+    return {"items": _mark_imported(user.user_id, unique), "next_cursor": result.get("next_cursor") if result.get("has_more") else None}
 
 
 def _database_rows(headers: dict, database_id: str) -> tuple[dict, list[dict]]:
@@ -384,6 +447,23 @@ def _database_rows(headers: dict, database_id: str) -> tuple[dict, list[dict]]:
     return db, [row for path in query_paths for row in _pages(headers, path, "POST") if row.get("object") == "page"]
 
 
+def child_pages(headers: dict, page_id: str) -> list[dict]:
+    """Subpages and child databases directly under a page. They can sit inside columns or toggles,
+    so those are searched too, but a subpage itself is never descended into."""
+    items: list[dict] = []
+    def scan(block_id: str, depth: int) -> None:
+        for block in _pages(headers, f"blocks/{_id(block_id)}/children"):
+            kind = block.get("type")
+            data = block.get(kind) if isinstance(block.get(kind), dict) else {}
+            if kind in ("child_page", "child_database"):
+                items.append({"id": _id(block["id"]), "type": "page" if kind == "child_page" else "database",
+                              "title": str(data.get("title") or "Untitled")[:500], "parent_id": page_id})
+            elif block.get("has_children") and depth < 3:
+                scan(block["id"], depth + 1)
+    scan(page_id, 0)
+    return items
+
+
 @router.get("/connections/notion/children")
 def notion_children(id: str = Query(max_length=64), type: str = Query(pattern="^(page|database)$"), user: AuthenticatedUser = Depends(get_current_user)) -> dict:
     """List what sits directly inside a page or database so single entries can be picked."""
@@ -393,19 +473,8 @@ def notion_children(id: str = Query(max_length=64), type: str = Query(pattern="^
         _, rows = _database_rows(headers, parent_id)
         items = [{"id": _id(row["id"]), "type": "page", "title": _title(row), "parent_id": parent_id} for row in rows]
     else:
-        items = []
-        def scan(block_id: str, depth: int) -> None:
-            # Subpages can sit inside columns or toggles; never descend into a subpage itself.
-            for block in _pages(headers, f"blocks/{_id(block_id)}/children"):
-                kind = block.get("type")
-                data = block.get(kind) if isinstance(block.get(kind), dict) else {}
-                if kind in ("child_page", "child_database"):
-                    items.append({"id": _id(block["id"]), "type": "page" if kind == "child_page" else "database",
-                                  "title": str(data.get("title") or "Untitled")[:500], "parent_id": parent_id})
-                elif block.get("has_children") and depth < 3:
-                    scan(block["id"], depth + 1)
-        scan(parent_id, 0)
-    return {"items": items}
+        items = child_pages(headers, parent_id)
+    return {"items": _mark_imported(user.user_id, items)}
 
 
 class Selection(BaseModel):
@@ -451,8 +520,10 @@ def notion_import(payload: ImportRequest, user: AuthenticatedUser = Depends(get_
                         if exc.code in ("notion_import_too_large",):
                             raise
                         database = None  # Database not shared with Contexo: keep the entry standalone.
-            count = _save(user.user_id, snapshots, warnings, database, include_children=selection.include_children)
-            results.append({"id": selection.id, "ok": True, "count": count, "warnings": list(dict.fromkeys(warnings))})
+                else:
+                    _place_under_parent(headers, user.user_id, snapshots)
+            count, refreshed = _save(user.user_id, snapshots, warnings, database, include_children=selection.include_children)
+            results.append({"id": selection.id, "ok": True, "count": count - refreshed, "refreshed": refreshed, "warnings": list(dict.fromkeys(warnings))})
         except AppError as exc:
             # A failed refresh must leave the snapshot intact, but make its state visible.
             try:
@@ -468,12 +539,25 @@ def notion_import(payload: ImportRequest, user: AuthenticatedUser = Depends(get_
 @router.get("/notion/pages/{item_id}")
 def notion_page(item_id: str, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute("""SELECT i.id,i.title,i.source_url,n.blocks,n.properties,n.warning FROM notion_imported_pages n
-                       JOIN saved_items i ON i.id=n.item_id WHERE n.item_id=%s AND n.user_id=%s AND i.user_id=%s""", (_id(item_id), user.user_id, user.user_id))
+        cur.execute("""SELECT i.id,i.title,i.source_url,n.blocks,n.properties,n.warning,p.id AS parent_id,p.title AS parent_title
+                       FROM notion_imported_pages n JOIN saved_items i ON i.id=n.item_id
+                       LEFT JOIN saved_items p ON p.id=n.parent_item_id AND p.user_id=n.user_id
+                       WHERE n.item_id=%s AND n.user_id=%s AND i.user_id=%s""", (_id(item_id), user.user_id, user.user_id))
         row = cur.fetchone()
         if not row:
             raise AppError("Notion page not found.", code="not_found", status_code=404)
-        cur.execute("""SELECT i.id,i.title,n.notion_id FROM notion_imported_pages n JOIN saved_items i ON i.id=n.item_id
+        cur.execute("""SELECT i.id,i.title,n.notion_id,left(i.extracted_text, 240) AS snippet,i.created_at FROM notion_imported_pages n JOIN saved_items i ON i.id=n.item_id
                        WHERE n.parent_item_id=%s AND n.user_id=%s AND i.user_id=%s ORDER BY i.title""", (row["id"], user.user_id, user.user_id))
-        children = [{"id": str(child["id"]), "title": child["title"], "notion_id": str(child["notion_id"])} for child in cur.fetchall()]
-        return {**row, "id": str(row["id"]), "children": children}
+        children = [{"id": str(child["id"]), "title": child["title"], "notion_id": str(child["notion_id"]), "snippet": child["snippet"] or "", "created_at": child["created_at"].isoformat()} for child in cur.fetchall()]
+        parent = {"id": str(row["parent_id"]), "title": row["parent_title"] or "Untitled"} if row["parent_id"] else None
+        # Full chain of parent pages, top-level first, for the breadcrumb (Texts > SHEEMA > RUQ).
+        cur.execute("""WITH RECURSIVE chain AS (
+                           SELECT n.parent_item_id AS id, 1 AS depth FROM notion_imported_pages n WHERE n.item_id=%s AND n.user_id=%s
+                           UNION ALL
+                           SELECT n.parent_item_id, c.depth + 1 FROM chain c JOIN notion_imported_pages n ON n.item_id=c.id AND n.user_id=%s
+                           WHERE c.depth < 20)
+                       SELECT i.id, i.title FROM chain c JOIN saved_items i ON i.id=c.id AND i.user_id=%s ORDER BY c.depth DESC""",
+                    (row["id"], user.user_id, user.user_id, user.user_id))
+        ancestors = [{"id": str(item["id"]), "title": item["title"] or "Untitled"} for item in cur.fetchall()]
+        page = {key: value for key, value in row.items() if key not in ("parent_id", "parent_title")}
+        return {**page, "id": str(row["id"]), "children": children, "parent": parent, "ancestors": ancestors}

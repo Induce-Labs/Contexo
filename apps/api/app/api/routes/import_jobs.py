@@ -32,23 +32,30 @@ class JobItem(BaseModel):
     type: str = Field(pattern='^(page|database|file|folder)$')
     name: str = Field(default='', max_length=500)
     include_children: bool = True
+    # Drive files only: the Drive folder they belong to, so they land in that imported folder.
+    folder_id: str | None = Field(default=None, max_length=256)
 
 class JobRequest(BaseModel):
     provider: str = Field(pattern='^(notion|google_drive)$')
     items: list[JobItem] = Field(min_length=1, max_length=50)
+
+def enqueue(user_id: str, provider: str, items: list[dict]) -> str:
+    """Queue an import job; the background worker picks it up."""
+    job_id = uuid4()
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute('INSERT INTO import_jobs(id,user_id,provider,payload,progress) VALUES (%s,%s,%s,%s,%s)',
+                    (job_id, user_id, provider, Jsonb(items),
+                     Jsonb({'label': ', '.join((item.get('name') or item['type']) for item in items)[:200], 'done': 0, 'total': len(items), 'imported': 0, 'skipped': 0, 'failed': []})))
+        conn.commit()
+    return str(job_id)
+
 
 @router.post('', status_code=202)
 def create_job(payload: JobRequest, user: AuthenticatedUser = Depends(get_current_user)):
     valid = {'page', 'database'} if payload.provider == 'notion' else {'file', 'folder'}
     if any(item.type not in valid for item in payload.items):
         raise AppError('Invalid item type for this provider.', code='invalid_import', status_code=400)
-    job_id = uuid4()
-    with get_connection() as conn, conn.cursor() as cur:
-        cur.execute('INSERT INTO import_jobs(id,user_id,provider,payload,progress) VALUES (%s,%s,%s,%s,%s)',
-                    (job_id, user.user_id, payload.provider, Jsonb([item.model_dump() for item in payload.items]),
-                     Jsonb({'label': ', '.join((item.name or item.type) for item in payload.items)[:200], 'done': 0, 'total': len(payload.items), 'imported': 0, 'skipped': 0, 'failed': []})))
-        conn.commit()
-    return {'id': str(job_id)}
+    return {'id': enqueue(user.user_id, payload.provider, [item.model_dump(exclude_none=True) for item in payload.items])}
 
 @router.get('')
 def list_jobs(user: AuthenticatedUser = Depends(get_current_user)):
@@ -106,6 +113,17 @@ def _run(job_id: str):
             return
         user = AuthenticatedUser(user_id=row['user_id'], email=None, name=None, claims={})
         pending = row['payload']
+        if row['provider'] == 'google_drive':
+            # Files picked on their own go into an imported folder named after their Drive folder.
+            for entry in pending:
+                if entry['type'] == 'file' and 'folder_id' not in entry:
+                    try:
+                        entry['folder_id'] = cloud_imports.drive_parent_folder(entry['id'], user)
+                    except Exception:
+                        entry['folder_id'] = None
+                    entry['picked'] = bool(entry['folder_id'])
+            pending.sort(key=lambda entry: (entry['type'] != 'folder', entry.get('folder_id') or ''))
+        selected = [dict(item) for item in pending]  # what the user picked, before folders expand into files
         progress = row['progress']
         check_cancel = _cancel_checker(job_id)
         while pending:
@@ -113,7 +131,7 @@ def _run(job_id: str):
             batch = [item]
             if row['provider'] == 'google_drive' and item['type'] == 'file':
                 for candidate in pending[1:4]:
-                    if candidate['type'] != 'file' or candidate.get('folder_id') != item.get('folder_id'):
+                    if candidate['type'] != 'file' or candidate.get('folder_id') != item.get('folder_id') or candidate.get('picked') != item.get('picked'):
                         break
                     batch.append(candidate)
             try:
@@ -140,6 +158,7 @@ def _run(job_id: str):
                     if not entry['ok']:
                         raise AppError(entry.get('error', 'Import failed.'), code='import_failed', status_code=502)
                     progress['imported'] += entry.get('count', 0)
+                    progress['skipped'] += entry.get('refreshed', 0)
                     progress.setdefault('warnings', []).extend(entry.get('warnings', []))
                     progress.pop('phase', None)
                 else:
@@ -161,7 +180,7 @@ def _run(job_id: str):
                             pending[1:1] = files
                             progress['total'] += len(files)
                         else:
-                            result = cloud_imports.import_drive_files(cloud_imports.ImportDriveFiles(file_ids=[entry['id'] for entry in batch], folder_id=item.get('folder_id')), user)
+                            result = cloud_imports.import_drive_files(cloud_imports.ImportDriveFiles(file_ids=[entry['id'] for entry in batch], folder_id=item.get('folder_id'), picked_individually=bool(item.get('picked'))), user)
                             progress['imported'] += result['imported']
                             progress['skipped'] += result['skipped']
                             progress['failed'].extend(result['failed'])
@@ -182,6 +201,11 @@ def _run(job_id: str):
         with get_connection() as conn, conn.cursor() as cur:
             cur.execute("UPDATE import_jobs SET status=CASE WHEN cancel_requested THEN 'cancelled' WHEN jsonb_array_length(progress->'failed') > 0 THEN 'completed_with_errors' ELSE 'completed' END,updated_at=now() WHERE id=%s", (job_id,))
             conn.commit()
+        try:  # sync starting point: what was skipped in this import is never suggested later
+            from app.services import sync_suggestions
+            sync_suggestions.baseline_after_import(row['user_id'], row['provider'], selected)
+        except Exception:
+            logger.warning('sync_baseline_after_import_failed', provider=row['provider'])
     except Exception:
         logger.exception('import_job_worker_failed', job_id=job_id)
     finally:

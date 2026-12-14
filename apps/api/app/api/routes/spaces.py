@@ -42,7 +42,7 @@ def delete_space(space_id: UUID, user: AuthenticatedUser = Depends(get_current_u
 @router.get("/{space_id}/items", response_model=ListItemsResponse)
 def list_items(space_id: UUID, user: AuthenticatedUser = Depends(get_current_user), limit: int = Query(50,ge=1,le=200), offset: int = Query(0,ge=0), q: str | None = None, content_type: str | None = None, source_section: str | None = None, sort: str = "added") -> ListItemsResponse:
     with get_connection() as conn: rows=service.list_items(conn,space_id,user.user_id,limit=limit,offset=offset,q=q,content_type=content_type,source_section=source_section,sort=sort)
-    return ListItemsResponse(items=[ItemResponse(id=str(r["id"]),category_id=r["category_id"],content_type=r["content_type"],title=r.get("title"),source_url=r.get("source_url"),source_domain=r.get("source_domain"),source_section=r.get("source_section"),extracted_text=r.get("extracted_text"),created_at=r["created_at"].isoformat(),updated_at=r["updated_at"].isoformat()) for r in rows])
+    return ListItemsResponse(items=[ItemResponse(id=str(r["id"]),category_id=r["category_id"],content_type=r["content_type"],title=r.get("title"),source_url=r.get("source_url"),source_domain=r.get("source_domain"),source_section=r.get("source_section"),extracted_text=r.get("extracted_text"),created_at=r["created_at"].isoformat(),updated_at=r["updated_at"].isoformat(),notion_subpage=bool(r.get("notion_subpage"))) for r in rows])
 
 @router.post("/{space_id}/items", status_code=204)
 def add_items(space_id: UUID,payload: AddSpaceItemsRequest,user: AuthenticatedUser=Depends(get_current_user)) -> Response:

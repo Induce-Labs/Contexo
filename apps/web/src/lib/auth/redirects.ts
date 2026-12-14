@@ -2,7 +2,7 @@
  * Helpers for post-auth redirects used by the web app and extension bridge.
  */
 
-const DEFAULT_POST_AUTH_PATH = "/categories";
+const DEFAULT_POST_AUTH_PATH = "/recents";
 
 /** Allow only same-origin relative paths (no protocol-relative or open redirects). */
 export function safeInternalPath(value: string | null | undefined): string {

@@ -13,6 +13,8 @@ export function TextCard({
 }) {
   const body = getTextBody(item);
   const isNotion = item.source_domain === "notion.so";
+  // Butter = a top-level Notion page (holds subpages); periwinkle = a subpage that lives inside another page.
+  const isSubpage = isNotion && Boolean(item.notion_subpage);
   const title = item.title?.trim() || (body ? body.split("\n")[0].slice(0, 80) : "Text");
   const created = new Date(item.created_at);
   return (
@@ -20,7 +22,7 @@ export function TextCard({
       <button
         type="button"
         onClick={() => onOpen(item)}
-        style={{ "--c": isNotion ? "var(--fmt-notion)" : "var(--fmt-texts)" } as React.CSSProperties}
+        style={{ "--c": isSubpage ? "var(--fmt-subpage)" : isNotion ? "var(--fmt-notion)" : "var(--fmt-texts)" } as React.CSSProperties}
         className="cx-glow relative flex h-full w-full flex-col gap-1.5 overflow-hidden rounded-[22px] border border-border bg-surface px-4 pb-3.5 pt-4 text-left shadow-[0_22px_40px_-30px_var(--card-shadow)] transition-transform duration-300 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none motion-reduce:hover:translate-y-0"
       >
         <span className="relative line-clamp-2 pr-8 font-display text-base font-bold leading-tight text-foreground">{title}</span>
@@ -29,7 +31,7 @@ export function TextCard({
         ) : null}
         <span className="relative mt-auto flex items-center pt-1.5 pr-10 text-[10px] font-extrabold uppercase tracking-[0.06em] text-muted">
           <span className="truncate">
-            {isNotion ? "Notion · " : ""}
+            {isSubpage ? "Notion subpage · " : isNotion ? "Notion · " : ""}
             {Number.isNaN(created.getTime()) ? "" : DATE.format(created)}
           </span>
         </span>

@@ -179,8 +179,8 @@ export default function ExtensionAuthPage() {
             {extensionId ? " and ready to save" : ""}.
           </p>
           <Link
-            href="/categories"
-            className="inline-flex rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white"
+            href="/recents"
+            className="inline-flex rounded-full bg-ink px-4 py-2.5 text-sm font-semibold text-on-ink transition hover:opacity-90"
           >
             Open dashboard
           </Link>
@@ -190,13 +190,13 @@ export default function ExtensionAuthPage() {
 
       {phase === "error" && error ? (
         <div className="mt-4 space-y-3">
-          <p className="text-sm text-red-700" role="alert">
+          <p className="text-sm text-[var(--danger)]" role="alert">
             {error}
           </p>
           {!silent ? (
             <button
               type="button"
-              className="rounded-md border border-border bg-surface px-3 py-2 text-sm font-semibold text-foreground"
+              className="rounded-full border border-border bg-surface px-4 py-2.5 text-sm font-semibold text-foreground transition hover:bg-accent-soft"
               onClick={() => window.location.reload()}
             >
               Try again

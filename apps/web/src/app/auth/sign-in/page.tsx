@@ -15,7 +15,7 @@ export default function SignInPage() {
   const [googleError, setGoogleError] = useState<string | null>(null);
   const [googlePending, setGooglePending] = useState(false);
   const [oauthErrorMessage, setOauthErrorMessage] = useState<string | null>(null);
-  const [nextPath, setNextPath] = useState("/categories");
+  const [nextPath, setNextPath] = useState("/recents");
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -80,7 +80,7 @@ export default function SignInPage() {
             required
             autoComplete="email"
             suppressHydrationWarning
-            className="rounded-md border border-border bg-surface px-3 py-2 text-foreground outline-none focus:border-accent"
+            className="rounded-xl border border-border bg-surface px-3 py-2.5 text-foreground outline-none transition focus:border-ink/40 focus:ring-2 focus:ring-accent"
           />
         </label>
         <label className="flex flex-col gap-1.5 text-sm">
@@ -91,12 +91,12 @@ export default function SignInPage() {
             required
             autoComplete="current-password"
             suppressHydrationWarning
-            className="rounded-md border border-border bg-surface px-3 py-2 text-foreground outline-none focus:border-accent"
+            className="rounded-xl border border-border bg-surface px-3 py-2.5 text-foreground outline-none transition focus:border-ink/40 focus:ring-2 focus:ring-accent"
           />
         </label>
 
         {(state?.error || oauthErrorMessage || googleError) && (
-          <p className="text-sm text-red-700" role="alert">
+          <p className="text-sm text-[var(--danger)]" role="alert">
             {state?.error || oauthErrorMessage || googleError}
           </p>
         )}
@@ -105,7 +105,7 @@ export default function SignInPage() {
           type="submit"
           disabled={isPending}
           suppressHydrationWarning
-          className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          className="rounded-full bg-ink px-4 py-2.5 text-sm font-semibold text-on-ink transition hover:opacity-90 disabled:opacity-60"
         >
           {isPending ? "Signing in…" : "Sign in"}
         </button>
@@ -116,7 +116,7 @@ export default function SignInPage() {
         onClick={onGoogleSignIn}
         disabled={googlePending}
         suppressHydrationWarning
-        className="mt-3 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm font-semibold text-foreground disabled:opacity-60"
+        className="mt-3 w-full rounded-full border border-border bg-surface px-4 py-2.5 text-sm font-semibold text-foreground transition hover:bg-accent-soft disabled:opacity-60"
       >
         {googlePending ? "Redirecting…" : "Continue with Google"}
       </button>
@@ -125,7 +125,7 @@ export default function SignInPage() {
         No account yet?{" "}
         <Link
           href={`/auth/sign-up?next=${encodeURIComponent(nextPath)}`}
-          className="font-medium text-accent hover:underline"
+          className="font-semibold text-foreground underline decoration-accent decoration-2 underline-offset-4 hover:decoration-ink"
         >
           Create one
         </Link>

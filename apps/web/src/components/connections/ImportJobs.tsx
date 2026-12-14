@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { IMPORT_FINISHED_EVENT } from "@/lib/use-import-finished";
 import { apiGet, apiPost } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
 
@@ -12,15 +13,21 @@ export function ImportJobs() {
   const [error, setError] = useState("");
   const [dismissed, setDismissed] = useState<string[]>([]);
   const [now, setNow] = useState(0);
+  const runningIds = useRef<Set<string> | null>(null);
   const refresh = useCallback(async () => {
     try {
       const result = await apiGet<{items: Job[]}>("/import-jobs", { accessToken: await getAccessJwt() });
+      // A job that was running last time and isn't now has finished: tell lists to show the new items.
+      const running = new Set(result.items.filter(job => job.status === "queued" || job.status === "running").map(job => job.id));
+      if (runningIds.current && [...runningIds.current].some(id => !running.has(id))) window.dispatchEvent(new Event(IMPORT_FINISHED_EVENT));
+      runningIds.current = running;
       setJobs(result.items); setNow(Date.now()); setError("");
     } catch { setError("Import status is temporarily unavailable."); }
   }, []);
   useEffect(() => {
     void Promise.resolve().then(refresh);
-    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 4000);
+    // Every 2 s while something is importing, so finished items appear quickly; every 8 s otherwise.
+    const timer = window.setInterval(() => { if (!document.hidden && (runningIds.current?.size || Date.now() % 8000 < 2000)) void refresh(); }, 2000);
     const update = () => { setOpen(true); void refresh(); };
     window.addEventListener("contexo-imports-changed", update);
     return () => { window.clearInterval(timer); window.removeEventListener("contexo-imports-changed", update); };

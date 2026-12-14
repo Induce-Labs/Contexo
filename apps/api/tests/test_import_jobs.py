@@ -70,3 +70,33 @@ def test_cancel_check_is_sticky_and_throttled(monkeypatch):
     with pytest.raises(import_jobs.ImportCancelled): check()  # sticky without another DB read
     assert len(calls) == 2
 
+
+
+
+def test_notion_job_counts_refreshed_pages_as_already_saved(monkeypatch):
+    from app.api.routes import notion
+    state = {'user_id': 'owner', 'status': 'queued', 'provider': 'notion', 'cancel_requested': False,
+             'payload': [{'id': 'page', 'type': 'page'}],
+             'progress': {'done': 0, 'total': 1, 'imported': 0, 'skipped': 0, 'failed': []}}
+    @contextmanager
+    def connection(): yield FakeConnection(state)
+    monkeypatch.setattr(import_jobs, 'get_connection', connection)
+    monkeypatch.setattr(notion, 'notion_import', lambda payload, user: {'results': [{'ok': True, 'count': 1, 'refreshed': 1, 'warnings': []}]})
+    import_jobs._run('job')
+    assert state['progress']['imported'] == 1 and state['progress']['skipped'] == 1
+
+
+def test_picked_drive_files_go_into_their_folder(monkeypatch):
+    state = {'user_id': 'owner', 'status': 'queued', 'provider': 'google_drive', 'cancel_requested': False,
+             'payload': [{'id': 'img1', 'type': 'file'}, {'id': 'loose', 'type': 'file'}],
+             'progress': {'done': 0, 'total': 2, 'imported': 0, 'skipped': 0, 'failed': []}}
+    @contextmanager
+    def connection(): yield FakeConnection(state)
+    monkeypatch.setattr(import_jobs, 'get_connection', connection)
+    monkeypatch.setattr(cloud_imports, 'drive_parent_folder', lambda file_id, user: 'folder1' if file_id == 'img1' else None)
+    seen = []
+    monkeypatch.setattr(cloud_imports, 'import_drive_files', lambda payload, user: seen.append((payload.file_ids, payload.folder_id)) or {'imported': 1, 'skipped': 0, 'failed': []})
+    from app.services import sync_suggestions
+    monkeypatch.setattr(sync_suggestions, 'baseline_after_import', lambda *a: None)
+    import_jobs._run('job')
+    assert sorted(seen, key=str) == sorted([(['img1'], 'folder1'), (['loose'], None)], key=str)

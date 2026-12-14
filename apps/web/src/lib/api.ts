@@ -161,6 +161,8 @@ export type ItemResponse = {
   updated_at: string;
   mime_type?: string | null;
   byte_size?: number | null;
+  /** A Notion page that lives inside another imported page. */
+  notion_subpage?: boolean;
 };
 
 export function fetchUploadFormats(accessToken: string): Promise<{ items: { id: string; count: number }[] }> { return apiGet("/upload-formats", { accessToken }); }
@@ -417,4 +419,24 @@ export function addFolderToSpace(accessToken: string, spaceId: string, folderId:
 }
 export function removeFolderFromSpace(accessToken: string, spaceId: string, folderId: string): Promise<void> {
   return apiDelete(`/spaces/${spaceId}/folders/${folderId}`, { accessToken });
+}
+
+/** Sync: new/updated files and pages found in imported Drive folders and Notion pages/databases. */
+export type SyncUpdateGroup = { provider: "notion" | "google_drive"; target: "folder" | "page"; id: string; name: string; new_count: number; updated_count: number };
+export type SyncSuggestion = { id: string; provider: "notion" | "google_drive"; change: "new" | "updated"; title: string; kind: "page" | "file" };
+export function fetchSyncUpdates(accessToken: string): Promise<{ items: SyncUpdateGroup[]; total: number }> {
+  return apiGet("/sync/updates", { accessToken });
+}
+export function checkSync(accessToken: string, scope: { folder_id?: string; item_id?: string } = {}): Promise<{ checked: boolean }> {
+  return apiPost("/sync/check", scope, { accessToken });
+}
+export function fetchSyncSuggestions(accessToken: string, scope: { folder_id?: string; item_id?: string }): Promise<{ pending: SyncSuggestion[]; in_contexo: string[] }> {
+  return apiGet(`/sync/suggestions?${new URLSearchParams(scope as Record<string, string>)}`, { accessToken });
+}
+export function applySyncSuggestions(accessToken: string, body: { import_ids: string[]; ignore_ids: string[] }): Promise<{ queued: number; ignored: number }> {
+  return apiPost("/sync/apply", body, { accessToken });
+}
+/** Href of the folder or Notion page an update group belongs to. */
+export function syncTargetHref(group: Pick<SyncUpdateGroup, "target" | "id">): string {
+  return group.target === "folder" ? `/categories/imported-folders/${group.id}?updates=1` : `/notion/${group.id}?updates=1`;
 }
