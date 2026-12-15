@@ -12,6 +12,8 @@ class ItemResponse(BaseModel):
     source_domain: str | None = None
     source_section: str | None = None
     extracted_text: str | None = None
+    extraction_provenance_status: str | None = None
+    extraction_provenance_warning: str | None = None
     created_at: str
     updated_at: str
     # A Notion page that lives inside another imported page (cards colour it differently).

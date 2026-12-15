@@ -32,6 +32,7 @@ def test_worker_saves_progress_for_drive_folder(monkeypatch):
     @contextmanager
     def connection(): yield FakeConnection(state)
     monkeypatch.setattr(import_jobs, 'get_connection', connection)
+    monkeypatch.setattr(import_jobs, 'get_worker_connection', connection)
     monkeypatch.setattr(cloud_imports, 'expand_drive_folders', lambda payload, user: {'items': [{'id': 'one'}, {'id': 'two'}]})
     seen = []
     def save(payload, user):
@@ -52,6 +53,7 @@ def test_cancelled_job_does_not_import(monkeypatch):
     @contextmanager
     def connection(): yield FakeConnection(state)
     monkeypatch.setattr(import_jobs, 'get_connection', connection)
+    monkeypatch.setattr(import_jobs, 'get_worker_connection', connection)
     monkeypatch.setattr(cloud_imports, 'import_drive_files', lambda *args: (_ for _ in ()).throw(AssertionError('cancelled job imported')))
     import_jobs._run('job')
     assert state['status'] == 'cancelled'
@@ -81,6 +83,7 @@ def test_notion_job_counts_refreshed_pages_as_already_saved(monkeypatch):
     @contextmanager
     def connection(): yield FakeConnection(state)
     monkeypatch.setattr(import_jobs, 'get_connection', connection)
+    monkeypatch.setattr(import_jobs, 'get_worker_connection', connection)
     monkeypatch.setattr(notion, 'notion_import', lambda payload, user: {'results': [{'ok': True, 'count': 1, 'refreshed': 1, 'warnings': []}]})
     import_jobs._run('job')
     assert state['progress']['imported'] == 1 and state['progress']['skipped'] == 1
@@ -93,6 +96,7 @@ def test_picked_drive_files_go_into_their_folder(monkeypatch):
     @contextmanager
     def connection(): yield FakeConnection(state)
     monkeypatch.setattr(import_jobs, 'get_connection', connection)
+    monkeypatch.setattr(import_jobs, 'get_worker_connection', connection)
     monkeypatch.setattr(cloud_imports, 'drive_parent_folder', lambda file_id, user: 'folder1' if file_id == 'img1' else None)
     seen = []
     monkeypatch.setattr(cloud_imports, 'import_drive_files', lambda payload, user: seen.append((payload.file_ids, payload.folder_id)) or {'imported': 1, 'skipped': 0, 'failed': []})

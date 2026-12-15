@@ -32,7 +32,7 @@ def test_bad_secret_and_resource_do_not_enqueue(monkeypatch):
     @contextmanager
     def database(): yield Connection()
     queued = []
-    monkeypatch.setattr(hooks, "get_connection", database)
+    monkeypatch.setattr(hooks, "get_worker_connection", database)
     monkeypatch.setattr(hooks.sync_queue, "enqueue", lambda conn, **kw: queued.append(kw))
     hooks._enqueue_matching("google_drive", [("channel", "wrong", "resource"), ("channel", "correct", "wrong")])
     assert not queued

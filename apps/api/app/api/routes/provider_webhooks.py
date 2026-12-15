@@ -9,7 +9,7 @@ import json
 from fastapi import APIRouter, Request, Response
 from starlette.concurrency import run_in_threadpool
 
-from app.core.db import get_connection
+from app.core.db import get_worker_connection
 from app.core.config import get_settings
 from app.core.provider_secrets import decrypt_provider_credentials, encrypt_provider_credentials
 from app.services import sync_queue
@@ -34,7 +34,7 @@ def _digest(value: str) -> str:
 
 
 def _enqueue_matching(provider: str, notices: list[tuple[str, str, str | None]]) -> None:
-    with get_connection() as conn:
+    with get_worker_connection() as conn:
         with conn.cursor() as cur:
             cur.execute("""SELECT r.id,r.subscription_id,r.subscription_secret_hash,r.subscription_resource_id,c.user_id
                            FROM provider_sync_roots r JOIN connected_accounts c ON c.id=r.connected_account_id
@@ -64,7 +64,7 @@ async def google_drive_notification(request: Request) -> Response:
 
 def _notion_secret(candidate: str | None = None) -> tuple[str | None, bool]:
     """Store the first bootstrapped verification token encrypted; never replace it."""
-    with get_connection() as conn, conn.cursor() as cur:
+    with get_worker_connection() as conn, conn.cursor() as cur:
         if candidate is not None:
             encrypted = encrypt_provider_credentials({"verification_token": candidate})
             cur.execute("INSERT INTO notion_webhook_secret(id,encrypted_payload) VALUES (true,%s) ON CONFLICT (id) DO NOTHING", (encrypted,))
@@ -80,7 +80,7 @@ def _notion_secret(candidate: str | None = None) -> tuple[str | None, bool]:
 
 
 def _enqueue_notion_workspaces(workspace_ids: list[str]) -> None:
-    with get_connection() as conn, conn.cursor() as cur:
+    with get_worker_connection() as conn, conn.cursor() as cur:
         cur.execute("""SELECT r.id,c.user_id FROM provider_sync_roots r
                        JOIN connected_accounts c ON c.id=r.connected_account_id
                        WHERE c.provider='notion' AND c.provider_account_id=ANY(%s::text[]) AND c.status='connected'

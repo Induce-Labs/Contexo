@@ -42,7 +42,15 @@ def delete_space(space_id: UUID, user: AuthenticatedUser = Depends(get_current_u
 @router.get("/{space_id}/items", response_model=ListItemsResponse)
 def list_items(space_id: UUID, user: AuthenticatedUser = Depends(get_current_user), limit: int = Query(50,ge=1,le=200), offset: int = Query(0,ge=0), q: str | None = None, content_type: str | None = None, source_section: str | None = None, sort: str = "added") -> ListItemsResponse:
     with get_connection() as conn: rows=service.list_items(conn,space_id,user.user_id,limit=limit,offset=offset,q=q,content_type=content_type,source_section=source_section,sort=sort)
-    return ListItemsResponse(items=[ItemResponse(id=str(r["id"]),category_id=r["category_id"],content_type=r["content_type"],title=r.get("title"),source_url=r.get("source_url"),source_domain=r.get("source_domain"),source_section=r.get("source_section"),extracted_text=r.get("extracted_text"),created_at=r["created_at"].isoformat(),updated_at=r["updated_at"].isoformat(),notion_subpage=bool(r.get("notion_subpage"))) for r in rows])
+    return ListItemsResponse(items=[ItemResponse(id=str(r["id"]),category_id=r["category_id"],content_type=r["content_type"],title=r.get("title"),source_url=r.get("source_url"),source_domain=r.get("source_domain"),source_section=r.get("source_section"),extracted_text=r.get("extracted_text"),extraction_provenance_status=r.get("extraction_provenance_status"),extraction_provenance_warning=_provenance_warning(r.get("extraction_provenance_status")),created_at=r["created_at"].isoformat(),updated_at=r["updated_at"].isoformat(),notion_subpage=bool(r.get("notion_subpage"))) for r in rows])
+
+
+def _provenance_warning(status: str | None) -> str | None:
+    if status == "provider_unverified":
+        return "The provider fetched the source URL directly. Exact source bytes were not independently captured, so this result cannot be reused as an exact-input match."
+    if status == "legacy_unverified":
+        return "This legacy extraction has no verified immutable source-input record."
+    return None
 
 @router.post("/{space_id}/items", status_code=204)
 def add_items(space_id: UUID,payload: AddSpaceItemsRequest,user: AuthenticatedUser=Depends(get_current_user)) -> Response:
@@ -76,34 +84,39 @@ def list_extractions(space_id: UUID, user: AuthenticatedUser = Depends(get_curre
         with conn.cursor() as cur:
             cur.execute("""SELECT si.item_id,e.id AS extraction_id,e.source_url,e.extraction_type,
                            sx.status,sx.stage,sx.posts_total,sx.posts_completed,sx.reels_total,sx.reels_completed,
-                           sx.pages_total,sx.pages_completed,coalesce(sx.data,d.data) AS data,
-                           coalesce(sx.extracted_text,e.extracted_text) AS extracted_text,
-                           sx.last_error,sx.extracted_at,sx.updated_at
+                           sx.pages_total,sx.pages_completed,r.data AS data,r.extracted_text,
+                           r.provenance_status,sx.last_error,sx.extracted_at,sx.updated_at
                            FROM space_item_extractions sx JOIN space_items si ON si.space_id=sx.space_id AND si.item_id=sx.item_id
                            LEFT JOIN item_extractions e ON e.id=sx.extraction_id
-                           LEFT JOIN document_extraction_results d ON d.extraction_id=e.id
+                           LEFT JOIN extraction_results r ON r.owner_id=e.owner_id AND r.extraction_id=e.id
+                                AND r.id=COALESCE(sx.pinned_result_id,e.current_result_id)
                            WHERE sx.space_id=%s ORDER BY sx.updated_at DESC""", (space_id,))
             rows=cur.fetchall()
-    return {"items":[{**r,"item_id":str(r["item_id"]),"extraction_id":str(r["extraction_id"]) if r["extraction_id"] else None,"extracted_at":r["extracted_at"].isoformat() if r["extracted_at"] else None,"updated_at":r["updated_at"].isoformat()} for r in rows]}
+    return {"items":[{**r,"item_id":str(r["item_id"]),"extraction_id":str(r["extraction_id"]) if r["extraction_id"] else None,"extracted_at":r["extracted_at"].isoformat() if r["extracted_at"] else None,"updated_at":r["updated_at"].isoformat(),"provenance_warning":_provenance_warning(r.get("provenance_status"))} for r in rows]}
 
 @router.post("/{space_id}/items/{item_id}/extraction/refresh", status_code=202)
 def refresh_extraction(space_id: UUID, item_id: UUID, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
     with get_connection() as conn:
         service._space(conn,space_id,user.user_id)
         with conn.cursor() as cur:
-            cur.execute("""SELECT sx.extraction_id,e.extraction_type FROM space_item_extractions sx JOIN saved_items i ON i.id=sx.item_id
+            cur.execute("""SELECT sx.extraction_id,e.extraction_type,x.id AS input_binding_id,
+                                  x.item_id,x.content_version_id
+                           FROM space_item_extractions sx JOIN saved_items i ON i.id=sx.item_id
                            JOIN item_extractions e ON e.id=sx.extraction_id
-                           WHERE sx.space_id=%s AND sx.item_id=%s AND i.user_id=%s FOR UPDATE OF sx""", (space_id,item_id,user.user_id))
+                           JOIN item_extraction_items x ON x.extraction_id=e.id AND x.item_id=i.id
+                           WHERE sx.space_id=%s AND sx.item_id=%s AND i.user_id=%s
+                             AND x.content_version_id=(SELECT v.id FROM content_versions v WHERE v.owner_id=i.owner_id AND v.item_id=i.id ORDER BY v.version_no DESC LIMIT 1)
+                           FOR UPDATE OF sx""", (space_id,item_id,user.user_id))
             row=cur.fetchone()
             if not row or not row["extraction_id"]:
                 from app.core.errors import AppError
                 raise AppError("Extraction not found",code="not_found",status_code=404)
             extraction_id=row["extraction_id"]
-            if row["extraction_type"] == "document":
-                cur.execute("DELETE FROM document_extraction_results WHERE extraction_id=%s", (extraction_id,))
-            cur.execute("UPDATE item_extractions SET status='pending',data=NULL,extracted_text=NULL,last_error=NULL,stage='queued',pages_total=0,pages_completed=0,updated_at=now() WHERE id=%s", (extraction_id,))
-            cur.execute("UPDATE space_item_extractions SET status='pending',data=NULL,extracted_text=NULL,last_error=NULL,stage='queued',pages_total=0,pages_completed=0,extracted_at=NULL,updated_at=now() WHERE extraction_id=%s", (extraction_id,))
+            cur.execute("UPDATE item_extractions SET status='pending',last_error=NULL,stage='queued',pages_total=0,pages_completed=0,updated_at=now() WHERE id=%s", (extraction_id,))
+            cur.execute("UPDATE space_item_extractions SET status='pending',last_error=NULL,stage='queued',pages_total=0,pages_completed=0,updated_at=now() WHERE extraction_id=%s", (extraction_id,))
             cur.execute("UPDATE item_extraction_jobs SET status='dead',updated_at=now() WHERE extraction_id=%s AND status IN ('pending','running')", (extraction_id,))
-            cur.execute("INSERT INTO item_extraction_jobs(extraction_id) VALUES(%s)", (extraction_id,))
+            cur.execute("""INSERT INTO item_extraction_jobs(extraction_id,input_binding_id,item_id,content_version_id)
+                           VALUES(%s,%s,%s,%s)""",
+                        (extraction_id,row["input_binding_id"],row["item_id"],row["content_version_id"]))
         conn.commit()
     return {"status":"pending"}

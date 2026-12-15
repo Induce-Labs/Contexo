@@ -11,7 +11,8 @@ from typing import Any, Callable, Protocol
 
 import psycopg
 
-from app.core.db import get_connection
+from app.core.config import get_settings
+from app.core.db import get_worker_connection
 from app.integrations.types import RateLimited, RevokedAccess
 from app.services import sync_queue
 
@@ -21,24 +22,36 @@ class SyncAdapter(Protocol):
     def apply(self, conn: psycopg.Connection, job: dict[str, Any], batch: Any) -> None: ...
 
 
-def run_once(adapters: dict[str, SyncAdapter], *, connection_factory: Callable = get_connection,
+def run_once(adapters: dict[str, SyncAdapter], *, connection_factory: Callable = get_worker_connection,
              lease_seconds: int = 300) -> bool:
     """Run one registered provider's job. Return whether a job was claimed."""
+    rls_enabled = get_settings().rls_enabled
     with connection_factory() as conn:
         job = sync_queue.claim(conn, lease_seconds=lease_seconds, providers=tuple(adapters))
         if not job:
             conn.commit()
             return False
         with conn.cursor() as cur:
-            cur.execute("SELECT provider FROM connected_accounts WHERE id=%s", (job["connected_account_id"],))
+            cur.execute("SELECT provider,user_id FROM connected_accounts WHERE id=%s", (job["connected_account_id"],))
             account = cur.fetchone()
         conn.commit()
     if not account or account["provider"] not in adapters:
         return True  # The lease expires and can be reclaimed by a registered worker.
     try:
         adapter = adapters[account["provider"]]
+        job = {**job, "provider": account["provider"]}
+        if rls_enabled:
+            if not account.get("user_id"):
+                raise RuntimeError("provider sync account is missing its verified owner subject")
+            job["user_id"] = account["user_id"]
         batch = adapter.fetch(job)
         with connection_factory() as conn:
+            # The trusted sync worker uses the owning provider account's Auth
+            # subject for owner-population triggers on any imported saved items.
+            if rls_enabled:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT set_config('app.auth_subject', %s, true)", (account["user_id"],))
+                    cur.execute("SELECT register_current_app_user()")
             if not sync_queue.lock_lease(conn, job_id=job["id"], lease_token=job["lease_token"]):
                 conn.rollback()
                 return True

@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from app.core.auth import AuthenticatedUser, get_current_user
-from app.core.db import get_connection
+from app.core.db import get_connection, get_worker_connection, reset_auth_subject, set_auth_subject
 from app.core.errors import NotFoundError
 from app.core.errors import AppError
 from app.core.logging import get_logger
@@ -102,15 +102,19 @@ def _cancel_checker(job_id: str):
 
 def _run(job_id: str):
     from app.api.routes import cloud_imports, notion
+    auth_token = None
     try:
         # Atomic claim instead of session advisory locks, which leak behind Neon's transaction pooler.
-        with get_connection() as conn, conn.cursor() as cur:
+        with get_worker_connection() as conn, conn.cursor() as cur:
             cur.execute(f"""UPDATE import_jobs SET status='running',updated_at=now() WHERE id=%s
                             AND (status='queued' OR (status='running' AND updated_at < now() - {_STALE})) RETURNING *""", (job_id,))
             row = cur.fetchone()
             conn.commit()
         if not row:
             return
+        # The trusted worker first claims the durable job, then executes its
+        # provider operations through the tenant-scoped API connection.
+        auth_token = set_auth_subject(row['user_id'])
         user = AuthenticatedUser(user_id=row['user_id'], email=None, name=None, claims={})
         pending = row['payload']
         if row['provider'] == 'google_drive':
@@ -209,6 +213,8 @@ def _run(job_id: str):
     except Exception:
         logger.exception('import_job_worker_failed', job_id=job_id)
     finally:
+        if auth_token is not None:
+            reset_auth_subject(auth_token)
         with _lock:
             _active.discard(job_id)
 
@@ -216,7 +222,7 @@ def _run(job_id: str):
 def _scan(stop: Event):
     while not stop.wait(2):
         try:
-            with get_connection() as conn, conn.cursor() as cur:
+            with get_worker_connection() as conn, conn.cursor() as cur:
                 cur.execute(f"SELECT id FROM import_jobs WHERE status='queued' OR (status='running' AND updated_at < now() - {_STALE}) ORDER BY created_at LIMIT 100")
                 ids = [str(row['id']) for row in cur.fetchall()]
             for job_id in ids:

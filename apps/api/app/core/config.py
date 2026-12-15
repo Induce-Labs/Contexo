@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     # Database and auth are required for protected features; optional at boot
     # so the health endpoint can run before Neon is provisioned.
     database_url: str | None = Field(default=None, alias="DATABASE_URL")
+    database_api_url: str | None = Field(default=None, alias="DATABASE_API_URL")
+    database_worker_url: str | None = Field(default=None, alias="DATABASE_WORKER_URL")
+    rls_enabled: bool = Field(default=False, alias="RLS_ENABLED")
     neon_auth_base_url: str | None = Field(default=None, alias="NEON_AUTH_BASE_URL")
     neon_auth_jwks_url: str | None = Field(default=None, alias="NEON_AUTH_JWKS_URL")
     provider_token_encryption_key: str | None = Field(

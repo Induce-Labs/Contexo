@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 import time
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import httpx
@@ -21,10 +23,51 @@ _RUN_URL = "https://api.getanyapi.com/v1/run/{}"
 _MAX_COST_USD = "0.50"
 
 
+def _worker_connect(settings, *, row_factory=None) -> psycopg.Connection:
+    """Use the cross-tenant queue role with only extraction permissions."""
+    database_url = settings.database_worker_url if settings.rls_enabled else settings.database_url
+    if not database_url:
+        raise RuntimeError("DATABASE_WORKER_URL is required when RLS_ENABLED is true")
+    return psycopg.connect(database_url, row_factory=row_factory, prepare_threshold=None)
+
+
+def _verify_uploaded_input(settings, *, owner_id, item_id, content_version_id, object_key: str,
+                           bucket: str, mime_type: str, raw: bytes) -> bool:
+    """Verify exact bytes before a local upload result can be marked verified."""
+    with _worker_connect(settings, row_factory=dict_row) as conn, conn.cursor() as cur:
+        cur.execute("""SELECT v.provenance_status,m.finalized_at,o.storage_provider,o.bucket,o.object_key,
+                            o.mime_type,o.byte_size,o.hash_algorithm,o.content_hash
+                     FROM content_versions v
+                     LEFT JOIN input_manifests m ON m.owner_id=v.owner_id AND m.id=v.input_manifest_id
+                     LEFT JOIN input_objects o ON o.owner_id=m.owner_id AND o.manifest_id=m.id AND o.ordinal=0
+                     WHERE v.owner_id=%s AND v.item_id=%s AND v.id=%s""",
+                    (owner_id,item_id,content_version_id))
+        manifest = cur.fetchone()
+    if not manifest:
+        return False
+    if manifest["provenance_status"] != "verified":
+        return False
+    digest = hashlib.sha256(raw).hexdigest()
+    matches = (
+        manifest["finalized_at"] is not None
+        and manifest["storage_provider"] == "neon_object_storage"
+        and manifest["bucket"] == bucket
+        and manifest["object_key"] == object_key
+        and manifest["mime_type"] == mime_type
+        and manifest["byte_size"] == len(raw)
+        and manifest["hash_algorithm"] == "sha256"
+        and manifest["content_hash"] == digest
+    )
+    if not matches:
+        raise ExtractionError("Stored file no longer matches its verified input manifest.")
+    return True
+
+
 class AnyAPIRequestError(Exception):
-    def __init__(self, sku: str, code: str):
+    def __init__(self, sku: str, code: str, evidence: dict | None = None):
         self.sku = sku
         self.code = code
+        self.evidence = evidence or {}
 
 
 def _handle(url: str) -> str:
@@ -35,23 +78,51 @@ def _handle(url: str) -> str:
 
 
 def _call(client: httpx.Client, key: str, sku: str, data: dict, *, timeout=None) -> dict:
+    requested_at = datetime.now(timezone.utc)
+    evidence = {
+        "sku": sku,
+        "provider": "AnyAPI",
+        "request_record": {"method": "POST", "url": _RUN_URL.format(sku),
+                           "params": {"max_cost_usd": _MAX_COST_USD}, "body": data},
+        "request_at": requested_at,
+    }
     try:
         response = client.post(_RUN_URL.format(sku), params={"max_cost_usd": _MAX_COST_USD},
                                json=data, headers={"Authorization": f"Bearer {key}"}, timeout=timeout)
         response.raise_for_status()
     except httpx.TimeoutException as exc:
-        raise AnyAPIRequestError(sku, "provider_timeout") from exc
+        evidence.update(response_record={"error": "timeout"}, response_at=datetime.now(timezone.utc))
+        raise AnyAPIRequestError(sku, "provider_timeout", evidence) from exc
     except httpx.HTTPStatusError as exc:
-        raise AnyAPIRequestError(sku, f"provider_http_{exc.response.status_code}") from exc
+        try:
+            body = exc.response.json()
+        except ValueError:
+            body = exc.response.text[:4000]
+        evidence.update(response_record={"http_status": exc.response.status_code, "body": body},
+                        response_at=datetime.now(timezone.utc))
+        raise AnyAPIRequestError(sku, f"provider_http_{exc.response.status_code}", evidence) from exc
     except httpx.HTTPError as exc:
-        raise AnyAPIRequestError(sku, "provider_connection_failed") from exc
-    body = response.json()
-    return {"sku": sku, "provider": body.get("provider", "AnyAPI"),
-            "cost": body.get("costUsd"), "output": body.get("output", {})}
+        evidence.update(response_record={"error": type(exc).__name__}, response_at=datetime.now(timezone.utc))
+        raise AnyAPIRequestError(sku, "provider_connection_failed", evidence) from exc
+    try:
+        body = response.json()
+    except ValueError as exc:
+        evidence.update(response_record={"http_status": response.status_code, "body": response.text[:12000]},
+                        response_at=datetime.now(timezone.utc))
+        raise AnyAPIRequestError(sku, "invalid_provider_response", evidence) from exc
+    evidence.update(response_record={"http_status": response.status_code, "body": body},
+                    response_at=datetime.now(timezone.utc),
+                    attestation=body.get("attestation") if isinstance(body, dict) else None)
+    return {**evidence, "provider": body.get("provider", "AnyAPI"),
+            "cost": body.get("costUsd"), "output": body.get("output", {}), "succeeded": True}
 
 
 def _run(calls: list[dict], client: httpx.Client, key: str, sku: str, data: dict) -> dict:
-    call = _call(client, key, sku, data)
+    try:
+        call = _call(client, key, sku, data)
+    except AnyAPIRequestError as exc:
+        calls.append(exc.evidence | {"succeeded": False, "error": exc.code})
+        raise
     calls.append(call)
     return call
 
@@ -75,7 +146,7 @@ def _extract(kind: str, url: str, key: str, calls: list[dict] | None = None, pro
                     calls.append(transcript)
                     result["transcript"] = transcript["output"]
                 except AnyAPIRequestError as exc:
-                    calls.append({"sku": exc.sku, "provider": "AnyAPI", "cost": None, "succeeded": False, "error": exc.code})
+                    calls.append(exc.evidence | {"succeeded": False, "error": exc.code})
                     result["transcript_error"] = exc.code
             return result, calls
         host = (httpx.URL(url).host or "").lower().removeprefix("www.")
@@ -132,31 +203,42 @@ def _extract(kind: str, url: str, key: str, calls: list[dict] | None = None, pro
                     post["transcript"] = transcript["output"]
                     reels_done += 1
                 except AnyAPIRequestError as exc:
-                    calls.append({"sku": exc.sku, "provider": "AnyAPI", "cost": None, "succeeded": False, "error": exc.code})
+                    calls.append(exc.evidence | {"succeeded": False, "error": exc.code})
                     post["transcript_error"] = exc.code
                 progress(reels_completed=reels_done)
         progress(stage="completed")
         return output, calls
 
 
-def _set_progress(settings, extraction_id, **values):
+def _set_progress(settings, extraction_id, job_id, lease_token, **values):
     assignments = [f"{key}=%s" for key in values]
-    params = list(values.values()) + [extraction_id]
-    with psycopg.connect(settings.database_url) as conn, conn.cursor() as cur:
+    params = list(values.values()) + [extraction_id, job_id, lease_token]
+    with _worker_connect(settings) as conn, conn.cursor() as cur:
         if assignments:
-            cur.execute(f"UPDATE item_extractions SET {','.join(assignments)},updated_at=now() WHERE id=%s", params)
-            cur.execute(f"UPDATE space_item_extractions SET {','.join(assignments)},updated_at=now() WHERE extraction_id=%s", params)
+            cur.execute(f"""UPDATE item_extractions SET {','.join(assignments)},updated_at=now()
+                           WHERE id=%s AND EXISTS (SELECT 1 FROM item_extraction_jobs j
+                             JOIN item_extraction_heads h ON h.owner_id=j.owner_id AND h.item_id=j.item_id
+                               AND h.desired_binding_id=j.input_binding_id
+                             WHERE j.id=%s AND j.lease_token=%s AND j.status='running')""", params)
+            cur.execute(f"""UPDATE space_item_extractions SET {','.join(assignments)},updated_at=now()
+                           WHERE extraction_id=%s AND EXISTS (SELECT 1 FROM item_extraction_jobs j
+                             JOIN item_extraction_heads h ON h.owner_id=j.owner_id AND h.item_id=j.item_id
+                               AND h.desired_binding_id=j.input_binding_id
+                             WHERE j.id=%s AND j.lease_token=%s AND j.status='running')""", params)
 
 
 def run_once() -> bool:
     settings = get_settings()
     if not settings.database_url:
         return False
-    with psycopg.connect(settings.database_url) as conn:
+    with _worker_connect(settings) as conn:
         with conn.cursor() as cur:
             cur.execute("""WITH candidate AS (
-                SELECT j.id,j.extraction_id,e.source_url,e.extraction_type,e.source_key,e.user_id
+                SELECT j.id,j.extraction_id,COALESCE(cv.source_url,e.source_url),e.extraction_type,e.source_key,e.user_id,
+                       e.owner_id,j.input_binding_id,j.item_id,j.content_version_id
                 FROM item_extraction_jobs j JOIN item_extractions e ON e.id=j.extraction_id
+                JOIN content_versions cv ON cv.owner_id=j.owner_id AND cv.item_id=j.item_id
+                     AND cv.id=j.content_version_id
                 WHERE (j.status='pending' AND j.available_at<=now())
                    OR (j.status='running' AND j.lease_expires_at<now())
                 ORDER BY j.created_at FOR UPDATE OF j SKIP LOCKED LIMIT 1)
@@ -165,48 +247,67 @@ def run_once() -> bool:
             if not job:
                 conn.commit()
                 return False
-            job_id, extraction_id, url, kind, source_key, user_id = job
+            (job_id, extraction_id, url, kind, source_key, user_id, owner_id,
+             input_binding_id, item_id, content_version_id) = job
             lease = uuid4()
             started = time.monotonic()
-            cur.execute("UPDATE item_extraction_jobs SET status='running',attempts=attempts+1,lease_token=%s,lease_expires_at=now()+interval '10 minutes' WHERE id=%s", (lease, job_id))
+            cur.execute("""UPDATE extraction_job_attempts SET status='abandoned',lease_token=NULL,
+                           lease_expires_at=NULL,finished_at=now(),error_code='lease_expired'
+                           WHERE job_id=%s AND status='running' AND lease_expires_at<now()""", (job_id,))
+            cur.execute("""UPDATE item_extraction_jobs SET status='running',attempts=attempts+1,
+                           lease_token=%s,lease_expires_at=now()+interval '10 minutes'
+                           WHERE id=%s RETURNING attempts""", (lease, job_id))
+            attempt_no = cur.fetchone()[0]
+            cur.execute("""INSERT INTO extraction_job_attempts
+                           (owner_id,extraction_id,job_id,attempt_no,status,lease_token,lease_expires_at)
+                           VALUES(%s,%s,%s,%s,'running',%s,now()+interval '10 minutes') RETURNING id""",
+                        (owner_id, extraction_id, job_id, attempt_no, lease))
+            attempt_id = cur.fetchone()[0]
             start_stage = 'downloading_file' if kind in {'document','image'} else 'fetching_profile'
             cur.execute("UPDATE item_extractions SET status='running',stage=%s,posts_total=0,posts_completed=0,reels_total=0,reels_completed=0,pages_total=0,pages_completed=0,updated_at=now() WHERE id=%s", (start_stage,extraction_id))
             cur.execute("UPDATE space_item_extractions SET status='running',stage=%s,posts_total=0,posts_completed=0,reels_total=0,reels_completed=0,pages_total=0,pages_completed=0,updated_at=now() WHERE extraction_id=%s", (start_stage,extraction_id))
             conn.commit()
     calls: list[dict] = []
     retryable = True
+    verified_input = False
     try:
         if kind in {"document", "image"}:
-            progress = lambda **v: _set_progress(settings, extraction_id, **v)
+            progress = lambda **v: _set_progress(settings, extraction_id, job_id, lease, **v)
             if kind == "image":
                 progress(stage="downloading_file")
-                item_id = UUID(source_key.removeprefix("image:"))
-                with psycopg.connect(settings.database_url, row_factory=dict_row) as conn, conn.cursor() as cur:
+                item_id = UUID(str(item_id))
+                with _worker_connect(settings, row_factory=dict_row) as conn, conn.cursor() as cur:
                     cur.execute("""SELECT i.title,i.metadata,a.storage_key,a.mime_type,a.metadata AS asset_metadata
                                    FROM saved_items i
                                    LEFT JOIN LATERAL (SELECT storage_key,mime_type,metadata FROM uploaded_assets
-                                                      WHERE item_id=i.id AND user_id=i.user_id ORDER BY created_at DESC LIMIT 1) a ON true
-                                   WHERE i.id=%s AND i.user_id=%s""", (item_id,user_id))
+                                                      WHERE item_id=i.id AND user_id=i.user_id AND content_version_id=%s
+                                                      ORDER BY created_at DESC LIMIT 1) a ON true
+                                   WHERE i.id=%s AND i.user_id=%s""", (content_version_id,item_id,user_id))
                     image_item = cur.fetchone()
                 if not image_item:
                     raise ExtractionError("The saved image item could not be found.")
                 if image_item.get("storage_key"):
-                    stored = get_storage_client().get_object(Bucket=asset_bucket(image_item.get("asset_metadata")), Key=image_item["storage_key"])
+                    bucket = asset_bucket(image_item.get("asset_metadata"))
+                    stored = get_storage_client().get_object(Bucket=bucket, Key=image_item["storage_key"])
                     raw = stored["Body"].read()
                     filename = (image_item.get("asset_metadata") or {}).get("original_filename") or image_item["title"] or "saved-image.png"
                     mime = image_item.get("mime_type") or "application/octet-stream"
+                    verified_input = _verify_uploaded_input(settings,owner_id=owner_id,item_id=item_id,
+                        content_version_id=content_version_id,object_key=image_item["storage_key"],
+                        bucket=bucket,mime_type=mime,raw=raw)
                 elif (image_item.get("metadata") or {}).get("provider") == "google_drive":
-                    with psycopg.connect(settings.database_url, row_factory=dict_row) as conn:
+                    with _worker_connect(settings, row_factory=dict_row) as conn:
                         raw, mime, filename = provider_resources.google_drive_image_content(conn, item_id=item_id, user_id=user_id)
                         conn.commit()
                 else:
                     raw, mime, filename = fetch_remote_image(url)
             else:
-                with psycopg.connect(settings.database_url) as conn, conn.cursor() as cur:
-                    item_id = source_key.removeprefix("file:")
+                with _worker_connect(settings) as conn, conn.cursor() as cur:
+                    item_id = UUID(str(item_id))
                     cur.execute("""SELECT a.storage_key,a.mime_type,a.metadata,i.title
                                FROM uploaded_assets a JOIN saved_items i ON i.id=a.item_id AND i.user_id=a.user_id
-                               WHERE a.item_id=%s AND a.user_id=%s ORDER BY a.created_at DESC LIMIT 1""", (item_id,user_id))
+                               WHERE a.item_id=%s AND a.user_id=%s AND a.content_version_id=%s
+                               ORDER BY a.created_at DESC LIMIT 1""", (item_id,user_id,content_version_id))
                     asset = cur.fetchone()
                 if not asset:
                     raise ExtractionError("The uploaded source file could not be found.")
@@ -215,11 +316,14 @@ def run_once() -> bool:
                 raw = stored["Body"].read()
                 filename = (asset[2] or {}).get("original_filename") or asset[3] or "uploaded-file"
                 mime = asset[1] or "application/octet-stream"
+                verified_input = _verify_uploaded_input(settings,owner_id=owner_id,item_id=item_id,
+                    content_version_id=content_version_id,object_key=asset[0],
+                    bucket=asset_bucket(asset[2]),mime_type=mime,raw=raw)
             result = extract_document(raw, filename=filename, mime_type=mime, progress=progress)
             document_text = None
             success, error = True, None
         else:
-            result, calls = _extract(kind, url, settings.anyapi_api_key, calls, lambda **v: _set_progress(settings, extraction_id, **v))
+            result, calls = _extract(kind, url, settings.anyapi_api_key, calls, lambda **v: _set_progress(settings, extraction_id, job_id, lease, **v))
             document_text = _text(result)
             success, error = True, None
     except AnyAPIRequestError as exc:
@@ -236,34 +340,112 @@ def run_once() -> bool:
         document_text = None
     except Exception as exc:
         result, success, error, failed_sku, document_text = None, False, f"extraction_failed:{type(exc).__name__}", _sku(kind), None
-    with psycopg.connect(settings.database_url) as conn:
+    with _worker_connect(settings) as conn:
         with conn.cursor() as cur:
             duration_ms = max(0, int((time.monotonic() - started) * 1000))
+            evidence_ids: list[UUID] = []
             for call in calls:
                 cur.execute("INSERT INTO anyapi_requests(extraction_id,sku,provider,cost_usd,succeeded) VALUES(%s,%s,%s,%s,%s)", (extraction_id, call["sku"], call["provider"], call.get("cost"), call.get("succeeded", True)))
+                cur.execute("""INSERT INTO provider_execution_evidence
+                               (owner_id,extraction_id,job_id,attempt_id,provider,request_record,
+                                response_record,request_at,response_at,attestation,redaction_info)
+                               VALUES(%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s,%s,%s::jsonb,'{}'::jsonb)
+                               RETURNING id""",
+                            (owner_id,extraction_id,job_id,attempt_id,call.get("provider","AnyAPI"),
+                             json.dumps(call.get("request_record",{})),
+                             json.dumps(call.get("response_record",{})),call.get("request_at") or datetime.now(timezone.utc),
+                             call.get("response_at"),json.dumps(call.get("attestation")) if call.get("attestation") is not None else None))
+                evidence_ids.append(cur.fetchone()[0])
+            cur.execute("SELECT status,lease_token FROM item_extraction_jobs WHERE id=%s FOR UPDATE", (job_id,))
+            active_job = cur.fetchone()
+            if not active_job or active_job[0] != "running" or active_job[1] != lease:
+                cur.execute("""UPDATE extraction_job_attempts SET status='abandoned',lease_token=NULL,
+                               lease_expires_at=NULL,finished_at=now(),error_code='lease_lost'
+                               WHERE id=%s AND status='running' AND lease_token=%s""", (attempt_id,lease))
+                return True
             if success:
                 partial_error = result.get("extraction", {}).get("error") if kind in {"document", "image"} else None
                 final_status = "partially_completed" if partial_error or any(not call.get("succeeded", True) for call in calls) else "completed"
-                if kind in {"document", "image"}:
-                    cur.execute("""INSERT INTO document_extraction_results(extraction_id,filename,mime_type,data,updated_at)
-                                   SELECT %s,%s,a.mime_type,%s::jsonb,now()
-                                   FROM uploaded_assets a JOIN item_extraction_items x ON x.item_id=a.item_id
-                                   WHERE x.extraction_id=%s AND a.mime_type IS NOT NULL ORDER BY a.created_at DESC LIMIT 1
-                                   ON CONFLICT(extraction_id) DO UPDATE SET filename=EXCLUDED.filename,mime_type=EXCLUDED.mime_type,data=EXCLUDED.data,updated_at=now()""",
-                                (extraction_id,result["document"]["filename"],json.dumps(result),extraction_id))
-                cur.execute("UPDATE item_extractions SET status=%s,data=%s::jsonb,extracted_text=%s,last_error=%s,stage='completed',pages_total=%s,pages_completed=%s,duration_ms=%s,refreshed_at=now(),updated_at=now() WHERE id=%s", (final_status,None if kind == "document" else json.dumps(result),document_text,partial_error, result.get("extraction",{}).get("pages_processed",0) if kind == "document" else 0,result.get("extraction",{}).get("pages_processed",0) if kind == "document" else 0,duration_ms,extraction_id))
-                cur.execute("""UPDATE space_item_extractions SET status=%s,data=%s::jsonb,extracted_text=%s,
-                               last_error=%s,stage='completed',pages_total=%s,pages_completed=%s,duration_ms=%s,extracted_at=now(),updated_at=now() WHERE extraction_id=%s""",
-                            (final_status,None if kind == "document" else json.dumps(result),None if kind == "document" else document_text,partial_error,result.get("extraction",{}).get("pages_processed",0) if kind == "document" else 0,result.get("extraction",{}).get("pages_processed",0) if kind == "document" else 0,duration_ms,extraction_id))
+                pages_processed = result.get("extraction", {}).get("pages_processed", 0) if kind in {"document", "image"} else 0
+                provenance_status = "provider_unverified" if evidence_ids else "verified" if verified_input else "legacy_unverified"
+                cur.execute("""INSERT INTO extraction_results
+                               (owner_id,extraction_id,input_binding_id,item_id,content_version_id,job_id,attempt_id,
+                                provenance_status,provider_evidence_id,outcome,data,extracted_text,filename,mime_type,
+                                provider_metadata,legacy_metadata)
+                               VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s::jsonb,'{}'::jsonb)
+                               RETURNING id""",
+                            (owner_id,extraction_id,input_binding_id,item_id,content_version_id,job_id,attempt_id,
+                             provenance_status,evidence_ids[0] if evidence_ids else None,
+                             "partial" if final_status == "partially_completed" else "completed",
+                             json.dumps(result),document_text,
+                             result.get("document",{}).get("filename") if isinstance(result,dict) else None,
+                             result.get("document",{}).get("mime_type") if isinstance(result,dict) else None,
+                             json.dumps({"provider":"AnyAPI" if evidence_ids else "local",
+                                         "requests":[{"sku":c.get("sku"),"cost_usd":c.get("cost")} for c in calls]})))
+                result_id = cur.fetchone()[0]
+                cur.execute("""UPDATE item_extractions e SET current_result_id=%s,
+                               provenance_status=%s,refreshed_at=now(),updated_at=now()
+                               WHERE e.id=%s AND NOT EXISTS(
+                                 SELECT 1 FROM extraction_results previous
+                                 JOIN content_versions previous_version ON previous_version.owner_id=previous.owner_id
+                                   AND previous_version.item_id=previous.item_id AND previous_version.id=previous.content_version_id
+                                 JOIN content_versions this_version ON this_version.owner_id=%s AND this_version.item_id=%s AND this_version.id=%s
+                                 WHERE previous.id=e.current_result_id AND previous_version.version_no>this_version.version_no)""",
+                            (result_id,provenance_status,extraction_id,owner_id,item_id,content_version_id))
+                cur.execute("""INSERT INTO item_extraction_heads
+                               (owner_id,item_id,extraction_type,recipe_family,desired_binding_id,
+                                successful_extraction_id,successful_binding_id,successful_result_id,updated_at)
+                               VALUES(%s,%s,%s,%s,%s,%s,%s,%s,now())
+                               ON CONFLICT(owner_id,item_id,extraction_type,recipe_family)
+                               DO UPDATE SET successful_extraction_id=EXCLUDED.successful_extraction_id,
+                                 successful_binding_id=EXCLUDED.successful_binding_id,
+                                 successful_result_id=EXCLUDED.successful_result_id,updated_at=now()
+                               WHERE item_extraction_heads.successful_result_id IS NULL
+                                  OR NOT EXISTS(
+                                    SELECT 1 FROM item_extraction_items prior_binding
+                                    JOIN content_versions prior_version ON prior_version.owner_id=prior_binding.owner_id
+                                      AND prior_version.item_id=prior_binding.item_id AND prior_version.id=prior_binding.content_version_id
+                                    JOIN item_extraction_items this_binding ON this_binding.owner_id=%s AND this_binding.id=%s
+                                    JOIN content_versions this_version ON this_version.owner_id=this_binding.owner_id
+                                      AND this_version.item_id=this_binding.item_id AND this_version.id=this_binding.content_version_id
+                                    WHERE prior_binding.id=item_extraction_heads.successful_binding_id
+                                      AND prior_version.version_no>this_version.version_no)""",
+                            (owner_id,item_id,kind,kind,input_binding_id,extraction_id,input_binding_id,result_id,
+                             owner_id,input_binding_id))
+                cur.execute("""UPDATE item_extractions SET status=%s,last_error=%s,stage='completed',
+                               pages_total=%s,pages_completed=%s,duration_ms=%s,updated_at=now()
+                               WHERE id=%s AND EXISTS(SELECT 1 FROM item_extraction_heads h
+                                 WHERE h.owner_id=%s AND h.item_id=%s AND h.extraction_type=%s
+                                   AND h.recipe_family=%s AND h.desired_binding_id=%s)""",
+                            (final_status,partial_error,pages_processed,pages_processed,duration_ms,extraction_id,
+                             owner_id,item_id,kind,kind,input_binding_id))
+                cur.execute("""UPDATE space_item_extractions SET status=%s,last_error=%s,stage='completed',
+                               pages_total=%s,pages_completed=%s,duration_ms=%s,extracted_at=now(),updated_at=now()
+                               WHERE extraction_id=%s AND owner_id=%s AND item_id=%s AND EXISTS(
+                                 SELECT 1 FROM item_extraction_heads h WHERE h.owner_id=%s AND h.item_id=%s
+                                   AND h.extraction_type=%s AND h.recipe_family=%s AND h.desired_binding_id=%s)""",
+                            (final_status,partial_error,pages_processed,pages_processed,duration_ms,extraction_id,
+                             owner_id,item_id,owner_id,item_id,kind,kind,input_binding_id))
                 cur.execute("UPDATE item_extraction_jobs SET status='completed',lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE id=%s AND lease_token=%s", (job_id, lease))
+                cur.execute("""UPDATE extraction_job_attempts SET status=%s,lease_token=NULL,lease_expires_at=NULL,
+                               finished_at=now(),error_code=%s,error_detail=%s WHERE id=%s AND lease_token=%s""",
+                            ("partial" if final_status == "partially_completed" else "completed",partial_error,partial_error,attempt_id,lease))
             else:
-                if kind in {"document", "image"}:
-                    cur.execute("DELETE FROM document_extraction_results WHERE extraction_id=%s", (extraction_id,))
-                else:
+                if not calls:
                     cur.execute("INSERT INTO anyapi_requests(extraction_id,sku,provider,succeeded) VALUES(%s,%s,'AnyAPI',false)", (extraction_id, failed_sku))
-                cur.execute("UPDATE item_extractions SET status='failed',last_error=%s,duration_ms=%s,updated_at=now() WHERE id=%s", (error,duration_ms,extraction_id))
-                cur.execute("UPDATE space_item_extractions SET status='failed',last_error=%s,duration_ms=%s,updated_at=now() WHERE extraction_id=%s", (error,duration_ms,extraction_id))
+                cur.execute("""UPDATE item_extractions SET status='failed',last_error=%s,duration_ms=%s,updated_at=now()
+                               WHERE id=%s AND EXISTS(SELECT 1 FROM item_extraction_heads h
+                                 WHERE h.owner_id=%s AND h.item_id=%s AND h.desired_binding_id=%s)""",
+                            (error,duration_ms,extraction_id,owner_id,item_id,input_binding_id))
+                cur.execute("""UPDATE space_item_extractions SET status='failed',last_error=%s,duration_ms=%s,updated_at=now()
+                               WHERE extraction_id=%s AND owner_id=%s AND item_id=%s AND EXISTS(
+                                 SELECT 1 FROM item_extraction_heads h WHERE h.owner_id=%s AND h.item_id=%s
+                                   AND h.desired_binding_id=%s)""",
+                            (error,duration_ms,extraction_id,owner_id,item_id,owner_id,item_id,input_binding_id))
                 cur.execute("UPDATE item_extraction_jobs SET status=CASE WHEN attempts>=5 OR %s=false THEN 'dead' ELSE 'pending' END,available_at=now()+make_interval(secs=>least(3600,power(2,attempts)::int*30)),lease_token=NULL,lease_expires_at=NULL,last_error=%s,updated_at=now() WHERE id=%s AND lease_token=%s", (retryable,error,job_id,lease))
+                cur.execute("""UPDATE extraction_job_attempts SET status='failed',lease_token=NULL,lease_expires_at=NULL,
+                               finished_at=now(),error_code=%s,error_detail=%s WHERE id=%s AND lease_token=%s""",
+                            (error[:120],error[:2000],attempt_id,lease))
     return True
 
 

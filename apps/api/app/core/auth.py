@@ -10,7 +10,7 @@ import base64
 import time
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any
+from typing import Any, AsyncIterator
 from urllib.parse import urlparse
 
 import httpx
@@ -20,6 +20,7 @@ from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.config import get_settings
+from app.core.db import reset_auth_subject, set_auth_subject
 from app.core.errors import AppError, UnauthorizedError
 from app.core.logging import get_logger
 
@@ -165,7 +166,12 @@ def verify_access_token(token: str) -> AuthenticatedUser:
 
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
-) -> AuthenticatedUser:
+) -> AsyncIterator[AuthenticatedUser]:
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise UnauthorizedError("Authentication required")
-    return verify_access_token(credentials.credentials)
+    user = verify_access_token(credentials.credentials)
+    token = set_auth_subject(user.user_id)
+    try:
+        yield user
+    finally:
+        reset_auth_subject(token)

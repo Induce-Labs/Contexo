@@ -1,12 +1,22 @@
 from __future__ import annotations
 
+import json
+import re
 from typing import Any
 from uuid import UUID
+from urllib.parse import urlparse
 
 import psycopg
 
 from app.core.authorization import require_owned_row
 from app.core.errors import AppError
+from app.services.extraction_identity import (
+    FINGERPRINT_ALGORITHM,
+    input_fingerprint,
+    recipe_for_input,
+    recipe_key,
+    recipe_supports_safe_reuse,
+)
 
 
 def _space(conn: psycopg.Connection, space_id: UUID, user_id: str) -> dict[str, Any]:
@@ -68,20 +78,23 @@ def list_items(conn: psycopg.Connection, space_id: UUID, user_id: str, *, limit:
     clauses = ["si.space_id=%s", "i.user_id=%s"]
     params: list[Any] = [space_id,user_id]
     if q:
-        clauses.append("(i.search_vector @@ websearch_to_tsquery('english', %s) OR to_tsvector('english', coalesce(e.extracted_text,'')) @@ websearch_to_tsquery('english', %s) OR to_tsvector('english', d.data::text) @@ websearch_to_tsquery('english', %s))"); params.extend([q,q,q])
+        clauses.append("(i.search_vector @@ websearch_to_tsquery('english', %s) OR to_tsvector('english', coalesce(r.extracted_text,'')) @@ websearch_to_tsquery('english', %s) OR to_tsvector('english', coalesce(r.data::text,'')) @@ websearch_to_tsquery('english', %s))"); params.extend([q,q,q])
     if content_type:
         clauses.append("i.content_type=%s"); params.append(content_type)
     if source_section:
         clauses.append("i.source_section=%s"); params.append(source_section)
     params.extend([limit, offset])
     with conn.cursor() as cur:
-        cur.execute(f"""SELECT EXISTS (SELECT 1 FROM notion_imported_pages np WHERE np.item_id=i.id AND np.parent_item_id IS NOT NULL) AS notion_subpage,i.id,i.category_id,i.content_type,i.title,i.source_url,i.source_domain,i.source_section,
-                              coalesce(sx.extracted_text,e.extracted_text,i.extracted_text) AS extracted_text,
+        cur.execute(f"""SELECT EXISTS (SELECT 1 FROM notion_imported_pages np WHERE np.item_id=i.id AND np.parent_item_id IS NOT NULL) AS notion_subpage,
+                              i.id,i.category_id,i.content_type,i.title,i.source_url,i.source_domain,i.source_section,
+                              coalesce(r.extracted_text,i.extracted_text) AS extracted_text,
+                              r.data AS extraction_data,r.provenance_status AS extraction_provenance_status,
                               i.created_at,i.updated_at,si.added_at
                        FROM space_items si JOIN saved_items i ON i.id=si.item_id
                        LEFT JOIN space_item_extractions sx ON sx.space_id=si.space_id AND sx.item_id=si.item_id
                        LEFT JOIN item_extractions e ON e.id=sx.extraction_id
-                       LEFT JOIN document_extraction_results d ON d.extraction_id=e.id
+                       LEFT JOIN extraction_results r ON r.owner_id=e.owner_id AND r.extraction_id=e.id
+                            AND r.id=COALESCE(sx.pinned_result_id,e.current_result_id)
                        WHERE {' AND '.join(clauses)} ORDER BY {order}, i.id LIMIT %s OFFSET %s""", tuple(params))
         return list(cur.fetchall())
 
@@ -95,54 +108,152 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
         if cur.fetchone()["n"] != len(set(item_ids)):
             raise AppError("One or more items were not found", code="item_not_found", status_code=404)
         cur.execute("INSERT INTO space_items(space_id,item_id) SELECT %s, unnest(%s::uuid[]) ON CONFLICT DO NOTHING", (space_id,item_ids))
-        cur.execute("""INSERT INTO item_extractions(user_id,source_key,source_url,extraction_type)
-                       SELECT i.user_id, CASE WHEN i.content_type='image' THEN 'image:'||i.id::text ELSE lower(trim(trailing '/' from i.source_url)) END,
-                         CASE WHEN i.content_type='image' AND i.extracted_text ~* '^https?://' THEN i.extracted_text ELSE i.source_url END,
-                         CASE WHEN i.content_type='image' THEN 'image'
-                              WHEN i.source_url ~* '^https?://(www\\.)?instagram\\.com/(p|reel|reels|tv)/'
-                                    OR i.source_url ~* '^https?://(www\\.)?linkedin\\.com/posts/'
-                                    OR i.source_url ~* '^https?://(www\\.)?(twitter\\.com|x\\.com)/[^/]+/status/' THEN 'social_post'
-                              WHEN i.source_url ~* '^https?://(www\\.)?instagram\\.com/'
-                                    OR i.source_url ~* '^https?://(www\\.)?linkedin\\.com/in/'
-                                    OR i.source_url ~* '^https?://(www\\.)?(twitter\\.com|x\\.com)/[^/]+/?$' THEN 'social_profile'
-                              ELSE 'webpage' END
-                       FROM saved_items i WHERE i.user_id=%s AND i.id=ANY(%s::uuid[]) AND i.source_url IS NOT NULL
-                       ON CONFLICT(user_id,source_key,extraction_type) DO NOTHING""", (user_id,item_ids))
-        # Uploaded assets are extracted only after they enter a Space. The stable
-        # item key shares one parsed result if the item is added to more Spaces.
-        cur.execute("""INSERT INTO item_extractions(user_id,source_key,source_url,extraction_type)
-                       SELECT i.user_id,'file:'||i.id::text,NULL,'document'
-                       FROM saved_items i JOIN uploaded_assets a ON a.item_id=i.id AND a.user_id=i.user_id
-                       WHERE i.user_id=%s AND i.id=ANY(%s::uuid[]) AND i.source_url IS NULL
-                       ON CONFLICT(user_id,source_key,extraction_type) DO NOTHING""", (user_id,item_ids))
-        cur.execute("""INSERT INTO item_extraction_items(extraction_id,item_id)
-                       SELECT e.id,i.id FROM saved_items i JOIN item_extractions e ON e.user_id=i.user_id
-                       AND e.source_key=CASE WHEN i.content_type='image' THEN 'image:'||i.id::text ELSE lower(trim(trailing '/' from i.source_url)) END
-                       WHERE i.user_id=%s AND i.id=ANY(%s::uuid[]) AND i.source_url IS NOT NULL
-                       ON CONFLICT DO NOTHING""", (user_id,item_ids))
-        cur.execute("""INSERT INTO item_extraction_items(extraction_id,item_id)
-                       SELECT e.id,i.id FROM saved_items i JOIN item_extractions e ON e.user_id=i.user_id
-                       AND e.source_key='file:'||i.id::text AND e.extraction_type='document'
-                       JOIN uploaded_assets a ON a.item_id=i.id AND a.user_id=i.user_id
-                       WHERE i.user_id=%s AND i.id=ANY(%s::uuid[]) AND i.source_url IS NULL
-                       ON CONFLICT DO NOTHING""", (user_id,item_ids))
-        cur.execute("""INSERT INTO item_extraction_jobs(extraction_id)
-                       SELECT e.id FROM item_extractions e JOIN item_extraction_items x ON x.extraction_id=e.id
-                       WHERE x.item_id=ANY(%s::uuid[]) AND e.status IN ('pending','failed')
-                       AND NOT EXISTS(SELECT 1 FROM item_extraction_jobs j WHERE j.extraction_id=e.id AND j.status IN ('pending','running'))
-                       ON CONFLICT DO NOTHING""", (item_ids,))
-        cur.execute("""INSERT INTO space_item_extractions(space_id,item_id,extraction_id,status,data,extracted_text,last_error,extracted_at,stage,posts_total,posts_completed,reels_total,reels_completed,pages_total,pages_completed)
-                       SELECT %s,i.id,e.id,e.status,e.data,e.extracted_text,e.last_error,e.refreshed_at,e.stage,e.posts_total,e.posts_completed,e.reels_total,e.reels_completed,e.pages_total,e.pages_completed
-                       FROM saved_items i JOIN item_extraction_items x ON x.item_id=i.id
-                       JOIN item_extractions e ON e.id=x.extraction_id
-                       WHERE i.user_id=%s AND i.id=ANY(%s::uuid[])
-                       ON CONFLICT(space_id,item_id) DO NOTHING""", (space_id,user_id,item_ids))
-        cur.execute("""INSERT INTO space_item_extractions(space_id,item_id,extraction_id,status,data,extracted_text,last_error,extracted_at,stage,pages_total,pages_completed)
-                       SELECT %s,i.id,e.id,e.status,NULL,e.extracted_text,e.last_error,e.refreshed_at,e.stage,e.pages_total,e.pages_completed
-                       FROM saved_items i JOIN item_extractions e ON e.user_id=i.user_id
-                         AND e.source_key='file:'||i.id::text AND e.extraction_type='document'
-                       WHERE i.user_id=%s AND i.id=ANY(%s::uuid[])
-                       ON CONFLICT(space_id,item_id) DO NOTHING""", (space_id,user_id,item_ids))
+        cur.execute("""SELECT i.id,i.owner_id,i.user_id,i.content_type,i.source_url,i.extracted_text,
+                              i.title,i.metadata,EXISTS(SELECT 1 FROM uploaded_assets a
+                              WHERE a.owner_id=i.owner_id AND a.item_id=i.id) AS has_asset,
+                              v.id AS content_version_id,v.provenance_status AS version_provenance_status,
+                              v.provider,v.provider_version,v.content_type AS version_content_type,
+                              m.fingerprint_algorithm AS manifest_fingerprint_algorithm,
+                              m.input_fingerprint AS manifest_input_fingerprint,m.finalized_at,
+                              COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                                  'ordinal',o.ordinal,'object_key',o.object_key,'object_version',o.object_version,
+                                  'mime_type',o.mime_type,'byte_size',o.byte_size,'hash_algorithm',o.hash_algorithm,
+                                  'content_hash',o.content_hash,'content_addressed',
+                                    (o.object_version IS NULL AND position('/sha256/'||o.content_hash IN o.object_key)>0)
+                                  ) ORDER BY o.ordinal) FROM input_objects o
+                                  WHERE o.owner_id=v.owner_id AND o.manifest_id=v.input_manifest_id),'[]'::jsonb) AS input_objects
+                       FROM saved_items i
+                       LEFT JOIN LATERAL (SELECT v.* FROM content_versions v WHERE v.owner_id=i.owner_id AND v.item_id=i.id
+                                          ORDER BY v.version_no DESC LIMIT 1) v ON true
+                       LEFT JOIN input_manifests m ON m.owner_id=v.owner_id AND m.id=v.input_manifest_id
+                       WHERE i.user_id=%s AND i.id=ANY(%s::uuid[])""", (user_id,item_ids))
+        items = cur.fetchall()
+        for item in items:
+            effective_url = item["source_url"]
+            if item["content_type"] == "image" and isinstance(item["extracted_text"], str) and re.match(r"^https?://", item["extracted_text"], re.I):
+                effective_url = item["extracted_text"]
+            kind = _extraction_type(item["content_type"], effective_url)
+            if not effective_url and not item["has_asset"]:
+                continue
+            manifest = recipe_for_input(kind, effective_url)
+            key = recipe_key(manifest)
+            reusable_fingerprint = None
+            if (item.get("version_provenance_status") == "verified" and item.get("finalized_at")
+                    and item.get("manifest_fingerprint_algorithm") == FINGERPRINT_ALGORITHM):
+                candidate = input_fingerprint(
+                    provenance_status=item["version_provenance_status"],
+                    source_url=item.get("source_url"),
+                    provider=item.get("provider"),
+                    provider_version=item.get("provider_version"),
+                    content_type=item.get("version_content_type") or item["content_type"],
+                    objects=item.get("input_objects") or [],
+                )
+                if candidate == item.get("manifest_input_fingerprint"):
+                    reusable_fingerprint = candidate
+            has_verified_input = reusable_fingerprint is not None
+            reuse_eligible = has_verified_input and recipe_supports_safe_reuse(manifest)
+            source_key = (f"{item['id']}:{item['content_version_id']}" if not reuse_eligible else
+                          (f"image:{item['id']}" if kind == "image" else
+                           f"file:{item['id']}" if not effective_url else effective_url.rstrip("/").lower()))
+            stored_url = effective_url
+            cur.execute("""INSERT INTO item_extractions
+                           (user_id,source_item_id,source_key,source_url,extraction_type,recipe_key,
+                            recipe_manifest,fingerprint_algorithm,input_fingerprint,provenance_status,reuse_eligible)
+                           VALUES(%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s)
+                           ON CONFLICT DO NOTHING""",
+                        (item["user_id"],item["id"],source_key,stored_url,kind,key,json.dumps(manifest),
+                         FINGERPRINT_ALGORITHM if has_verified_input else None,reusable_fingerprint if has_verified_input else None,
+                         "verified" if has_verified_input else "legacy_unverified",reuse_eligible))
+            cur.execute("""SELECT id,status,data,extracted_text,last_error,refreshed_at,stage,
+                                  posts_total,posts_completed,reels_total,reels_completed,pages_total,pages_completed,
+                                  current_result_id,reuse_eligible
+                           FROM item_extractions WHERE owner_id=%s AND extraction_type=%s AND recipe_key=%s
+                             AND ((reuse_eligible AND %s AND fingerprint_algorithm=%s AND input_fingerprint=%s)
+                               OR (NOT reuse_eligible AND source_item_id=%s AND source_key=%s))
+                           ORDER BY reuse_eligible DESC LIMIT 1""",
+                        (item["owner_id"],kind,key,reuse_eligible,FINGERPRINT_ALGORITHM if reuse_eligible else None,
+                         reusable_fingerprint,item["id"],source_key))
+            extraction = cur.fetchone()
+            if not extraction:
+                continue
+            extraction_id = extraction["id"]
+            cur.execute("""INSERT INTO item_extraction_items(owner_id,extraction_id,item_id,content_version_id)
+                           VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                        (item["owner_id"],extraction_id,item["id"],item["content_version_id"]))
+            cur.execute("""SELECT id FROM item_extraction_items WHERE owner_id=%s AND extraction_id=%s
+                           AND item_id=%s AND content_version_id=%s""",
+                        (item["owner_id"],extraction_id,item["id"],item["content_version_id"]))
+            binding_id = cur.fetchone()["id"]
+            current_result = None
+            if extraction.get("current_result_id"):
+                cur.execute("""SELECT id,input_binding_id,provenance_status,outcome
+                               FROM extraction_results WHERE owner_id=%s AND extraction_id=%s AND id=%s""",
+                            (item["owner_id"],extraction_id,extraction["current_result_id"]))
+                current_result = cur.fetchone()
+            result_is_current_input = bool(current_result and current_result["input_binding_id"] == binding_id)
+            result_is_safe_reuse = bool(reuse_eligible and current_result and current_result["provenance_status"] == "verified")
+            selected_result_id = current_result["id"] if result_is_current_input or result_is_safe_reuse else None
+            cur.execute("""INSERT INTO item_extraction_heads(owner_id,item_id,extraction_type,recipe_family,
+                           desired_binding_id,successful_extraction_id,successful_binding_id,successful_result_id)
+                           VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
+                           ON CONFLICT(owner_id,item_id,extraction_type,recipe_family)
+                           DO UPDATE SET desired_binding_id=EXCLUDED.desired_binding_id,
+                             successful_extraction_id=COALESCE(EXCLUDED.successful_extraction_id,item_extraction_heads.successful_extraction_id),
+                             successful_binding_id=COALESCE(EXCLUDED.successful_binding_id,item_extraction_heads.successful_binding_id),
+                             successful_result_id=COALESCE(EXCLUDED.successful_result_id,item_extraction_heads.successful_result_id),
+                             updated_at=now()""",
+                        (item["owner_id"],item["id"],kind,kind,binding_id,
+                         extraction_id if selected_result_id else None,binding_id if selected_result_id else None,selected_result_id))
+            cur.execute("""SELECT 1 FROM item_extraction_jobs WHERE owner_id=%s AND input_binding_id=%s
+                           AND status IN ('pending','running')""", (item["owner_id"],binding_id))
+            has_active_job = cur.fetchone() is not None
+            if not selected_result_id and not has_active_job:
+                cur.execute("UPDATE item_extractions SET status='pending',last_error=NULL,stage='queued',updated_at=now() WHERE id=%s", (extraction_id,))
+                cur.execute("""INSERT INTO item_extraction_jobs(extraction_id,input_binding_id,item_id,content_version_id)
+                               VALUES(%s,%s,%s,%s)""",
+                            (extraction_id,binding_id,item["id"],item["content_version_id"]))
+            space_status = ("partially_completed" if current_result and current_result.get("outcome") == "partial" else
+                            "completed" if selected_result_id else "pending")
+            cur.execute("""INSERT INTO space_item_extractions
+                           (space_id,item_id,extraction_id,status,data,extracted_text,last_error,extracted_at,stage,
+                            posts_total,posts_completed,reels_total,reels_completed,pages_total,pages_completed)
+                           VALUES(%s,%s,%s,%s,NULL,NULL,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                           ON CONFLICT(space_id,item_id) DO UPDATE SET extraction_id=EXCLUDED.extraction_id,
+                             status=EXCLUDED.status,data=NULL,extracted_text=NULL,last_error=EXCLUDED.last_error,
+                             extracted_at=EXCLUDED.extracted_at,stage=EXCLUDED.stage,
+                             posts_total=EXCLUDED.posts_total,posts_completed=EXCLUDED.posts_completed,
+                             reels_total=EXCLUDED.reels_total,reels_completed=EXCLUDED.reels_completed,
+                             pages_total=EXCLUDED.pages_total,pages_completed=EXCLUDED.pages_completed,updated_at=now()
+                           WHERE space_item_extractions.selection_mode='follow_latest'""",
+                        (space_id,item["id"],extraction_id,space_status,extraction["last_error"],
+                         extraction["refreshed_at"] if selected_result_id else None,
+                         "completed" if selected_result_id else "queued",
+                         extraction["posts_total"] if selected_result_id else 0,
+                         extraction["posts_completed"] if selected_result_id else 0,
+                         extraction["reels_total"] if selected_result_id else 0,
+                         extraction["reels_completed"] if selected_result_id else 0,
+                         extraction["pages_total"] if selected_result_id else 0,
+                         extraction["pages_completed"] if selected_result_id else 0))
+
+
+def _extraction_type(content_type: str, source_url: str | None) -> str:
+    if content_type == "image":
+        return "image"
+    if not source_url:
+        return "document"
+    host = (urlparse(source_url).hostname or "").lower().removeprefix("www.")
+    path = urlparse(source_url).path.lower()
+    if host.endswith("instagram.com") and re.search(r"/(p|reel|reels|tv)/", path):
+        return "social_post"
+    if host.endswith("linkedin.com") and "/posts/" in path:
+        return "social_post"
+    if host in {"twitter.com","x.com"} and re.search(r"/[^/]+/status/", path):
+        return "social_post"
+    if host.endswith("instagram.com") or (host.endswith("linkedin.com") and "/in/" in path):
+        return "social_profile"
+    if host in {"twitter.com","x.com"} and len([p for p in path.split("/") if p]) == 1:
+        return "social_profile"
+    return "webpage"
 
 
 def remove_item(conn: psycopg.Connection, space_id: UUID, item_id: UUID, user_id: str) -> None:
