@@ -35,6 +35,7 @@ def _to_item(row: dict) -> ItemResponse:
         extracted_text=row.get("extracted_text"),
         created_at=row["created_at"].isoformat(),
         updated_at=row["updated_at"].isoformat(),
+        notion_subpage=bool(row.get("notion_subpage")),
     )
 
 

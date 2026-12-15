@@ -13,6 +13,7 @@ from app.core.errors import AppError, ConflictError, ForbiddenError, NotFoundErr
 from app.services.category_hooks import on_item_created
 from app.services.classification import classify_saved_item
 from app.services.link_dedup import try_upgrade_or_conflict_existing_url_item
+from app.services.sync_schema import sync_schema_ready
 
 
 def get_item_for_user(
@@ -84,16 +85,23 @@ def list_recent_items_for_user(
             """
             SELECT * FROM (
                 SELECT i.id, i.user_id, i.category_id, i.content_type, i.title, i.source_url,
-                       i.source_domain, i.source_section, i.extracted_text, i.created_at, i.updated_at, i.activity_at
+                       i.source_domain, i.source_section, i.extracted_text, i.created_at, i.updated_at, i.activity_at,
+                       EXISTS (SELECT 1 FROM notion_imported_pages np WHERE np.item_id = i.id AND np.parent_item_id IS NOT NULL) AS notion_subpage
                 FROM saved_items i
                 WHERE i.user_id = %s AND i.activity_at IS NOT NULL
-                  AND NOT EXISTS (SELECT 1 FROM imported_folder_items fi JOIN imported_folders f ON f.id = fi.folder_id WHERE fi.item_id = i.id AND f.user_id = i.user_id)
-                  AND NOT EXISTS (SELECT 1 FROM notion_imported_pages np WHERE np.item_id = i.id AND np.parent_item_id IS NOT NULL)
+                  -- Items from a whole-folder import sit inside the folder card; files picked on their own still show singly.
+                  AND NOT EXISTS (SELECT 1 FROM imported_folder_items fi JOIN imported_folders f ON f.id = fi.folder_id WHERE fi.item_id = i.id AND f.user_id = i.user_id AND NOT fi.picked_individually)
+                  -- Subpages imported together with their parent stay inside it; ones picked on their own later still show.
+                  AND NOT EXISTS (SELECT 1 FROM notion_imported_pages np JOIN saved_items p ON p.id = np.parent_item_id
+                                  WHERE np.item_id = i.id AND abs(extract(epoch FROM i.created_at - p.created_at)) < 120)
                 UNION ALL
                 -- source_section carries the folder's provider (notion / google_drive) so cards can colour it.
                 SELECT f.id, f.user_id, 'imported-folders'::text, 'folder'::text, f.name, NULL::text,
-                       NULL::text, f.provider, NULL::text, f.created_at, f.updated_at, f.updated_at
+                       NULL::text, f.provider, NULL::text, f.created_at, f.updated_at, f.updated_at, false
                 FROM imported_folders f WHERE f.user_id = %s
+                  -- A folder holding only individually picked files would just repeat them in Recents.
+                  AND (NOT EXISTS (SELECT 1 FROM imported_folder_items fi WHERE fi.folder_id = f.id)
+                       OR EXISTS (SELECT 1 FROM imported_folder_items fi WHERE fi.folder_id = f.id AND NOT fi.picked_individually))
             ) recent
             ORDER BY activity_at DESC, created_at DESC
             LIMIT %s OFFSET %s
@@ -288,6 +296,20 @@ def delete_item_for_user(
 def delete_items_for_user(conn: psycopg.Connection, *, item_ids: list[UUID], user_id: str) -> int:
     """Delete owned items in bulk; returns how many were removed."""
     with conn.cursor() as cur:
+        if sync_schema_ready(conn):
+            try:
+                with conn.transaction():  # savepoint: bookkeeping must never block the delete
+                    # Removed in Contexo stays removed: remember the source page/file so sync never suggests it again.
+                    cur.execute("""INSERT INTO import_suggestions(user_id,provider,change,external_id,kind,title,status)
+                                   SELECT %s,'notion','new',n.notion_id,'page',COALESCE(i.title,''),'ignored'
+                                   FROM notion_imported_pages n JOIN saved_items i ON i.id=n.item_id WHERE n.item_id=ANY(%s) AND n.user_id=%s
+                                   UNION ALL
+                                   SELECT %s,'google_drive','new',i.metadata->>'google_drive_file_id','file',COALESCE(i.title,''),'ignored'
+                                   FROM saved_items i WHERE i.id=ANY(%s) AND i.user_id=%s AND i.metadata ? 'google_drive_file_id'
+                                   ON CONFLICT (user_id,provider,external_id,change) DO UPDATE SET status='ignored',updated_at=now()""",
+                                (user_id, item_ids, user_id, user_id, item_ids, user_id))
+            except psycopg.Error:
+                pass
         # Suppress an item removed locally from a selected folder; remove a direct-file
         # selection. In either case the source file itself stays in Google Drive.
         cur.execute("""UPDATE sync_states AS st SET status='deleted',metadata=st.metadata || '{"user_removed":true}'::jsonb

@@ -31,13 +31,13 @@ export function NotionLogo({ className }: { className?: string }) {
 export function ConnectionCard({ tone, logo, children }: { tone: "drive" | "notion"; logo: ReactNode; children: ReactNode }) {
   return (
     <section
-      className="cx-glow relative h-full min-w-0 overflow-hidden rounded-[26px] border border-border bg-surface p-6 shadow-[0_22px_40px_-30px_var(--card-shadow)]"
+      className="cx-glow relative flex h-full min-w-0 flex-col overflow-hidden rounded-[26px] border border-border bg-surface p-6 shadow-[0_22px_40px_-30px_var(--card-shadow)]"
       style={{ "--c": `var(--fmt-${tone})` } as React.CSSProperties}
     >
       <span className="pointer-events-none absolute -bottom-10 -right-10 h-56 w-56 rotate-[-12deg] opacity-[0.09] blur-[2px]" aria-hidden>
         {logo}
       </span>
-      <div className="relative">{children}</div>
+      <div className="relative flex flex-1 flex-col">{children}</div>
     </section>
   );
 }

@@ -7,6 +7,7 @@ from contextlib import contextmanager
 def test_search_pages_and_databases(monkeypatch):
     page, db, source = (str(uuid4()) for _ in range(3))
     monkeypatch.setattr(notion, '_headers', lambda user: {})
+    monkeypatch.setattr(notion, '_mark_imported', lambda user, items: items)
     monkeypatch.setattr(notion, '_request', lambda *a, **k: {'results': [{'object':'page','id':page,'properties':{}}, {'object':'database','id':db,'title':[]}, {'object':'data_source','id':source,'parent':{'database_id':db},'title':[]}], 'has_more':False})
     result = notion.notion_items(query='', cursor=None, user=SimpleNamespace(user_id='user'))
     assert {(x['id'], x['type']) for x in result['items']} == {(page,'page'), (db,'database')}
@@ -19,7 +20,7 @@ def test_import_page_and_database(monkeypatch):
     monkeypatch.setattr(notion, '_snapshot', lambda headers, item_id, parent, seen, **k: ([{'id':item_id}], []))
     monkeypatch.setattr(notion, '_walk', lambda headers, roots, seen, strict_roots, **k: ([{'id': root[0]} for root in roots], []))
     saved = []
-    monkeypatch.setattr(notion, '_save', lambda owner, snapshots, warnings, database=None, **k: saved.append((owner, snapshots, database)) or len(snapshots))
+    monkeypatch.setattr(notion, '_save', lambda owner, snapshots, warnings, database=None, **k: saved.append((owner, snapshots, database)) or (len(snapshots), 0))
     result = notion.notion_import(notion.ImportRequest(items=[{'id':page,'type':'page'}, {'id':db,'type':'database'}]), user=SimpleNamespace(user_id='user'))
     assert all(r['ok'] and r['count'] == 1 for r in result['results'])
     assert saved[0][0] == 'user' and saved[0][2] is None
@@ -88,6 +89,7 @@ def test_page_only_import_skips_subpages(monkeypatch):
 def test_children_lists_subpages_inside_columns_and_database_rows(monkeypatch):
     page, column, sub, db_child, db, row = (str(uuid4()) for _ in range(6))
     monkeypatch.setattr(notion, '_headers', lambda user: {})
+    monkeypatch.setattr(notion, '_mark_imported', lambda user, items: items)
     def pages(headers, path, method='GET', body=None):
         if page in path: return [{'id': column, 'type': 'column_list', 'column_list': {}, 'has_children': True}, {'id': db_child, 'type': 'child_database', 'child_database': {'title': 'Tasks'}}]
         if column in path: return [{'id': sub, 'type': 'child_page', 'child_page': {'title': 'Inside column'}}]
@@ -103,9 +105,51 @@ def test_children_lists_subpages_inside_columns_and_database_rows(monkeypatch):
 def test_single_database_entry_goes_into_database_folder(monkeypatch):
     page, db = str(uuid4()), str(uuid4())
     monkeypatch.setattr(notion, '_headers', lambda user: {})
+    monkeypatch.setattr(notion, '_mark_imported', lambda user, items: items)
     monkeypatch.setattr(notion, '_snapshot', lambda headers, item_id, parent, seen, **k: ([{'id': item_id, 'database_id': db}], []))
     monkeypatch.setattr(notion, '_request', lambda headers, method, path, **kw: {'title': [{'plain_text': 'Class Notes'}]})
     saved = []
-    monkeypatch.setattr(notion, '_save', lambda owner, snapshots, warnings, database=None, **k: saved.append(database) or 1)
+    monkeypatch.setattr(notion, '_save', lambda owner, snapshots, warnings, database=None, **k: saved.append(database) or (1, 0))
     notion.notion_import(notion.ImportRequest(items=[{'id': page, 'type': 'page'}]), user=SimpleNamespace(user_id='u'))
     assert saved == [{'id': db, 'title': 'Class Notes', 'partial': True}]
+
+
+
+def test_already_imported_pages_are_flagged(monkeypatch):
+    seen, fresh = str(uuid4()), str(uuid4())
+    class Cur:
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def execute(self, sql, params): self.params = params
+        def fetchall(self): return [{'id': seen}]
+    class Conn:
+        def cursor(self): return Cur()
+    @contextmanager
+    def connection(): yield Conn()
+    monkeypatch.setattr(notion, 'get_connection', connection)
+    items = notion._mark_imported('u', [{'id': seen}, {'id': fresh}])
+    assert [i['imported'] for i in items] == [True, False]
+
+
+def test_single_subpage_is_placed_under_its_parent(monkeypatch):
+    child, parent, grandparent = (str(uuid4()) for _ in range(3))
+    imported = {grandparent}
+    monkeypatch.setattr(notion, '_is_imported', lambda user, notion_id: notion_id in imported)
+    monkeypatch.setattr(notion, '_snapshot', lambda headers, page_id, p, seen, **k: ([{'id': page_id, 'parent': None, 'parent_page_id': grandparent}], []))
+    saved = []
+    monkeypatch.setattr(notion, '_save', lambda user, pages, warnings, database=None, **k: saved.append([(p['id'], p['parent']) for p in pages]) or (len(pages), 0))
+    snapshots = [{'id': child, 'parent': None, 'parent_page_id': parent}]
+    notion._place_under_parent({}, 'u', snapshots)
+    # The missing parent is saved page-only under the already-imported grandparent; the child links under the parent.
+    assert saved == [[(parent, grandparent)]]
+    assert snapshots[0]['parent'] == parent
+
+
+def test_subpage_with_unshared_parent_stays_standalone(monkeypatch):
+    child = str(uuid4())
+    monkeypatch.setattr(notion, '_is_imported', lambda user, notion_id: False)
+    def unshared(*a, **k): raise notion.AppError('nope', code='notion_request_failed', status_code=502)
+    monkeypatch.setattr(notion, '_snapshot', unshared)
+    snapshots = [{'id': child, 'parent': None, 'parent_page_id': str(uuid4())}]
+    notion._place_under_parent({}, 'u', snapshots)
+    assert snapshots[0]['parent'] is None

@@ -14,6 +14,8 @@ class ItemResponse(BaseModel):
     extracted_text: str | None = None
     created_at: str
     updated_at: str
+    # A Notion page that lives inside another imported page (cards colour it differently).
+    notion_subpage: bool = False
 
 
 class ListItemsResponse(BaseModel):

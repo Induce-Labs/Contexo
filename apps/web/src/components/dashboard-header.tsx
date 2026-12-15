@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AccountMenu } from "@/components/account-menu";
 import { MoonIcon, SearchIcon, SunIcon } from "@/components/icons";
 import { getActiveTheme, toggleTheme, type ThemeMode } from "@/lib/theme";
+import { UpdatesBell } from "@/components/connections/UpdatesBell";
 
 const SEARCH_DEBOUNCE_MS = 250;
 const DEFAULT_RETURN_PATH = "/categories";
@@ -119,6 +120,7 @@ export function DashboardHeader() {
       </form>
 
       <div className="flex shrink-0 items-center gap-2">
+        <UpdatesBell />
         <button
           type="button"
           onClick={onToggleTheme}

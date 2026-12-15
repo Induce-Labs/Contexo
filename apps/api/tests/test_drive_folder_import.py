@@ -34,7 +34,7 @@ def test_folder_import_lists_nested_files(monkeypatch):
         return {'files': [{'id': 'file', 'name': 'Document', 'mimeType': 'application/pdf'}]}
     monkeypatch.setattr(cloud_imports, '_drive_json', drive)
     result = cloud_imports.expand_drive_folders(cloud_imports.ExpandDriveFolders(folder_ids=['root']), SimpleNamespace(user_id='user'))
-    assert result['items'] == [{'id': 'file', 'name': 'Document'}]
+    assert result['items'] == [{'id': 'file', 'name': 'Document', 'mime_type': 'application/pdf', 'size': None}]
 
 
 def test_import_processes_files_concurrently(monkeypatch):

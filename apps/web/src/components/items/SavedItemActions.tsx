@@ -8,9 +8,11 @@ import { deleteSavedItem, renameSavedItem, fetchUploadedFileUrl, type ItemRespon
 import { getAccessJwt } from "@/lib/auth/access-token";
 import { ChooseSpacesDialog } from "@/components/spaces/ChooseSpacesDialog";
 
-export function SavedItemActions({ item, name, onDeleted, onRenamed, onRemoveFromSpace, onStatus, inRow = false }: {
+export function SavedItemActions({ item, name, onDeleted, onRenamed, onRemoveFromSpace, onStatus, onError, inRow = false }: {
   item: ItemResponse; name: string; onDeleted: () => void; onRenamed: (item: ItemResponse) => void;
   onRemoveFromSpace?: () => void; onStatus: (message: string) => void; inRow?: boolean;
+  /** Real failures; falls back to onStatus. Info like "Added to Space." always goes to onStatus. */
+  onError?: (message: string) => void;
 }) {
   const [confirm, setConfirm] = useState(false);
   const [chooseSpace, setChooseSpace] = useState(false);
@@ -19,12 +21,12 @@ export function SavedItemActions({ item, name, onDeleted, onRenamed, onRemoveFro
   async function remove() {
     setBusy(true);
     try { await deleteSavedItem(await getAccessJwt(), item.id); setConfirm(false); onDeleted(); }
-    catch (error) { onStatus(error instanceof Error ? error.message : "Could not delete item."); }
+    catch (error) { (onError ?? onStatus)(error instanceof Error ? error.message : "Could not delete item."); }
     finally { setBusy(false); }
   }
   async function download() {
     const url = imageDownloadUrl(item);
-    if (!url) { try { const result = await fetchUploadedFileUrl(await getAccessJwt(), item.id); window.open(result.url, "_blank", "noopener,noreferrer"); } catch (error) { onStatus(error instanceof Error ? error.message : "Could not download file."); } return; }
+    if (!url) { try { const result = await fetchUploadedFileUrl(await getAccessJwt(), item.id); window.open(result.url, "_blank", "noopener,noreferrer"); } catch (error) { (onError ?? onStatus)(error instanceof Error ? error.message : "Could not download file."); } return; }
     setDownloading(true);
     try {
       const response = await fetch(url, { mode: "cors", credentials: "omit" });
