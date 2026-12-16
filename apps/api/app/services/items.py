@@ -55,7 +55,7 @@ def list_items_for_user(
         params.append(category_id)
         if category_id == "texts":
             clauses.append("NOT EXISTS (SELECT 1 FROM notion_imported_pages np WHERE np.item_id = saved_items.id AND np.parent_item_id IS NOT NULL)")
-            clauses.append("NOT EXISTS (SELECT 1 FROM imported_folder_items fi JOIN imported_folders f ON f.id=fi.folder_id WHERE fi.item_id=saved_items.id AND f.user_id=saved_items.user_id)")
+            clauses.append("NOT EXISTS (SELECT 1 FROM imported_folder_items fi JOIN provider_imported_folders f ON f.id=fi.folder_id WHERE fi.item_id=saved_items.id AND f.user_id=saved_items.user_id)")
     if source_section:
         clauses.append("COALESCE(source_section, 'others') = %s" if category_id == "links" else "source_section = %s")
         params.append(source_section)
@@ -98,7 +98,7 @@ def list_recent_items_for_user(
                 FROM saved_items i
                 WHERE i.user_id = %s AND i.activity_at IS NOT NULL
                   -- Items from a whole-folder import sit inside the folder card; files picked on their own still show singly.
-                  AND NOT EXISTS (SELECT 1 FROM imported_folder_items fi JOIN imported_folders f ON f.id = fi.folder_id WHERE fi.item_id = i.id AND f.user_id = i.user_id AND NOT fi.picked_individually)
+                  AND NOT EXISTS (SELECT 1 FROM imported_folder_items fi JOIN provider_imported_folders f ON f.id = fi.folder_id WHERE fi.item_id = i.id AND f.user_id = i.user_id AND NOT fi.picked_individually)
                   -- Subpages imported together with their parent stay inside it; ones picked on their own later still show.
                   AND NOT EXISTS (SELECT 1 FROM notion_imported_pages np JOIN saved_items p ON p.id = np.parent_item_id
                                   WHERE np.item_id = i.id AND abs(extract(epoch FROM i.created_at - p.created_at)) < 120)
@@ -106,7 +106,7 @@ def list_recent_items_for_user(
                 -- source_section carries the folder's provider (notion / google_drive) so cards can colour it.
                 SELECT f.id, f.user_id, 'imported-folders'::text, 'folder'::text, f.name, NULL::text,
                        NULL::text, f.provider, NULL::text, f.created_at, f.updated_at, f.updated_at, false
-                FROM imported_folders f WHERE f.user_id = %s
+                FROM provider_imported_folders f WHERE f.user_id = %s
                   -- A folder holding only individually picked files would just repeat them in Recents.
                   AND (NOT EXISTS (SELECT 1 FROM imported_folder_items fi WHERE fi.folder_id = f.id)
                        OR EXISTS (SELECT 1 FROM imported_folder_items fi WHERE fi.folder_id = f.id AND NOT fi.picked_individually))

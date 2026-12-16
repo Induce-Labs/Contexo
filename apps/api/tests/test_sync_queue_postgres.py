@@ -12,20 +12,30 @@ from app.services import sync_queue
 
 
 @pytest.fixture
-def database():
+def test_subject():
+    return f"queue-test-{uuid4()}"
+
+
+@pytest.fixture
+def database(test_subject):
     if os.environ.get("CONTEXO_TEST_SYNC_QUEUE") != "1":
         pytest.skip("Set CONTEXO_TEST_SYNC_QUEUE=1 to run rollback-only PostgreSQL tests")
     try:
         conn = psycopg.connect(get_settings().database_url, row_factory=dict_row)
     except psycopg.Error:
         pytest.fail("Could not connect to the configured test database", pytrace=False)
-    with conn:
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT set_config('app.auth_subject', %s, true)", (test_subject,))
+            cur.execute("SELECT register_current_app_user()")
         yield conn
+    finally:
         conn.rollback()
+        conn.close()
 
 
-def test_queue_deduplicates_and_reclaims_with_fencing(database):
-    user_id = f"queue-test-{uuid4()}"
+def test_queue_deduplicates_and_reclaims_with_fencing(database, test_subject):
+    user_id = test_subject
     with database.cursor() as cur:
         cur.execute("INSERT INTO connected_accounts(user_id,provider,status) VALUES (%s,'google_drive','connected') RETURNING id", (user_id,))
         account_id = cur.fetchone()["id"]
@@ -53,9 +63,9 @@ def test_queue_deduplicates_and_reclaims_with_fencing(database):
         assert cur.fetchone() == {"status": "pending", "attempts": 1, "last_error": "sync_failed"}
 
 
-def test_queue_refuses_another_users_root(database):
+def test_queue_refuses_another_users_root(database, test_subject):
     with database.cursor() as cur:
-        cur.execute("INSERT INTO connected_accounts(user_id,provider,status) VALUES (%s,'notion','connected') RETURNING id", (f"queue-test-{uuid4()}",))
+        cur.execute("INSERT INTO connected_accounts(user_id,provider,status) VALUES (%s,'notion','connected') RETURNING id", (test_subject,))
         account_id = cur.fetchone()["id"]
         cur.execute("INSERT INTO provider_sync_roots(connected_account_id,root_external_id) VALUES (%s,'root') RETURNING id", (account_id,))
         root_id = cur.fetchone()["id"]

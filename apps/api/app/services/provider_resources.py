@@ -251,7 +251,7 @@ def replace_selections(
 ) -> list[dict[str, Any]]:
     account, token = _account_and_token(conn, connection_id=connection_id, user_id=user_id)
     if len(items) > 100:
-        raise AppError("Select no more than 100 files or folders at a time.", code="selection_limit_exceeded", status_code=422)
+        raise AppError("Select no more than 100 files or collection_folders at a time.", code="selection_limit_exceeded", status_code=422)
     clean: dict[str, dict[str, Any]] = {}
     for item in items:
         external_id = str(item.get("external_id", "")).strip()

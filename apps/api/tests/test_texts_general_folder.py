@@ -28,7 +28,7 @@ class _FakeCursor:
     def execute(self, sql: str, params: tuple | list | None = None) -> None:
         query = " ".join(sql.split())
         params = tuple(params or ())
-        if "FROM folders" in query and "WHERE id = %s" in query and "COUNT" not in query:
+        if "FROM collection_folders" in query and "WHERE id = %s" in query and "COUNT" not in query:
             folder_id = params[0]
             for folder in self.conn.folders:
                 if folder["id"] == folder_id:
@@ -36,7 +36,7 @@ class _FakeCursor:
                     return
             self._result = None
             return
-        if "FROM folders" in query and "lower(name)" in query:
+        if "FROM collection_folders" in query and "lower(name)" in query:
             for folder in self.conn.folders:
                 if (
                     folder["user_id"] == params[0]
@@ -48,7 +48,7 @@ class _FakeCursor:
                     return
             self._result = None
             return
-        if query.startswith("INSERT INTO folders"):
+        if query.startswith("INSERT INTO collection_folders"):
             # (user_id, category_id, name) for General ensure
             # or (user_id, category_id, parent_folder_id, name) for create
             if len(params) == 3:
@@ -68,7 +68,7 @@ class _FakeCursor:
             self.conn.folders.append(row)
             self._result = row
             return
-        if query.startswith("INSERT INTO folder_items") and "SELECT" in query:
+        if query.startswith("INSERT INTO collection_folder_items") and "SELECT" in query:
             folder_id, user_id, category_id = params
             for item in self.conn.items:
                 if item["user_id"] != user_id or item["category_id"] != category_id:
@@ -79,11 +79,11 @@ class _FakeCursor:
                 self.conn.folder_items.append({"folder_id": folder_id, "item_id": item["id"]})
             self._result = None
             return
-        if query.startswith("INSERT INTO folder_items"):
+        if query.startswith("INSERT INTO collection_folder_items"):
             self.conn.folder_items.append({"folder_id": params[0], "item_id": params[1]})
             self._result = None
             return
-        if query.startswith("DELETE FROM folders"):
+        if query.startswith("DELETE FROM collection_folders"):
             folder_id, user_id = params
             before = len(self.conn.folders)
             self.conn.folders = [
@@ -94,7 +94,7 @@ class _FakeCursor:
             self.rowcount = before - len(self.conn.folders)
             self._result = None
             return
-        if "FROM folders f" in query and "item_count" in query:
+        if "FROM collection_folders f" in query and "item_count" in query:
             user_id = params[0]
             # Simplified list for tests: return all folders for the user/category.
             rows = []

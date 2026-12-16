@@ -28,7 +28,7 @@ def _space(conn: psycopg.Connection, space_id: UUID, user_id: str) -> dict[str, 
 def list_spaces(conn: psycopg.Connection, user_id: str) -> list[dict[str, Any]]:
     with conn.cursor() as cur:
         cur.execute("""SELECT s.id,s.name,s.description,s.created_at,s.updated_at,count(si.item_id)::int item_count
-                       FROM spaces s LEFT JOIN space_items si ON si.space_id=s.id
+                       FROM spaces s LEFT JOIN space_saved_items si ON si.space_id=s.id
                        WHERE s.user_id=%s GROUP BY s.id ORDER BY s.updated_at DESC""", (user_id,))
         return list(cur.fetchall())
 
@@ -36,7 +36,7 @@ def list_spaces(conn: psycopg.Connection, user_id: str) -> list[dict[str, Any]]:
 def get_space(conn: psycopg.Connection, space_id: UUID, user_id: str) -> dict[str, Any]:
     row = _space(conn, space_id, user_id)
     with conn.cursor() as cur:
-        cur.execute("SELECT count(*)::int AS item_count FROM space_items WHERE space_id=%s", (space_id,))
+        cur.execute("SELECT count(*)::int AS item_count FROM space_saved_items WHERE space_id=%s", (space_id,))
         row["item_count"] = cur.fetchone()["item_count"]
     return row
 
@@ -90,9 +90,9 @@ def list_items(conn: psycopg.Connection, space_id: UUID, user_id: str, *, limit:
                               left(i.extracted_text,500) AS extracted_text,
                               r.provenance_status AS extraction_provenance_status,
                               i.created_at,i.updated_at,si.added_at
-                       FROM space_items si JOIN saved_items i ON i.id=si.item_id
-                       LEFT JOIN space_item_extractions sx ON sx.space_id=si.space_id AND sx.item_id=si.item_id
-                       LEFT JOIN item_extractions e ON e.id=sx.extraction_id
+                       FROM space_saved_items si JOIN saved_items i ON i.id=si.item_id
+                       LEFT JOIN space_item_extraction_states sx ON sx.space_id=si.space_id AND sx.item_id=si.item_id
+                       LEFT JOIN extraction_identities e ON e.id=sx.extraction_id
                        LEFT JOIN extraction_results r ON r.owner_id=e.owner_id AND r.extraction_id=e.id
                             AND r.id=COALESCE(sx.pinned_result_id,e.current_result_id)
                        WHERE {' AND '.join(clauses)} ORDER BY {order}, i.id LIMIT %s OFFSET %s""", tuple(params))
@@ -107,7 +107,7 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
         cur.execute("SELECT count(DISTINCT id)::int AS n FROM saved_items WHERE user_id=%s AND id=ANY(%s)", (user_id,item_ids))
         if cur.fetchone()["n"] != len(set(item_ids)):
             raise AppError("One or more items were not found", code="item_not_found", status_code=404)
-        cur.execute("INSERT INTO space_items(space_id,item_id) SELECT %s, unnest(%s::uuid[]) ON CONFLICT DO NOTHING", (space_id,item_ids))
+        cur.execute("INSERT INTO space_saved_items(space_id,item_id) SELECT %s, unnest(%s::uuid[]) ON CONFLICT DO NOTHING", (space_id,item_ids))
         cur.execute("""SELECT i.id,i.owner_id,i.user_id,i.content_type,i.source_url,
                               CASE WHEN i.content_type='image' AND i.extracted_text ~* '^https?://'
                                    THEN i.extracted_text ELSE NULL END AS extracted_text,
@@ -160,7 +160,7 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
                           (f"image:{item['id']}" if kind == "image" else
                            f"file:{item['id']}" if not effective_url else effective_url.rstrip("/").lower()))
             stored_url = effective_url
-            cur.execute("""INSERT INTO item_extractions
+            cur.execute("""INSERT INTO extraction_identities
                            (user_id,source_item_id,source_key,source_url,extraction_type,recipe_key,
                             recipe_manifest,fingerprint_algorithm,input_fingerprint,provenance_status,reuse_eligible)
                            VALUES(%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s)
@@ -171,7 +171,7 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
             cur.execute("""SELECT id,last_error,refreshed_at,
                                   posts_total,posts_completed,reels_total,reels_completed,pages_total,pages_completed,
                                   current_result_id,reuse_eligible
-                           FROM item_extractions WHERE owner_id=%s AND extraction_type=%s AND recipe_key=%s
+                           FROM extraction_identities WHERE owner_id=%s AND extraction_type=%s AND recipe_key=%s
                              AND ((reuse_eligible AND %s AND fingerprint_algorithm=%s AND input_fingerprint=%s)
                                OR (NOT reuse_eligible AND source_item_id=%s AND source_key=%s))
                            ORDER BY reuse_eligible DESC LIMIT 1""",
@@ -181,10 +181,10 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
             if not extraction:
                 continue
             extraction_id = extraction["id"]
-            cur.execute("""INSERT INTO item_extraction_items(owner_id,extraction_id,item_id,content_version_id)
+            cur.execute("""INSERT INTO extraction_input_bindings(owner_id,extraction_id,item_id,content_version_id)
                            VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                         (item["owner_id"],extraction_id,item["id"],item["content_version_id"]))
-            cur.execute("""SELECT id FROM item_extraction_items WHERE owner_id=%s AND extraction_id=%s
+            cur.execute("""SELECT id FROM extraction_input_bindings WHERE owner_id=%s AND extraction_id=%s
                            AND item_id=%s AND content_version_id=%s""",
                         (item["owner_id"],extraction_id,item["id"],item["content_version_id"]))
             binding_id = cur.fetchone()["id"]
@@ -208,17 +208,17 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
                              updated_at=now()""",
                         (item["owner_id"],item["id"],kind,kind,binding_id,
                          extraction_id if selected_result_id else None,binding_id if selected_result_id else None,selected_result_id))
-            cur.execute("""SELECT 1 FROM item_extraction_jobs WHERE owner_id=%s AND input_binding_id=%s
+            cur.execute("""SELECT 1 FROM extraction_jobs WHERE owner_id=%s AND input_binding_id=%s
                            AND status IN ('pending','running')""", (item["owner_id"],binding_id))
             has_active_job = cur.fetchone() is not None
             if not selected_result_id and not has_active_job:
-                cur.execute("UPDATE item_extractions SET status='pending',last_error=NULL,stage='queued',updated_at=now() WHERE id=%s", (extraction_id,))
-                cur.execute("""INSERT INTO item_extraction_jobs(extraction_id,input_binding_id,item_id,content_version_id)
+                cur.execute("UPDATE extraction_identities SET status='pending',last_error=NULL,stage='queued',updated_at=now() WHERE id=%s", (extraction_id,))
+                cur.execute("""INSERT INTO extraction_jobs(extraction_id,input_binding_id,item_id,content_version_id)
                                VALUES(%s,%s,%s,%s)""",
                             (extraction_id,binding_id,item["id"],item["content_version_id"]))
             space_status = ("partially_completed" if current_result and current_result.get("outcome") == "partial" else
                             "completed" if selected_result_id else "pending")
-            cur.execute("""INSERT INTO space_item_extractions
+            cur.execute("""INSERT INTO space_item_extraction_states
                            (space_id,item_id,extraction_id,status,data,extracted_text,last_error,extracted_at,stage,
                             posts_total,posts_completed,reels_total,reels_completed,pages_total,pages_completed)
                            VALUES(%s,%s,%s,%s,NULL,NULL,%s,%s,%s,%s,%s,%s,%s,%s,%s)
@@ -228,7 +228,7 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
                              posts_total=EXCLUDED.posts_total,posts_completed=EXCLUDED.posts_completed,
                              reels_total=EXCLUDED.reels_total,reels_completed=EXCLUDED.reels_completed,
                              pages_total=EXCLUDED.pages_total,pages_completed=EXCLUDED.pages_completed,updated_at=now()
-                           WHERE space_item_extractions.selection_mode='follow_latest'""",
+                           WHERE space_item_extraction_states.selection_mode='follow_latest'""",
                         (space_id,item["id"],extraction_id,space_status,extraction["last_error"],
                          extraction["refreshed_at"] if selected_result_id else None,
                          "completed" if selected_result_id else "queued",
@@ -263,15 +263,15 @@ def _extraction_type(content_type: str, source_url: str | None) -> str:
 def remove_item(conn: psycopg.Connection, space_id: UUID, item_id: UUID, user_id: str) -> None:
     _space(conn, space_id, user_id)
     with conn.cursor() as cur:
-        cur.execute("DELETE FROM space_item_extractions WHERE space_id=%s AND item_id=%s", (space_id,item_id))
-        cur.execute("DELETE FROM space_items si USING saved_items i WHERE si.space_id=%s AND si.item_id=%s AND i.id=si.item_id AND i.user_id=%s", (space_id,item_id,user_id))
+        cur.execute("DELETE FROM space_item_extraction_states WHERE space_id=%s AND item_id=%s", (space_id,item_id))
+        cur.execute("DELETE FROM space_saved_items si USING saved_items i WHERE si.space_id=%s AND si.item_id=%s AND i.id=si.item_id AND i.user_id=%s", (space_id,item_id,user_id))
 
 
 def list_folders(conn: psycopg.Connection, space_id: UUID, user_id: str) -> list[dict[str, Any]]:
     _space(conn, space_id, user_id)
     with conn.cursor() as cur:
         cur.execute("""SELECT f.id,f.name,f.provider,count(fi.item_id)::int AS item_count,sf.added_at
-                       FROM space_folders sf JOIN imported_folders f ON f.id=sf.folder_id AND f.user_id=%s
+                       FROM space_imported_folders sf JOIN provider_imported_folders f ON f.id=sf.folder_id AND f.user_id=%s
                        LEFT JOIN imported_folder_items fi ON fi.folder_id=f.id
                        WHERE sf.space_id=%s GROUP BY f.id,sf.added_at ORDER BY sf.added_at DESC""", (user_id, space_id))
         return cur.fetchall()
@@ -280,13 +280,13 @@ def list_folders(conn: psycopg.Connection, space_id: UUID, user_id: str) -> list
 def add_folder(conn: psycopg.Connection, space_id: UUID, user_id: str, folder_id: UUID) -> None:
     _space(conn, space_id, user_id)
     with conn.cursor() as cur:
-        cur.execute("SELECT 1 FROM imported_folders WHERE id=%s AND user_id=%s", (folder_id, user_id))
+        cur.execute("SELECT 1 FROM provider_imported_folders WHERE id=%s AND user_id=%s", (folder_id, user_id))
         if not cur.fetchone():
             raise AppError("Folder not found", code="folder_not_found", status_code=404)
-        cur.execute("INSERT INTO space_folders(space_id,folder_id) VALUES (%s,%s) ON CONFLICT DO NOTHING", (space_id, folder_id))
+        cur.execute("INSERT INTO space_imported_folders(space_id,folder_id) VALUES (%s,%s) ON CONFLICT DO NOTHING", (space_id, folder_id))
 
 
 def remove_folder(conn: psycopg.Connection, space_id: UUID, folder_id: UUID, user_id: str) -> None:
     _space(conn, space_id, user_id)
     with conn.cursor() as cur:
-        cur.execute("DELETE FROM space_folders WHERE space_id=%s AND folder_id=%s", (space_id, folder_id))
+        cur.execute("DELETE FROM space_imported_folders WHERE space_id=%s AND folder_id=%s", (space_id, folder_id))

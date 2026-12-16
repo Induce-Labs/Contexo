@@ -17,7 +17,7 @@ router = APIRouter(prefix="/connections", tags=["connections"])
 def list_imported_folders(user: AuthenticatedUser = Depends(get_current_user)) -> dict:
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute("""SELECT f.id,f.name,f.provider,f.created_at,f.updated_at,count(fi.item_id)::int AS item_count
-                       FROM imported_folders f LEFT JOIN imported_folder_items fi ON fi.folder_id=f.id
+                       FROM provider_imported_folders f LEFT JOIN imported_folder_items fi ON fi.folder_id=f.id
                        WHERE f.user_id=%s GROUP BY f.id ORDER BY f.updated_at DESC""", (user.user_id,))
         return {"items": [{**row, "id": str(row["id"]), "created_at": row["created_at"].isoformat(), "updated_at": row["updated_at"].isoformat()} for row in cur.fetchall()]}
 
@@ -29,7 +29,7 @@ def get_imported_folder(folder_id: str, response: Response, user: AuthenticatedU
     except ValueError as exc:
         raise AppError("Folder not found.", code="folder_not_found", status_code=404) from exc
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute("SELECT id,name,provider FROM imported_folders WHERE id=%s AND user_id=%s", (folder_uuid, user.user_id))
+        cur.execute("SELECT id,name,provider FROM provider_imported_folders WHERE id=%s AND user_id=%s", (folder_uuid, user.user_id))
         folder = cur.fetchone()
         if not folder:
             raise AppError("Folder not found.", code="folder_not_found", status_code=404)
@@ -52,7 +52,7 @@ def delete_imported_folder(folder_id: str, user: AuthenticatedUser = Depends(get
     except ValueError as exc:
         raise AppError("Folder not found.", code="folder_not_found", status_code=404) from exc
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute("SELECT id FROM imported_folders WHERE id=%s AND user_id=%s", (folder_uuid, user.user_id))
+        cur.execute("SELECT id FROM provider_imported_folders WHERE id=%s AND user_id=%s", (folder_uuid, user.user_id))
         if not cur.fetchone():
             raise AppError("Folder not found.", code="folder_not_found", status_code=404)
         # Include Notion subpages of database entries; keep items another folder still holds.
@@ -65,5 +65,5 @@ def delete_imported_folder(folder_id: str, user: AuthenticatedUser = Depends(get
         item_ids = [row["item_id"] for row in cur.fetchall()]
         if item_ids:
             items_service.delete_items_for_user(conn, item_ids=item_ids, user_id=user.user_id)
-        cur.execute("DELETE FROM imported_folders WHERE id=%s AND user_id=%s", (folder_uuid, user.user_id))
+        cur.execute("DELETE FROM provider_imported_folders WHERE id=%s AND user_id=%s", (folder_uuid, user.user_id))
         conn.commit()

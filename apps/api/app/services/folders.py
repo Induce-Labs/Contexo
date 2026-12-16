@@ -28,7 +28,7 @@ def get_folder_for_user(
         cur.execute(
             """
             SELECT id, user_id, category_id, parent_folder_id, name, system_format, created_at, updated_at
-            FROM folders
+            FROM collection_folders
             WHERE id = %s
             """,
             (folder_id,),
@@ -71,10 +71,10 @@ def list_folders_for_user(
             SELECT f.id, f.user_id, f.category_id, f.parent_folder_id, f.name,
                    f.created_at, f.updated_at,
                    COALESCE(counts.item_count, 0)::int AS item_count
-            FROM folders f
+            FROM collection_folders f
             LEFT JOIN (
                 SELECT fi.folder_id, COUNT(*)::int AS item_count
-                FROM folder_items fi
+                FROM collection_folder_items fi
                 JOIN saved_items i ON i.id = fi.item_id
                 WHERE i.user_id = %s
                 GROUP BY fi.folder_id
@@ -104,7 +104,7 @@ def _ensure_general_folder_for_category(
         cur.execute(
             """
             SELECT id, user_id, category_id, parent_folder_id, name, created_at, updated_at
-            FROM folders
+            FROM collection_folders
             WHERE user_id = %s
               AND category_id = %s
               AND parent_folder_id IS NULL
@@ -119,7 +119,7 @@ def _ensure_general_folder_for_category(
             return existing
         cur.execute(
             """
-            INSERT INTO folders (user_id, category_id, parent_folder_id, name)
+            INSERT INTO collection_folders (user_id, category_id, parent_folder_id, name)
             VALUES (%s, %s, NULL, %s)
             RETURNING id, user_id, category_id, parent_folder_id, name, created_at, updated_at
             """,
@@ -166,13 +166,13 @@ def _attach_unfiled_items_to_general(
     with conn.cursor() as cur:
         cur.execute(
             """
-            INSERT INTO folder_items (folder_id, item_id)
+            INSERT INTO collection_folder_items (folder_id, item_id)
             SELECT %s, i.id
             FROM saved_items i
             WHERE i.user_id = %s
               AND i.category_id = %s
               AND NOT EXISTS (
-                  SELECT 1 FROM folder_items fi WHERE fi.item_id = i.id
+                  SELECT 1 FROM collection_folder_items fi WHERE fi.item_id = i.id
               )
             ON CONFLICT (folder_id, item_id) DO NOTHING
             """,
@@ -310,7 +310,7 @@ def create_folder_for_user(
     with conn.cursor() as cur:
         cur.execute(
             """
-            INSERT INTO folders (user_id, category_id, parent_folder_id, name)
+            INSERT INTO collection_folders (user_id, category_id, parent_folder_id, name)
             VALUES (%s, %s, %s, %s)
             RETURNING id, user_id, category_id, parent_folder_id, name, created_at, updated_at
             """,
@@ -340,7 +340,7 @@ def add_item_to_folder_for_user(
     with conn.cursor() as cur:
         cur.execute(
             """
-            INSERT INTO folder_items (folder_id, item_id)
+            INSERT INTO collection_folder_items (folder_id, item_id)
             VALUES (%s, %s)
             ON CONFLICT (folder_id, item_id) DO NOTHING
             """,
@@ -366,7 +366,7 @@ def move_item_to_folder_for_user(
         with conn.cursor() as cur:
             cur.execute(
                 """
-                DELETE FROM folder_items
+                DELETE FROM collection_folder_items
                 WHERE folder_id = %s AND item_id = %s
                 """,
                 (from_folder_id, item_id),
@@ -389,7 +389,7 @@ def list_folder_items_for_user(
                    i.source_domain, i.source_section,
                    left(i.extracted_text,500) AS extracted_text,
                    i.created_at, i.updated_at
-            FROM folder_items fi
+            FROM collection_folder_items fi
             JOIN saved_items i ON i.id = fi.item_id
             WHERE fi.folder_id = %s AND i.user_id = %s
             ORDER BY fi.added_at DESC
@@ -452,6 +452,6 @@ def delete_folder_for_user(
     ):
         raise ForbiddenError("The General folder cannot be removed")
     with conn.cursor() as cur:
-        cur.execute("DELETE FROM folders WHERE id = %s AND user_id = %s", (folder_id, user_id))
+        cur.execute("DELETE FROM collection_folders WHERE id = %s AND user_id = %s", (folder_id, user_id))
         if cur.rowcount != 1:
             raise ForbiddenError("You do not have access to this folder")

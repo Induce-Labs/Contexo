@@ -42,6 +42,6 @@ def test_recents_query_is_owner_scoped_and_uses_user_activity_order() -> None:
     assert rows[0]["user_id"] == "user-a"
     assert "WHERE i.user_id = %s AND i.activity_at IS NOT NULL" in cursor.query
     assert "f.user_id = i.user_id" in cursor.query
-    assert "FROM imported_folders f WHERE f.user_id = %s" in cursor.query
+    assert "FROM provider_imported_folders f WHERE f.user_id = %s" in cursor.query
     assert "ORDER BY activity_at DESC, created_at DESC" in cursor.query
     assert cursor.params == ("user-a", "user-a", 25, 10)

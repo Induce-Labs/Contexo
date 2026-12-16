@@ -100,12 +100,12 @@ def store_file(user_id: str, name: str, data: bytes, *, group: str | None = None
                             (user_id,item_id,content_version_id,key,detected.mime,len(data),
                              json.dumps({"original_filename":name,"storage_bucket":bucket,"sha256":content_hash})))
                 if category == "pdfs":
-                    cur.execute("""INSERT INTO folders (user_id,category_id,name,system_format)
+                    cur.execute("""INSERT INTO collection_folders (user_id,category_id,name,system_format)
                                    VALUES (%s,'pdfs',%s,%s)
                                    ON CONFLICT (user_id,system_format) WHERE system_format IS NOT NULL
                                    DO UPDATE SET system_format=EXCLUDED.system_format RETURNING id""", (user_id,GROUP_NAMES[detected.group],detected.group))
                     folder_id = cur.fetchone()["id"]
-                    cur.execute("INSERT INTO folder_items(folder_id,item_id) VALUES (%s,%s) ON CONFLICT DO NOTHING", (folder_id,item_id))
+                    cur.execute("INSERT INTO collection_folder_items(folder_id,item_id) VALUES (%s,%s) ON CONFLICT DO NOTHING", (folder_id,item_id))
             if category == "images":
                 add_image_item_to_general_folder(conn,user_id=user_id,item_id=item_id)
             conn.commit()

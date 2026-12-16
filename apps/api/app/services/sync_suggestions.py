@@ -140,7 +140,7 @@ def check_notion_database(user_id: str, folder: dict) -> None:
         _set_baselines(cur, user_id, found, known)
         _apply_diff(cur, user_id, "notion", "page", diff_entries(found, known), baselined=bool(folder.get("sync_baselined")), folder_id=folder["id"])
         _drop_vanished(cur, user_id, "notion", [entry["id"] for entry in found], folder_id=folder["id"])
-        cur.execute("UPDATE imported_folders SET sync_baselined=true WHERE id=%s", (folder["id"],))
+        cur.execute("UPDATE provider_imported_folders SET sync_baselined=true WHERE id=%s", (folder["id"],))
         conn.commit()
 
 
@@ -227,7 +227,7 @@ def check_drive(user_id: str, folder_id: UUID | None = None) -> None:
     if folder_id is None and not _drive_changed(user_id, account, headers):
         return
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute("SELECT id,external_id,sync_baselined FROM imported_folders WHERE user_id=%s AND provider='google_drive'" + (" AND id=%s" if folder_id else ""),
+        cur.execute("SELECT id,external_id,sync_baselined FROM provider_imported_folders WHERE user_id=%s AND provider='google_drive'" + (" AND id=%s" if folder_id else ""),
                     (user_id, folder_id) if folder_id else (user_id,))
         folders = cur.fetchall()
     user = AuthenticatedUser(user_id=user_id, email=None, name=None, claims={})
@@ -245,7 +245,7 @@ def check_drive(user_id: str, folder_id: UUID | None = None) -> None:
             known = {row["fid"]: (row["id"], None) for row in cur.fetchall()}
             _apply_diff(cur, user_id, "google_drive", "file", diff_entries(found, known), baselined=bool(folder["sync_baselined"]), folder_id=folder["id"])
             _drop_vanished(cur, user_id, "google_drive", [entry["id"] for entry in found], folder_id=folder["id"])
-            cur.execute("UPDATE imported_folders SET sync_baselined=true WHERE id=%s", (folder["id"],))
+            cur.execute("UPDATE provider_imported_folders SET sync_baselined=true WHERE id=%s", (folder["id"],))
             conn.commit()
 
 
@@ -255,9 +255,9 @@ def check(user_id: str, *, folder_id: UUID | None = None, item_id: UUID | None =
     """One folder/database, one page tree, or everything (databases always; page trees only when asked)."""
     with get_connection() as conn, conn.cursor() as cur:
         if folder_id:
-            cur.execute("SELECT id,provider,external_id,sync_baselined FROM imported_folders WHERE user_id=%s AND id=%s", (user_id, folder_id))
+            cur.execute("SELECT id,provider,external_id,sync_baselined FROM provider_imported_folders WHERE user_id=%s AND id=%s", (user_id, folder_id))
         else:
-            cur.execute("SELECT id,provider,external_id,sync_baselined FROM imported_folders WHERE user_id=%s AND provider='notion'", (user_id,))
+            cur.execute("SELECT id,provider,external_id,sync_baselined FROM provider_imported_folders WHERE user_id=%s AND provider='notion'", (user_id,))
         folders = cur.fetchall()
         pages = []
         if include_pages and not folder_id and not item_id:
@@ -294,7 +294,7 @@ def list_updates(user_id: str) -> list[dict]:
                               count(*) FILTER (WHERE s.change='new')::int AS new_count,
                               count(*) FILTER (WHERE s.change='updated')::int AS updated_count, max(s.updated_at) AS latest
                        FROM import_suggestions s
-                       LEFT JOIN imported_folders f ON f.id=s.folder_id AND f.user_id=s.user_id
+                       LEFT JOIN provider_imported_folders f ON f.id=s.folder_id AND f.user_id=s.user_id
                        LEFT JOIN saved_items i ON i.id=s.parent_item_id AND i.user_id=s.user_id
                        WHERE s.user_id=%s AND s.status='pending' AND (s.folder_id IS NOT NULL OR s.parent_item_id IS NOT NULL)
                          -- New Notion pages already show in the Notion picker ("N new"); notify only when text changed.
@@ -332,7 +332,7 @@ def apply(user_id: str, import_ids: list[UUID], ignore_ids: list[UUID]) -> dict:
             cur.execute("UPDATE import_suggestions SET status='ignored',updated_at=now() WHERE user_id=%s AND status='pending' AND id=ANY(%s)", (user_id, ignore_ids))
         if import_ids:
             cur.execute("""SELECT s.id,s.provider,s.change,s.external_id,s.title,f.external_id AS folder_external_id
-                           FROM import_suggestions s LEFT JOIN imported_folders f ON f.id=s.folder_id
+                           FROM import_suggestions s LEFT JOIN provider_imported_folders f ON f.id=s.folder_id
                            WHERE s.user_id=%s AND s.status='pending' AND s.id=ANY(%s)""", (user_id, import_ids))
             for row in cur.fetchall():
                 if row["provider"] == "notion":
@@ -358,11 +358,11 @@ def baseline_after_import(user_id: str, provider: str, items: list[dict]) -> Non
         folders, pages = [], []
         for item in items:
             if provider == "google_drive" and item.get("type") == "folder" or provider == "notion" and item.get("type") == "database":
-                cur.execute("SELECT id FROM imported_folders WHERE user_id=%s AND provider=%s AND external_id=%s", (user_id, provider, item["id"]))
+                cur.execute("SELECT id FROM provider_imported_folders WHERE user_id=%s AND provider=%s AND external_id=%s", (user_id, provider, item["id"]))
                 folders += [row["id"] for row in cur.fetchall()]
             elif provider == "google_drive" and item.get("type") == "file" and item.get("folder_id"):
                 # Files picked from a folder: the rest of that folder becomes the skipped starting point.
-                cur.execute("SELECT id FROM imported_folders WHERE user_id=%s AND provider='google_drive' AND external_id=%s AND NOT sync_baselined", (user_id, item["folder_id"]))
+                cur.execute("SELECT id FROM provider_imported_folders WHERE user_id=%s AND provider='google_drive' AND external_id=%s AND NOT sync_baselined", (user_id, item["folder_id"]))
                 folders += [row["id"] for row in cur.fetchall() if row["id"] not in folders]
             elif provider == "notion" and item.get("type") == "page":
                 cur.execute("SELECT item_id FROM notion_imported_pages WHERE user_id=%s AND notion_id=%s", (user_id, item["id"]))

@@ -281,7 +281,7 @@ def _save(user_id: str, snapshots: list[dict], warnings: list[str], database: di
         cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("notion-save:" + user_id,))
         folder_id = None
         if database:
-            cur.execute("""INSERT INTO imported_folders(user_id,provider,external_id,name) VALUES (%s,'notion',%s,%s)
+            cur.execute("""INSERT INTO provider_imported_folders(user_id,provider,external_id,name) VALUES (%s,'notion',%s,%s)
                         ON CONFLICT(user_id,provider,external_id) DO UPDATE SET name=EXCLUDED.name,updated_at=now() RETURNING id""", (user_id, database["id"], database["title"]))
             folder_id = cur.fetchone()["id"]
         # Parents too, so a page can be linked under a parent saved in an earlier import.
@@ -406,7 +406,7 @@ def _mark_imported(user_id: str, items: list[dict]) -> list[dict]:
         return items
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute("""SELECT notion_id AS id FROM notion_imported_pages WHERE user_id=%s AND notion_id=ANY(%s::text[])
-                       UNION SELECT external_id FROM imported_folders WHERE user_id=%s AND provider='notion' AND external_id=ANY(%s::text[])""",
+                       UNION SELECT external_id FROM provider_imported_folders WHERE user_id=%s AND provider='notion' AND external_id=ANY(%s::text[])""",
                     (user_id, ids, user_id, ids))
         imported = {row["id"] for row in cur.fetchall()}
     return [{**item, "imported": item["id"] in imported} for item in items]

@@ -217,13 +217,13 @@ def _set_progress(settings, extraction_id, job_id, lease_token, **values):
     affected_space_ids: list[str] = []
     with _worker_connect(settings) as conn, conn.cursor() as cur:
         if assignments:
-            cur.execute(f"""UPDATE item_extractions SET {','.join(assignments)},updated_at=now()
-                           WHERE id=%s AND EXISTS (SELECT 1 FROM item_extraction_jobs j
+            cur.execute(f"""UPDATE extraction_identities SET {','.join(assignments)},updated_at=now()
+                           WHERE id=%s AND EXISTS (SELECT 1 FROM extraction_jobs j
                              JOIN item_extraction_heads h ON h.owner_id=j.owner_id AND h.item_id=j.item_id
                                AND h.desired_binding_id=j.input_binding_id
                              WHERE j.id=%s AND j.lease_token=%s AND j.status='running')""", params)
-            cur.execute(f"""UPDATE space_item_extractions SET {','.join(assignments)},updated_at=now()
-                           WHERE extraction_id=%s AND EXISTS (SELECT 1 FROM item_extraction_jobs j
+            cur.execute(f"""UPDATE space_item_extraction_states SET {','.join(assignments)},updated_at=now()
+                           WHERE extraction_id=%s AND EXISTS (SELECT 1 FROM extraction_jobs j
                              JOIN item_extraction_heads h ON h.owner_id=j.owner_id AND h.item_id=j.item_id
                                AND h.desired_binding_id=j.input_binding_id
                              WHERE j.id=%s AND j.lease_token=%s AND j.status='running')
@@ -242,7 +242,7 @@ def run_once() -> bool:
             cur.execute("""WITH candidate AS (
                 SELECT j.id,j.extraction_id,COALESCE(cv.source_url,e.source_url) AS source_url,e.extraction_type,e.source_key,e.user_id,
                        e.owner_id,j.input_binding_id,j.item_id,j.content_version_id
-                FROM item_extraction_jobs j JOIN item_extractions e ON e.id=j.extraction_id
+                FROM extraction_jobs j JOIN extraction_identities e ON e.id=j.extraction_id
                 JOIN content_versions cv ON cv.owner_id=j.owner_id AND cv.item_id=j.item_id
                      AND cv.id=j.content_version_id
                 WHERE (j.status='pending' AND j.available_at<=now())
@@ -261,7 +261,7 @@ def run_once() -> bool:
             cur.execute("""UPDATE extraction_job_attempts SET status='abandoned',lease_token=NULL,
                            lease_expires_at=NULL,finished_at=now(),error_code='lease_expired'
                            WHERE job_id=%s AND status='running' AND lease_expires_at<now()""", (job_id,))
-            cur.execute("""UPDATE item_extraction_jobs SET status='running',attempts=attempts+1,
+            cur.execute("""UPDATE extraction_jobs SET status='running',attempts=attempts+1,
                            lease_token=%s,lease_expires_at=now()+interval '10 minutes'
                            WHERE id=%s RETURNING attempts""", (lease, job_id))
             attempt_no = cur.fetchone()[0]
@@ -271,8 +271,8 @@ def run_once() -> bool:
                         (owner_id, extraction_id, job_id, attempt_no, lease))
             attempt_id = cur.fetchone()[0]
             start_stage = 'downloading_file' if kind in {'document','image'} else 'fetching_profile'
-            cur.execute("UPDATE item_extractions SET status='running',stage=%s,posts_total=0,posts_completed=0,reels_total=0,reels_completed=0,pages_total=0,pages_completed=0,updated_at=now() WHERE id=%s", (start_stage,extraction_id))
-            cur.execute("UPDATE space_item_extractions SET status='running',stage=%s,posts_total=0,posts_completed=0,reels_total=0,reels_completed=0,pages_total=0,pages_completed=0,updated_at=now() WHERE extraction_id=%s RETURNING space_id", (start_stage,extraction_id))
+            cur.execute("UPDATE extraction_identities SET status='running',stage=%s,posts_total=0,posts_completed=0,reels_total=0,reels_completed=0,pages_total=0,pages_completed=0,updated_at=now() WHERE id=%s", (start_stage,extraction_id))
+            cur.execute("UPDATE space_item_extraction_states SET status='running',stage=%s,posts_total=0,posts_completed=0,reels_total=0,reels_completed=0,pages_total=0,pages_completed=0,updated_at=now() WHERE extraction_id=%s RETURNING space_id", (start_stage,extraction_id))
             affected_space_ids = [str(row[0]) for row in cur.fetchall()]
             conn.commit()
     space_events.publish_many(affected_space_ids)
@@ -366,7 +366,7 @@ def run_once() -> bool:
                              json.dumps(call.get("response_record",{})),call.get("request_at") or datetime.now(timezone.utc),
                              call.get("response_at"),json.dumps(call.get("attestation")) if call.get("attestation") is not None else None))
                 evidence_ids.append(cur.fetchone()[0])
-            cur.execute("SELECT status,lease_token FROM item_extraction_jobs WHERE id=%s FOR UPDATE", (job_id,))
+            cur.execute("SELECT status,lease_token FROM extraction_jobs WHERE id=%s FOR UPDATE", (job_id,))
             active_job = cur.fetchone()
             if not active_job or active_job[0] != "running" or active_job[1] != lease:
                 cur.execute("""UPDATE extraction_job_attempts SET status='abandoned',lease_token=NULL,
@@ -393,7 +393,7 @@ def run_once() -> bool:
                              json.dumps({"provider":"AnyAPI" if evidence_ids else "local",
                                          "requests":[{"sku":c.get("sku"),"cost_usd":c.get("cost")} for c in calls]})))
                 result_id = cur.fetchone()[0]
-                cur.execute("""UPDATE item_extractions e SET current_result_id=%s,
+                cur.execute("""UPDATE extraction_identities e SET current_result_id=%s,
                                provenance_status=%s,refreshed_at=now(),updated_at=now()
                                WHERE e.id=%s AND NOT EXISTS(
                                  SELECT 1 FROM extraction_results previous
@@ -412,24 +412,24 @@ def run_once() -> bool:
                                  successful_result_id=EXCLUDED.successful_result_id,updated_at=now()
                                WHERE item_extraction_heads.successful_result_id IS NULL
                                   OR NOT EXISTS(
-                                    SELECT 1 FROM item_extraction_items prior_binding
+                                    SELECT 1 FROM extraction_input_bindings prior_binding
                                     JOIN content_versions prior_version ON prior_version.owner_id=prior_binding.owner_id
                                       AND prior_version.item_id=prior_binding.item_id AND prior_version.id=prior_binding.content_version_id
-                                    JOIN item_extraction_items this_binding ON this_binding.owner_id=%s AND this_binding.id=%s
+                                    JOIN extraction_input_bindings this_binding ON this_binding.owner_id=%s AND this_binding.id=%s
                                     JOIN content_versions this_version ON this_version.owner_id=this_binding.owner_id
                                       AND this_version.item_id=this_binding.item_id AND this_version.id=this_binding.content_version_id
                                     WHERE prior_binding.id=item_extraction_heads.successful_binding_id
                                       AND prior_version.version_no>this_version.version_no)""",
                             (owner_id,item_id,kind,kind,input_binding_id,extraction_id,input_binding_id,result_id,
                              owner_id,input_binding_id))
-                cur.execute("""UPDATE item_extractions SET status=%s,last_error=%s,stage='completed',
+                cur.execute("""UPDATE extraction_identities SET status=%s,last_error=%s,stage='completed',
                                pages_total=%s,pages_completed=%s,duration_ms=%s,updated_at=now()
                                WHERE id=%s AND EXISTS(SELECT 1 FROM item_extraction_heads h
                                  WHERE h.owner_id=%s AND h.item_id=%s AND h.extraction_type=%s
                                    AND h.recipe_family=%s AND h.desired_binding_id=%s)""",
                             (final_status,partial_error,pages_processed,pages_processed,duration_ms,extraction_id,
                              owner_id,item_id,kind,kind,input_binding_id))
-                cur.execute("""UPDATE space_item_extractions SET status=%s,last_error=%s,stage='completed',
+                cur.execute("""UPDATE space_item_extraction_states SET status=%s,last_error=%s,stage='completed',
                                pages_total=%s,pages_completed=%s,duration_ms=%s,extracted_at=now(),updated_at=now()
                                WHERE extraction_id=%s AND owner_id=%s AND item_id=%s AND EXISTS(
                                  SELECT 1 FROM item_extraction_heads h WHERE h.owner_id=%s AND h.item_id=%s
@@ -438,25 +438,25 @@ def run_once() -> bool:
                             (final_status,partial_error,pages_processed,pages_processed,duration_ms,extraction_id,
                              owner_id,item_id,owner_id,item_id,kind,kind,input_binding_id))
                 affected_space_ids = [str(row[0]) for row in cur.fetchall()]
-                cur.execute("UPDATE item_extraction_jobs SET status='completed',lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE id=%s AND lease_token=%s", (job_id, lease))
+                cur.execute("UPDATE extraction_jobs SET status='completed',lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE id=%s AND lease_token=%s", (job_id, lease))
                 cur.execute("""UPDATE extraction_job_attempts SET status=%s,lease_token=NULL,lease_expires_at=NULL,
                                finished_at=now(),error_code=%s,error_detail=%s WHERE id=%s AND lease_token=%s""",
                             ("partial" if final_status == "partially_completed" else "completed",partial_error,partial_error,attempt_id,lease))
             else:
                 if not calls:
                     cur.execute("INSERT INTO anyapi_requests(extraction_id,sku,provider,succeeded) VALUES(%s,%s,'AnyAPI',false)", (extraction_id, failed_sku))
-                cur.execute("""UPDATE item_extractions SET status='failed',last_error=%s,duration_ms=%s,updated_at=now()
+                cur.execute("""UPDATE extraction_identities SET status='failed',last_error=%s,duration_ms=%s,updated_at=now()
                                WHERE id=%s AND EXISTS(SELECT 1 FROM item_extraction_heads h
                                  WHERE h.owner_id=%s AND h.item_id=%s AND h.desired_binding_id=%s)""",
                             (error,duration_ms,extraction_id,owner_id,item_id,input_binding_id))
-                cur.execute("""UPDATE space_item_extractions SET status='failed',last_error=%s,duration_ms=%s,updated_at=now()
+                cur.execute("""UPDATE space_item_extraction_states SET status='failed',last_error=%s,duration_ms=%s,updated_at=now()
                                WHERE extraction_id=%s AND owner_id=%s AND item_id=%s AND EXISTS(
                                  SELECT 1 FROM item_extraction_heads h WHERE h.owner_id=%s AND h.item_id=%s
                                    AND h.desired_binding_id=%s)
                                RETURNING space_id""",
                             (error,duration_ms,extraction_id,owner_id,item_id,owner_id,item_id,input_binding_id))
                 affected_space_ids = [str(row[0]) for row in cur.fetchall()]
-                cur.execute("UPDATE item_extraction_jobs SET status=CASE WHEN attempts>=5 OR %s=false THEN 'dead' ELSE 'pending' END,available_at=now()+make_interval(secs=>least(3600,power(2,attempts)::int*30)),lease_token=NULL,lease_expires_at=NULL,last_error=%s,updated_at=now() WHERE id=%s AND lease_token=%s", (retryable,error,job_id,lease))
+                cur.execute("UPDATE extraction_jobs SET status=CASE WHEN attempts>=5 OR %s=false THEN 'dead' ELSE 'pending' END,available_at=now()+make_interval(secs=>least(3600,power(2,attempts)::int*30)),lease_token=NULL,lease_expires_at=NULL,last_error=%s,updated_at=now() WHERE id=%s AND lease_token=%s", (retryable,error,job_id,lease))
                 cur.execute("""UPDATE extraction_job_attempts SET status='failed',lease_token=NULL,lease_expires_at=NULL,
                                finished_at=now(),error_code=%s,error_detail=%s WHERE id=%s AND lease_token=%s""",
                             (error[:120],error[:2000],attempt_id,lease))

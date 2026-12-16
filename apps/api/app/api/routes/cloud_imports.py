@@ -48,7 +48,7 @@ def _direct_headers(user_id: str, account: dict) -> dict[str, str]:
 
 def _imported_folder(user_id: str, provider: str, external_id: str, name: str) -> str:
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute("""INSERT INTO imported_folders (user_id,provider,external_id,name)
+        cur.execute("""INSERT INTO provider_imported_folders (user_id,provider,external_id,name)
                        VALUES (%s,%s,%s,%s) ON CONFLICT (user_id,provider,external_id)
                        DO UPDATE SET name=EXCLUDED.name, updated_at=now() RETURNING id""", (user_id, provider, external_id, name))
         folder_id = str(cur.fetchone()["id"])
@@ -60,7 +60,7 @@ def _attach_imported_item(user_id: str, folder_id: str, item_id: str, picked_ind
     """Put an item in an imported folder. Picked-on-its-own files still show as single cards in Recents."""
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute("""INSERT INTO imported_folder_items(folder_id,item_id,picked_individually)
-                       SELECT f.id,i.id,%s FROM imported_folders f JOIN saved_items i ON i.user_id=f.user_id
+                       SELECT f.id,i.id,%s FROM provider_imported_folders f JOIN saved_items i ON i.user_id=f.user_id
                        WHERE f.id=%s AND i.id=%s AND f.user_id=%s ON CONFLICT DO NOTHING""", (picked_individually, folder_id, item_id, user_id))
         conn.commit()
 

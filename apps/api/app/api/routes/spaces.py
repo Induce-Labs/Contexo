@@ -97,9 +97,9 @@ def _space_extraction_status(space_id: UUID, user_id: str) -> dict:
                            sx.status,sx.stage,sx.posts_total,sx.posts_completed,sx.reels_total,sx.reels_completed,
                            sx.pages_total,sx.pages_completed,r.data #>> '{extraction,message}' AS message,
                            sx.last_error,sx.extracted_at,sx.updated_at
-                           FROM space_item_extractions sx JOIN space_items si ON si.space_id=sx.space_id AND si.item_id=sx.item_id
+                           FROM space_item_extraction_states sx JOIN space_saved_items si ON si.space_id=sx.space_id AND si.item_id=sx.item_id
                            JOIN saved_items i ON i.id=si.item_id
-                           LEFT JOIN item_extractions e ON e.id=sx.extraction_id
+                           LEFT JOIN extraction_identities e ON e.id=sx.extraction_id
                            LEFT JOIN extraction_results r ON r.owner_id=e.owner_id AND r.extraction_id=e.id
                                 AND r.id=COALESCE(sx.pinned_result_id,e.current_result_id)
                            WHERE sx.space_id=%s ORDER BY sx.updated_at DESC""", (space_id,))
@@ -154,9 +154,9 @@ def refresh_extraction(space_id: UUID, item_id: UUID, user: AuthenticatedUser = 
         with conn.cursor() as cur:
             cur.execute("""SELECT sx.extraction_id,e.extraction_type,x.id AS input_binding_id,
                                   x.item_id,x.content_version_id
-                           FROM space_item_extractions sx JOIN saved_items i ON i.id=sx.item_id
-                           JOIN item_extractions e ON e.id=sx.extraction_id
-                           JOIN item_extraction_items x ON x.extraction_id=e.id AND x.item_id=i.id
+                           FROM space_item_extraction_states sx JOIN saved_items i ON i.id=sx.item_id
+                           JOIN extraction_identities e ON e.id=sx.extraction_id
+                           JOIN extraction_input_bindings x ON x.extraction_id=e.id AND x.item_id=i.id
                            WHERE sx.space_id=%s AND sx.item_id=%s AND i.user_id=%s
                              AND x.content_version_id=(SELECT v.id FROM content_versions v WHERE v.owner_id=i.owner_id AND v.item_id=i.id ORDER BY v.version_no DESC LIMIT 1)
                            FOR UPDATE OF sx""", (space_id,item_id,user.user_id))
@@ -165,11 +165,11 @@ def refresh_extraction(space_id: UUID, item_id: UUID, user: AuthenticatedUser = 
                 from app.core.errors import AppError
                 raise AppError("Extraction not found",code="not_found",status_code=404)
             extraction_id=row["extraction_id"]
-            cur.execute("UPDATE item_extractions SET status='pending',last_error=NULL,stage='queued',pages_total=0,pages_completed=0,updated_at=now() WHERE id=%s", (extraction_id,))
-            cur.execute("UPDATE space_item_extractions SET status='pending',last_error=NULL,stage='queued',pages_total=0,pages_completed=0,updated_at=now() WHERE extraction_id=%s RETURNING space_id", (extraction_id,))
+            cur.execute("UPDATE extraction_identities SET status='pending',last_error=NULL,stage='queued',pages_total=0,pages_completed=0,updated_at=now() WHERE id=%s", (extraction_id,))
+            cur.execute("UPDATE space_item_extraction_states SET status='pending',last_error=NULL,stage='queued',pages_total=0,pages_completed=0,updated_at=now() WHERE extraction_id=%s RETURNING space_id", (extraction_id,))
             affected_space_ids = [str(row[0]) for row in cur.fetchall()]
-            cur.execute("UPDATE item_extraction_jobs SET status='dead',updated_at=now() WHERE extraction_id=%s AND status IN ('pending','running')", (extraction_id,))
-            cur.execute("""INSERT INTO item_extraction_jobs(extraction_id,input_binding_id,item_id,content_version_id)
+            cur.execute("UPDATE extraction_jobs SET status='dead',updated_at=now() WHERE extraction_id=%s AND status IN ('pending','running')", (extraction_id,))
+            cur.execute("""INSERT INTO extraction_jobs(extraction_id,input_binding_id,item_id,content_version_id)
                            VALUES(%s,%s,%s,%s)""",
                         (extraction_id,row["input_binding_id"],row["item_id"],row["content_version_id"]))
         conn.commit()
