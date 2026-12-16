@@ -1,8 +1,9 @@
 """User-owned imported folders, independent of any connection provider."""
 
+import time
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, Response
 
 from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.db import get_connection
@@ -22,7 +23,7 @@ def list_imported_folders(user: AuthenticatedUser = Depends(get_current_user)) -
 
 
 @router.get("/imported-folders/{folder_id}")
-def get_imported_folder(folder_id: str, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+def get_imported_folder(folder_id: str, response: Response, user: AuthenticatedUser = Depends(get_current_user), limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0)) -> dict:
     try:
         folder_uuid = UUID(folder_id)
     except ValueError as exc:
@@ -32,11 +33,15 @@ def get_imported_folder(folder_id: str, user: AuthenticatedUser = Depends(get_cu
         folder = cur.fetchone()
         if not folder:
             raise AppError("Folder not found.", code="folder_not_found", status_code=404)
+        started=time.perf_counter()
         cur.execute("""SELECT i.id,i.category_id,i.content_type,i.title,i.source_url,i.source_domain,i.source_section,i.created_at,i.updated_at
                        FROM imported_folder_items fi JOIN saved_items i ON i.id=fi.item_id
-                       WHERE fi.folder_id=%s AND i.user_id=%s ORDER BY i.created_at DESC""", (folder_uuid, user.user_id))
+                       WHERE fi.folder_id=%s AND i.user_id=%s ORDER BY i.created_at DESC LIMIT %s OFFSET %s""", (folder_uuid, user.user_id, limit, offset))
         rows = cur.fetchall()
-        return {"id": str(folder["id"]), "name": folder["name"], "provider": folder["provider"], "items": [{**row, "id": str(row["id"]), "created_at": row["created_at"].isoformat(), "updated_at": row["updated_at"].isoformat()} for row in rows]}
+        response.headers["X-Response-Rows"]=str(len(rows))
+        response.headers["X-Database-Work-Ms"]=str(max(0,int((time.perf_counter()-started)*1000)))
+        response.headers["X-Large-Content-Fields"]="extracted_text,extraction_data excluded"
+        return {"id": str(folder["id"]), "name": folder["name"], "provider": folder["provider"], "items": [{**row, "id": str(row["id"]), "created_at": row["created_at"].isoformat(), "updated_at": row["updated_at"].isoformat()} for row in rows], "has_more": len(rows) == limit}
 
 
 @router.delete("/imported-folders/{folder_id}", status_code=204)

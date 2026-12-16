@@ -140,3 +140,34 @@ The evidence points most strongly to **frontend request patterns combined with b
 
 **Confirmed:** The route and polling behavior; the full payload projection; current stored result sizes; branch transfer total; duplicated extraction equality.  
 **Suspected/unquantified:** The share of 4.2 GB caused by each route, actual call count over the accumulation period, serialized/wire response sizes, actual text payload sizes over time, and any impact from deployment or multiple concurrent users.
+
+## H. Optimization implementation status
+
+The application changes below address the highest-confidence transfer paths from this audit. No schema changes or migrations were added, and no production database was modified.
+
+### Space extraction updates
+
+- `GET /spaces/{space_id}/extractions` now returns progress fields and a short message summary without extraction JSON or extracted text.
+- `GET /spaces/{space_id}/extractions/events` sends an initial persisted status snapshot, then reads the latest persisted status only after a relevant in-process notification. Idle keep-alives do not query Neon.
+- Notifications are published after Space membership changes, retry requests, and committed worker progress or completion updates. The queue coalesces repeated updates, while Neon remains the source of truth.
+- `SpaceWorkspace` opens the update stream only on the Extraction tab, aborts it while the browser tab is hidden, and retries a broken stream with backoff. It does not run the former 2.5-second database polling loop.
+
+The notification registry is process-local. It fits the current API-hosted worker arrangement. If API and extraction workers are later split across processes or replicas, use a cross-process notification mechanism so an SSE connection can receive worker updates from elsewhere. Reconnecting always loads the latest persisted state.
+
+### List responses and frontend loading
+
+- Collection, Recents, Search, Space, and folder-item list queries select explicit columns and cap extracted-text previews at 500 characters. The single-item detail route can still return full extracted text when explicitly requested.
+- Folder and upload-format item endpoints are bounded with a default page size of 50 and a maximum of 200. Their views load further pages on request.
+- Category loading now requests one page instead of walking through every page at mount.
+- Imported-folder items are paginated and omit extracted text from list results.
+- Import-job refreshes run only while jobs are queued or running and the browser tab is visible. The 4-second interval is retained for this separate job surface because it has no event stream.
+
+### Instrumentation and validation
+
+The API response middleware records route, method, status, serialized response byte count, duration, and optional row-count, large-field, and database-work headers. It does not inspect or log response content. These measurements are available after deployment for route-level comparisons.
+
+Validation after implementation completed on 2026-12-16. The API suite passed with 125 tests and 2 skipped. Frontend TypeScript checking passed. ESLint on the changed frontend files reported zero errors and one existing `window.location.assign()` warning in `folder-contents.tsx`.
+
+Exact before-and-after wire bytes, request frequencies under normal use, and Neon branch transfer deltas were not measured locally. The changes therefore do not establish that Neon transfer usage has decreased. After deployment, compare per-route response-byte totals and request counts over equivalent traffic windows, then compare Neon transfer deltas over the same windows. Exercise a Space with active and completed jobs, confirm SSE updates appear without repeated extraction-status requests, and verify list pages request only the selected 50-row pages.
+
+Neon-backed integration checks could not be completed locally because the configured development database hostname failed DNS resolution during API worker startup. The status and event paths were therefore validated by code review and automated tests, not by a live database exercise. Resolve that connectivity issue before claiming the end-to-end Space workflow is verified.

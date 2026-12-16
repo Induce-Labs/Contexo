@@ -1,12 +1,18 @@
+import asyncio
+import json
+import time
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import StreamingResponse
 
 from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.db import get_connection
 from app.schemas.items import ItemResponse, ListItemsResponse
 from app.schemas.spaces import AddSpaceFolderRequest, AddSpaceItemsRequest, CreateSpaceRequest, ListSpacesResponse, SpaceResponse, UpdateSpaceRequest
 from app.services import spaces as service
+from app.services import space_events
 
 router = APIRouter(prefix="/spaces", tags=["spaces"])
 
@@ -40,8 +46,12 @@ def delete_space(space_id: UUID, user: AuthenticatedUser = Depends(get_current_u
     return Response(status_code=204)
 
 @router.get("/{space_id}/items", response_model=ListItemsResponse)
-def list_items(space_id: UUID, user: AuthenticatedUser = Depends(get_current_user), limit: int = Query(50,ge=1,le=200), offset: int = Query(0,ge=0), q: str | None = None, content_type: str | None = None, source_section: str | None = None, sort: str = "added") -> ListItemsResponse:
+def list_items(space_id: UUID, response: Response, user: AuthenticatedUser = Depends(get_current_user), limit: int = Query(50,ge=1,le=200), offset: int = Query(0,ge=0), q: str | None = None, content_type: str | None = None, source_section: str | None = None, sort: str = "added") -> ListItemsResponse:
+    started=time.perf_counter()
     with get_connection() as conn: rows=service.list_items(conn,space_id,user.user_id,limit=limit,offset=offset,q=q,content_type=content_type,source_section=source_section,sort=sort)
+    response.headers["X-Response-Rows"]=str(len(rows))
+    response.headers["X-Database-Work-Ms"]=str(max(0,int((time.perf_counter()-started)*1000)))
+    response.headers["X-Large-Content-Fields"]="full_extracted_text,extraction_data excluded; text preview capped at 500 characters"
     return ListItemsResponse(items=[ItemResponse(id=str(r["id"]),category_id=r["category_id"],content_type=r["content_type"],title=r.get("title"),source_url=r.get("source_url"),source_domain=r.get("source_domain"),source_section=r.get("source_section"),extracted_text=r.get("extracted_text"),extraction_provenance_status=r.get("extraction_provenance_status"),extraction_provenance_warning=_provenance_warning(r.get("extraction_provenance_status")),created_at=r["created_at"].isoformat(),updated_at=r["updated_at"].isoformat(),notion_subpage=bool(r.get("notion_subpage"))) for r in rows])
 
 
@@ -55,11 +65,13 @@ def _provenance_warning(status: str | None) -> str | None:
 @router.post("/{space_id}/items", status_code=204)
 def add_items(space_id: UUID,payload: AddSpaceItemsRequest,user: AuthenticatedUser=Depends(get_current_user)) -> Response:
     with get_connection() as conn: service.add_items(conn,space_id,user.user_id,payload.item_ids); conn.commit()
+    space_events.publish(str(space_id))
     return Response(status_code=204)
 
 @router.delete("/{space_id}/items/{item_id}",status_code=204)
 def remove_item(space_id: UUID,item_id: UUID,user: AuthenticatedUser=Depends(get_current_user)) -> Response:
     with get_connection() as conn: service.remove_item(conn,space_id,item_id,user.user_id); conn.commit()
+    space_events.publish(str(space_id))
     return Response(status_code=204)
 
 @router.get("/{space_id}/folders")
@@ -77,25 +89,66 @@ def remove_folder(space_id: UUID, folder_id: UUID, user: AuthenticatedUser = Dep
     with get_connection() as conn: service.remove_folder(conn,space_id,folder_id,user.user_id); conn.commit()
     return Response(status_code=204)
 
-@router.get("/{space_id}/extractions")
-def list_extractions(space_id: UUID, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+def _space_extraction_status(space_id: UUID, user_id: str) -> dict:
     with get_connection() as conn:
-        service._space(conn,space_id,user.user_id)
+        service._space(conn,space_id,user_id)
         with conn.cursor() as cur:
-            cur.execute("""SELECT si.item_id,e.id AS extraction_id,e.source_url,e.extraction_type,
+            cur.execute("""SELECT si.item_id,i.title,e.id AS extraction_id,e.extraction_type,
                            sx.status,sx.stage,sx.posts_total,sx.posts_completed,sx.reels_total,sx.reels_completed,
-                           sx.pages_total,sx.pages_completed,r.data AS data,r.extracted_text,
-                           r.provenance_status,sx.last_error,sx.extracted_at,sx.updated_at
+                           sx.pages_total,sx.pages_completed,r.data #>> '{extraction,message}' AS message,
+                           sx.last_error,sx.extracted_at,sx.updated_at
                            FROM space_item_extractions sx JOIN space_items si ON si.space_id=sx.space_id AND si.item_id=sx.item_id
+                           JOIN saved_items i ON i.id=si.item_id
                            LEFT JOIN item_extractions e ON e.id=sx.extraction_id
                            LEFT JOIN extraction_results r ON r.owner_id=e.owner_id AND r.extraction_id=e.id
                                 AND r.id=COALESCE(sx.pinned_result_id,e.current_result_id)
                            WHERE sx.space_id=%s ORDER BY sx.updated_at DESC""", (space_id,))
             rows=cur.fetchall()
-    return {"items":[{**r,"item_id":str(r["item_id"]),"extraction_id":str(r["extraction_id"]) if r["extraction_id"] else None,"extracted_at":r["extracted_at"].isoformat() if r["extracted_at"] else None,"updated_at":r["updated_at"].isoformat(),"provenance_warning":_provenance_warning(r.get("provenance_status"))} for r in rows]}
+    return {"items":[{**r,"item_id":str(r["item_id"]),"extraction_id":str(r["extraction_id"]) if r["extraction_id"] else None,"extracted_at":r["extracted_at"].isoformat() if r["extracted_at"] else None,"updated_at":r["updated_at"].isoformat()} for r in rows]}
+
+
+@router.get("/{space_id}/extractions")
+def list_extractions(space_id: UUID, response: Response, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+    started=time.perf_counter()
+    result=_space_extraction_status(space_id,user.user_id)
+    response.headers["X-Response-Rows"]=str(len(result["items"]))
+    response.headers["X-Database-Work-Ms"]=str(max(0,int((time.perf_counter()-started)*1000)))
+    response.headers["X-Large-Content-Fields"]="data,extracted_text excluded"
+    return result
+
+
+@router.get("/{space_id}/extractions/events")
+async def stream_extraction_status(space_id: UUID, user: AuthenticatedUser = Depends(get_current_user)) -> StreamingResponse:
+    # Authorize before opening the stream so callers receive normal HTTP errors.
+    with get_connection() as conn:
+        service._space(conn,space_id,user.user_id)
+    subscription=space_events.subscribe(str(space_id))
+
+    async def events():
+        try:
+            initial=await run_in_threadpool(_space_extraction_status,space_id,user.user_id)
+            yield f"event: status\ndata: {json.dumps(initial,separators=(',',':'))}\n\n"
+            while True:
+                try:
+                    await asyncio.wait_for(subscription.queue.get(),timeout=15)
+                except asyncio.TimeoutError:
+                    # Keep proxies from closing idle streams without querying Neon.
+                    yield ": keep-alive\n\n"
+                    continue
+                latest=await run_in_threadpool(_space_extraction_status,space_id,user.user_id)
+                yield f"event: status\ndata: {json.dumps(latest,separators=(',',':'))}\n\n"
+        finally:
+            space_events.unsubscribe(subscription)
+
+    return StreamingResponse(events(),media_type="text/event-stream",headers={
+        "Cache-Control":"no-cache, no-transform",
+        "X-Accel-Buffering":"no",
+        "X-Large-Content-Fields":"data,extracted_text excluded",
+    })
 
 @router.post("/{space_id}/items/{item_id}/extraction/refresh", status_code=202)
 def refresh_extraction(space_id: UUID, item_id: UUID, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+    affected_space_ids: list[str] = []
     with get_connection() as conn:
         service._space(conn,space_id,user.user_id)
         with conn.cursor() as cur:
@@ -113,10 +166,12 @@ def refresh_extraction(space_id: UUID, item_id: UUID, user: AuthenticatedUser = 
                 raise AppError("Extraction not found",code="not_found",status_code=404)
             extraction_id=row["extraction_id"]
             cur.execute("UPDATE item_extractions SET status='pending',last_error=NULL,stage='queued',pages_total=0,pages_completed=0,updated_at=now() WHERE id=%s", (extraction_id,))
-            cur.execute("UPDATE space_item_extractions SET status='pending',last_error=NULL,stage='queued',pages_total=0,pages_completed=0,updated_at=now() WHERE extraction_id=%s", (extraction_id,))
+            cur.execute("UPDATE space_item_extractions SET status='pending',last_error=NULL,stage='queued',pages_total=0,pages_completed=0,updated_at=now() WHERE extraction_id=%s RETURNING space_id", (extraction_id,))
+            affected_space_ids = [str(row[0]) for row in cur.fetchall()]
             cur.execute("UPDATE item_extraction_jobs SET status='dead',updated_at=now() WHERE extraction_id=%s AND status IN ('pending','running')", (extraction_id,))
             cur.execute("""INSERT INTO item_extraction_jobs(extraction_id,input_binding_id,item_id,content_version_id)
                            VALUES(%s,%s,%s,%s)""",
                         (extraction_id,row["input_binding_id"],row["item_id"],row["content_version_id"]))
         conn.commit()
+    space_events.publish_many(affected_space_ids)
     return {"status":"pending"}

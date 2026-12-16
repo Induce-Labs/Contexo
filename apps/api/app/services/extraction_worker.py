@@ -18,6 +18,7 @@ from app.core.storage import asset_bucket, get_storage_client
 from app.services.document_extraction import ExtractionError, extract_document
 from app.services import provider_resources
 from app.services.remote_images import fetch_remote_image
+from app.services import space_events
 
 _RUN_URL = "https://api.getanyapi.com/v1/run/{}"
 _MAX_COST_USD = "0.50"
@@ -213,6 +214,7 @@ def _extract(kind: str, url: str, key: str, calls: list[dict] | None = None, pro
 def _set_progress(settings, extraction_id, job_id, lease_token, **values):
     assignments = [f"{key}=%s" for key in values]
     params = list(values.values()) + [extraction_id, job_id, lease_token]
+    affected_space_ids: list[str] = []
     with _worker_connect(settings) as conn, conn.cursor() as cur:
         if assignments:
             cur.execute(f"""UPDATE item_extractions SET {','.join(assignments)},updated_at=now()
@@ -224,17 +226,21 @@ def _set_progress(settings, extraction_id, job_id, lease_token, **values):
                            WHERE extraction_id=%s AND EXISTS (SELECT 1 FROM item_extraction_jobs j
                              JOIN item_extraction_heads h ON h.owner_id=j.owner_id AND h.item_id=j.item_id
                                AND h.desired_binding_id=j.input_binding_id
-                             WHERE j.id=%s AND j.lease_token=%s AND j.status='running')""", params)
+                             WHERE j.id=%s AND j.lease_token=%s AND j.status='running')
+                           RETURNING space_id""", params)
+            affected_space_ids = [str(row[0]) for row in cur.fetchall()]
+    space_events.publish_many(affected_space_ids)
 
 
 def run_once() -> bool:
     settings = get_settings()
     if not settings.database_url:
         return False
+    affected_space_ids: list[str] = []
     with _worker_connect(settings) as conn:
         with conn.cursor() as cur:
             cur.execute("""WITH candidate AS (
-                SELECT j.id,j.extraction_id,COALESCE(cv.source_url,e.source_url),e.extraction_type,e.source_key,e.user_id,
+                SELECT j.id,j.extraction_id,COALESCE(cv.source_url,e.source_url) AS source_url,e.extraction_type,e.source_key,e.user_id,
                        e.owner_id,j.input_binding_id,j.item_id,j.content_version_id
                 FROM item_extraction_jobs j JOIN item_extractions e ON e.id=j.extraction_id
                 JOIN content_versions cv ON cv.owner_id=j.owner_id AND cv.item_id=j.item_id
@@ -242,7 +248,8 @@ def run_once() -> bool:
                 WHERE (j.status='pending' AND j.available_at<=now())
                    OR (j.status='running' AND j.lease_expires_at<now())
                 ORDER BY j.created_at FOR UPDATE OF j SKIP LOCKED LIMIT 1)
-                SELECT * FROM candidate""")
+                SELECT id,extraction_id,source_url,extraction_type,source_key,user_id,owner_id,
+                       input_binding_id,item_id,content_version_id FROM candidate""")
             job = cur.fetchone()
             if not job:
                 conn.commit()
@@ -265,8 +272,10 @@ def run_once() -> bool:
             attempt_id = cur.fetchone()[0]
             start_stage = 'downloading_file' if kind in {'document','image'} else 'fetching_profile'
             cur.execute("UPDATE item_extractions SET status='running',stage=%s,posts_total=0,posts_completed=0,reels_total=0,reels_completed=0,pages_total=0,pages_completed=0,updated_at=now() WHERE id=%s", (start_stage,extraction_id))
-            cur.execute("UPDATE space_item_extractions SET status='running',stage=%s,posts_total=0,posts_completed=0,reels_total=0,reels_completed=0,pages_total=0,pages_completed=0,updated_at=now() WHERE extraction_id=%s", (start_stage,extraction_id))
+            cur.execute("UPDATE space_item_extractions SET status='running',stage=%s,posts_total=0,posts_completed=0,reels_total=0,reels_completed=0,pages_total=0,pages_completed=0,updated_at=now() WHERE extraction_id=%s RETURNING space_id", (start_stage,extraction_id))
+            affected_space_ids = [str(row[0]) for row in cur.fetchall()]
             conn.commit()
+    space_events.publish_many(affected_space_ids)
     calls: list[dict] = []
     retryable = True
     verified_input = False
@@ -340,6 +349,7 @@ def run_once() -> bool:
         document_text = None
     except Exception as exc:
         result, success, error, failed_sku, document_text = None, False, f"extraction_failed:{type(exc).__name__}", _sku(kind), None
+    affected_space_ids = []
     with _worker_connect(settings) as conn:
         with conn.cursor() as cur:
             duration_ms = max(0, int((time.monotonic() - started) * 1000))
@@ -423,9 +433,11 @@ def run_once() -> bool:
                                pages_total=%s,pages_completed=%s,duration_ms=%s,extracted_at=now(),updated_at=now()
                                WHERE extraction_id=%s AND owner_id=%s AND item_id=%s AND EXISTS(
                                  SELECT 1 FROM item_extraction_heads h WHERE h.owner_id=%s AND h.item_id=%s
-                                   AND h.extraction_type=%s AND h.recipe_family=%s AND h.desired_binding_id=%s)""",
+                                   AND h.extraction_type=%s AND h.recipe_family=%s AND h.desired_binding_id=%s)
+                               RETURNING space_id""",
                             (final_status,partial_error,pages_processed,pages_processed,duration_ms,extraction_id,
                              owner_id,item_id,owner_id,item_id,kind,kind,input_binding_id))
+                affected_space_ids = [str(row[0]) for row in cur.fetchall()]
                 cur.execute("UPDATE item_extraction_jobs SET status='completed',lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE id=%s AND lease_token=%s", (job_id, lease))
                 cur.execute("""UPDATE extraction_job_attempts SET status=%s,lease_token=NULL,lease_expires_at=NULL,
                                finished_at=now(),error_code=%s,error_detail=%s WHERE id=%s AND lease_token=%s""",
@@ -440,12 +452,15 @@ def run_once() -> bool:
                 cur.execute("""UPDATE space_item_extractions SET status='failed',last_error=%s,duration_ms=%s,updated_at=now()
                                WHERE extraction_id=%s AND owner_id=%s AND item_id=%s AND EXISTS(
                                  SELECT 1 FROM item_extraction_heads h WHERE h.owner_id=%s AND h.item_id=%s
-                                   AND h.desired_binding_id=%s)""",
+                                   AND h.desired_binding_id=%s)
+                               RETURNING space_id""",
                             (error,duration_ms,extraction_id,owner_id,item_id,owner_id,item_id,input_binding_id))
+                affected_space_ids = [str(row[0]) for row in cur.fetchall()]
                 cur.execute("UPDATE item_extraction_jobs SET status=CASE WHEN attempts>=5 OR %s=false THEN 'dead' ELSE 'pending' END,available_at=now()+make_interval(secs=>least(3600,power(2,attempts)::int*30)),lease_token=NULL,lease_expires_at=NULL,last_error=%s,updated_at=now() WHERE id=%s AND lease_token=%s", (retryable,error,job_id,lease))
                 cur.execute("""UPDATE extraction_job_attempts SET status='failed',lease_token=NULL,lease_expires_at=NULL,
                                finished_at=now(),error_code=%s,error_detail=%s WHERE id=%s AND lease_token=%s""",
                             (error[:120],error[:2000],attempt_id,lease))
+    space_events.publish_many(affected_space_ids)
     return True
 
 

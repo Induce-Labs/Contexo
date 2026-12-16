@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import time
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 
 from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.db import get_connection
@@ -105,12 +106,19 @@ def get_folder(
 @router.get("/{folder_id}/items", response_model=ListItemsResponse)
 def list_folder_items(
     folder_id: UUID,
+    response: Response,
     user: AuthenticatedUser = Depends(get_current_user),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
 ) -> ListItemsResponse:
+    started = time.perf_counter()
     with get_connection() as conn:
         rows = folders_service.list_folder_items_for_user(
-            conn, folder_id=folder_id, user_id=user.user_id
+            conn, folder_id=folder_id, user_id=user.user_id, limit=limit, offset=offset
         )
+    response.headers["X-Response-Rows"] = str(len(rows))
+    response.headers["X-Database-Work-Ms"] = str(max(0, int((time.perf_counter() - started) * 1000)))
+    response.headers["X-Large-Content-Fields"] = "full_extracted_text excluded; text preview capped at 500 characters"
     return ListItemsResponse(items=[_to_item(row) for row in rows])
 
 

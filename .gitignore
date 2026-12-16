@@ -43,3 +43,6 @@ htmlcov/
 neon.ts.local
 .neon
 .vercel
+
+# User-specific database exports and local recovery files
+local-backups/

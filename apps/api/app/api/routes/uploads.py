@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import json
 import hashlib
+import time
 from pathlib import PurePath
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.db import get_connection
@@ -124,15 +125,20 @@ def list_formats(user: AuthenticatedUser = Depends(get_current_user)) -> dict:
 
 
 @router.get("/upload-formats/{group}/items")
-def list_format_items(group: str, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+def list_format_items(group: str, response: Response, user: AuthenticatedUser = Depends(get_current_user), limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0)) -> dict:
     if group not in GROUPS:
         raise NotFoundError("Format folder not found")
+    started=time.perf_counter()
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute("""SELECT i.id,i.category_id,i.content_type,i.title,i.source_url,i.source_domain,i.source_section,i.extracted_text,i.created_at,i.updated_at,
+        cur.execute("""SELECT i.id,i.category_id,i.content_type,i.title,i.source_url,i.source_domain,i.source_section,NULL::text AS extracted_text,i.created_at,i.updated_at,
                               a.mime_type,a.byte_size
                        FROM saved_items i LEFT JOIN LATERAL (SELECT mime_type,byte_size FROM uploaded_assets WHERE item_id=i.id AND user_id=%s ORDER BY created_at DESC LIMIT 1) a ON true
-                       WHERE i.user_id=%s AND i.category_id='pdfs' AND coalesce(i.metadata->>'upload_format','pdfs')=%s ORDER BY i.created_at DESC""", (user.user_id,user.user_id,group))
+                       WHERE i.user_id=%s AND i.category_id='pdfs' AND coalesce(i.metadata->>'upload_format','pdfs')=%s ORDER BY i.created_at DESC
+                       LIMIT %s OFFSET %s""", (user.user_id,user.user_id,group,limit,offset))
         rows=cur.fetchall()
+    response.headers["X-Response-Rows"]=str(len(rows))
+    response.headers["X-Database-Work-Ms"]=str(max(0,int((time.perf_counter()-started)*1000)))
+    response.headers["X-Large-Content-Fields"]="extracted_text excluded"
     return {"items":[{**row,"id":str(row["id"]),"created_at":row["created_at"].isoformat(),"updated_at":row["updated_at"].isoformat()} for row in rows]}
 
 

@@ -27,6 +27,8 @@ type PendingDelete =
   | { kind: "item"; item: ItemResponse }
   | { kind: "selected" };
 
+const ITEM_PAGE_SIZE = 50;
+
 type FolderContentsProps = {
   mode: "folder" | "source" | "category";
   categoryId: string;
@@ -79,6 +81,8 @@ export function FolderContents({
   }, []);
   const [folderName, setFolderName] = useState(initialName);
   const [items, setItems] = useState<ItemResponse[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(true);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -126,7 +130,7 @@ export function FolderContents({
         if (mode === "folder") {
           const [folder, itemRes] = await Promise.all([
             fetchFolder(accessToken, folderId!),
-            fetchFolderItems(accessToken, folderId!),
+            fetchFolderItems(accessToken, folderId!, ITEM_PAGE_SIZE, 0),
           ]);
           if (cancelled) return;
           if (folder.category_id !== categoryId) {
@@ -136,11 +140,13 @@ export function FolderContents({
           }
           setFolderName(folder.name);
           setItems(itemRes.items);
+          setHasMore(itemRes.items.length === ITEM_PAGE_SIZE);
         } else {
-          const itemRes = await fetchCategoryItems(accessToken, categoryId, sourceId);
+          const itemRes = await fetchCategoryItems(accessToken, categoryId, sourceId, ITEM_PAGE_SIZE, 0);
           if (cancelled) return;
           setFolderName(initialName);
           setItems(itemRes.items);
+          setHasMore(itemRes.items.length === ITEM_PAGE_SIZE);
         }
       } catch (error) {
         if (!cancelled) {
@@ -162,6 +168,23 @@ export function FolderContents({
       cancelled = true;
     };
   }, [mode, categoryId, folderId, sourceId, initialName, refreshVersion, importReload]);
+
+  async function loadMoreItems() {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const accessToken = await getAccessJwt();
+      const next = mode === "folder"
+        ? await fetchFolderItems(accessToken, folderId!, ITEM_PAGE_SIZE, items.length)
+        : await fetchCategoryItems(accessToken, categoryId, sourceId, ITEM_PAGE_SIZE, items.length);
+      setItems(current => [...current, ...next.items]);
+      setHasMore(next.items.length === ITEM_PAGE_SIZE);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not load more items.");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   const selectedCount = items.filter((item) => selectedIds.has(item.id)).length;
   const allSelected = items.length > 0 && selectedCount === items.length;
@@ -328,7 +351,7 @@ export function FolderContents({
         <div>
           <h2 className="text-lg font-semibold tracking-tight text-foreground">{folderName}</h2>
           <p className="mt-1 text-sm text-muted">
-            {busy ? "…" : `${items.length} ${items.length === 1 ? "item" : "items"}`}
+            {busy ? "…" : `${items.length}${hasMore ? "+" : ""} ${items.length === 1 && !hasMore ? "item" : "items"}`}
             {!busy && selectedCount > 0 ? ` · ${selectedCount} selected` : ""}
           </p>
         </div>
@@ -349,7 +372,7 @@ export function FolderContents({
                 disabled={selectionBusy}
                 onChange={toggleSelectAll}
               />
-              Select all
+              Select loaded
             </label>
             {selectedCount > 0 ? (
               <button
@@ -429,6 +452,14 @@ export function FolderContents({
               />
             </div>
           ))}
+        </div>
+      ) : null}
+
+      {!busy && hasMore ? (
+        <div className="mt-6 flex justify-center">
+          <button type="button" onClick={() => void loadMoreItems()} disabled={loadingMore} className="rounded-full border border-border px-5 py-2 text-sm font-medium disabled:opacity-60">
+            {loadingMore ? "Loading…" : "Load more items"}
+          </button>
         </div>
       ) : null}
 

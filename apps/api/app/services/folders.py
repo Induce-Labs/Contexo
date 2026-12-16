@@ -378,19 +378,24 @@ def list_folder_items_for_user(
     *,
     folder_id: UUID,
     user_id: str,
+    limit: int,
+    offset: int,
 ) -> list[dict[str, Any]]:
     get_folder_for_user(conn, folder_id=folder_id, user_id=user_id)
     with conn.cursor() as cur:
         cur.execute(
             """
             SELECT i.id, i.user_id, i.category_id, i.content_type, i.title, i.source_url,
-                   i.source_domain, i.source_section, i.extracted_text, i.created_at, i.updated_at
+                   i.source_domain, i.source_section,
+                   left(i.extracted_text,500) AS extracted_text,
+                   i.created_at, i.updated_at
             FROM folder_items fi
             JOIN saved_items i ON i.id = fi.item_id
             WHERE fi.folder_id = %s AND i.user_id = %s
             ORDER BY fi.added_at DESC
+            LIMIT %s OFFSET %s
             """,
-            (folder_id, user_id),
+            (folder_id, user_id, limit, offset),
         )
         return list(cur.fetchall())
 

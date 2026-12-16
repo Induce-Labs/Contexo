@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -46,25 +47,32 @@ def _to_recent_item(row: dict) -> RecentItemResponse:
 
 @router.get("/recents", response_model=ListRecentsResponse)
 def list_recents(
+    response: Response,
     user: AuthenticatedUser = Depends(get_current_user),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> ListRecentsResponse:
+    started = time.perf_counter()
     with get_connection() as conn:
         rows = items_service.list_recent_items_for_user(
             conn, user_id=user.user_id, limit=limit, offset=offset
         )
+    response.headers["X-Response-Rows"] = str(len(rows))
+    response.headers["X-Database-Work-Ms"] = str(max(0, int((time.perf_counter() - started) * 1000)))
+    response.headers["X-Large-Content-Fields"] = "full_extracted_text excluded; text preview capped at 500 characters"
     return ListRecentsResponse(items=[_to_recent_item(row) for row in rows])
 
 
 @router.get("/items", response_model=ListItemsResponse)
 def list_items(
+    response: Response,
     user: AuthenticatedUser = Depends(get_current_user),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     category_id: str | None = Query(default=None),
     source_section: str | None = Query(default=None),
 ) -> ListItemsResponse:
+    started = time.perf_counter()
     with get_connection() as conn:
         rows = items_service.list_items_for_user(
             conn,
@@ -74,6 +82,9 @@ def list_items(
             category_id=category_id,
             source_section=source_section,
         )
+    response.headers["X-Response-Rows"] = str(len(rows))
+    response.headers["X-Database-Work-Ms"] = str(max(0, int((time.perf_counter() - started) * 1000)))
+    response.headers["X-Large-Content-Fields"] = "full_extracted_text excluded; text preview capped at 500 characters"
     return ListItemsResponse(items=[_to_item(row) for row in rows])
 
 
@@ -104,7 +115,9 @@ def get_item(
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> ItemResponse:
     with get_connection() as conn:
-        row = items_service.get_item_for_user(conn, item_id=item_id, user_id=user.user_id)
+        row = items_service.get_item_for_user(
+            conn, item_id=item_id, user_id=user.user_id, include_extracted_text=True
+        )
     return _to_item(row)
 
 
@@ -161,13 +174,18 @@ def delete_item(
 
 @router.get("/search", response_model=SearchResponse)
 def search_items(
+    response: Response,
     q: str = Query(min_length=1, max_length=500),
     user: AuthenticatedUser = Depends(get_current_user),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> SearchResponse:
+    started = time.perf_counter()
     with get_connection() as conn:
         rows = items_service.search_items_for_user(
             conn, user_id=user.user_id, query=q, limit=limit, offset=offset
         )
+    response.headers["X-Response-Rows"] = str(len(rows))
+    response.headers["X-Database-Work-Ms"] = str(max(0, int((time.perf_counter() - started) * 1000)))
+    response.headers["X-Large-Content-Fields"] = "full_extracted_text excluded; text preview capped at 500 characters"
     return SearchResponse(query=q, items=[_to_item(row) for row in rows])

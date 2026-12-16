@@ -26,12 +26,18 @@ export function ImportJobs() {
   }, []);
   useEffect(() => {
     void Promise.resolve().then(refresh);
-    // Every 2 s while something is importing, so finished items appear quickly; every 8 s otherwise.
-    const timer = window.setInterval(() => { if (!document.hidden && (runningIds.current?.size || Date.now() % 8000 < 2000)) void refresh(); }, 2000);
     const update = () => { setOpen(true); void refresh(); };
     window.addEventListener("contexo-imports-changed", update);
-    return () => { window.clearInterval(timer); window.removeEventListener("contexo-imports-changed", update); };
+    return () => window.removeEventListener("contexo-imports-changed", update);
   }, [refresh]);
+  const hasActiveJobs = jobs.some(job => job.status === "queued" || job.status === "running");
+  useEffect(() => {
+    if (!hasActiveJobs) return;
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 4000);
+    const onVisibility = () => { if (!document.hidden) void refresh(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisibility); };
+  }, [hasActiveJobs, refresh]);
   async function cancel(id: string) {
     try { await apiPost(`/import-jobs/${encodeURIComponent(id)}/cancel`, {}, { accessToken: await getAccessJwt() }); await refresh(); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not cancel import."); }

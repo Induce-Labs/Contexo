@@ -87,8 +87,8 @@ def list_items(conn: psycopg.Connection, space_id: UUID, user_id: str, *, limit:
     with conn.cursor() as cur:
         cur.execute(f"""SELECT EXISTS (SELECT 1 FROM notion_imported_pages np WHERE np.item_id=i.id AND np.parent_item_id IS NOT NULL) AS notion_subpage,
                               i.id,i.category_id,i.content_type,i.title,i.source_url,i.source_domain,i.source_section,
-                              coalesce(r.extracted_text,i.extracted_text) AS extracted_text,
-                              r.data AS extraction_data,r.provenance_status AS extraction_provenance_status,
+                              left(i.extracted_text,500) AS extracted_text,
+                              r.provenance_status AS extraction_provenance_status,
                               i.created_at,i.updated_at,si.added_at
                        FROM space_items si JOIN saved_items i ON i.id=si.item_id
                        LEFT JOIN space_item_extractions sx ON sx.space_id=si.space_id AND sx.item_id=si.item_id
@@ -108,8 +108,10 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
         if cur.fetchone()["n"] != len(set(item_ids)):
             raise AppError("One or more items were not found", code="item_not_found", status_code=404)
         cur.execute("INSERT INTO space_items(space_id,item_id) SELECT %s, unnest(%s::uuid[]) ON CONFLICT DO NOTHING", (space_id,item_ids))
-        cur.execute("""SELECT i.id,i.owner_id,i.user_id,i.content_type,i.source_url,i.extracted_text,
-                              i.title,i.metadata,EXISTS(SELECT 1 FROM uploaded_assets a
+        cur.execute("""SELECT i.id,i.owner_id,i.user_id,i.content_type,i.source_url,
+                              CASE WHEN i.content_type='image' AND i.extracted_text ~* '^https?://'
+                                   THEN i.extracted_text ELSE NULL END AS extracted_text,
+                              EXISTS(SELECT 1 FROM uploaded_assets a
                               WHERE a.owner_id=i.owner_id AND a.item_id=i.id) AS has_asset,
                               v.id AS content_version_id,v.provenance_status AS version_provenance_status,
                               v.provider,v.provider_version,v.content_type AS version_content_type,
@@ -123,7 +125,9 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
                                   ) ORDER BY o.ordinal) FROM input_objects o
                                   WHERE o.owner_id=v.owner_id AND o.manifest_id=v.input_manifest_id),'[]'::jsonb) AS input_objects
                        FROM saved_items i
-                       LEFT JOIN LATERAL (SELECT v.* FROM content_versions v WHERE v.owner_id=i.owner_id AND v.item_id=i.id
+                        LEFT JOIN LATERAL (SELECT v.id,v.owner_id,v.item_id,v.input_manifest_id,
+                                                  v.provenance_status,v.provider,v.provider_version,v.content_type
+                                           FROM content_versions v WHERE v.owner_id=i.owner_id AND v.item_id=i.id
                                           ORDER BY v.version_no DESC LIMIT 1) v ON true
                        LEFT JOIN input_manifests m ON m.owner_id=v.owner_id AND m.id=v.input_manifest_id
                        WHERE i.user_id=%s AND i.id=ANY(%s::uuid[])""", (user_id,item_ids))
@@ -164,7 +168,7 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
                         (item["user_id"],item["id"],source_key,stored_url,kind,key,json.dumps(manifest),
                          FINGERPRINT_ALGORITHM if has_verified_input else None,reusable_fingerprint if has_verified_input else None,
                          "verified" if has_verified_input else "legacy_unverified",reuse_eligible))
-            cur.execute("""SELECT id,status,data,extracted_text,last_error,refreshed_at,stage,
+            cur.execute("""SELECT id,last_error,refreshed_at,
                                   posts_total,posts_completed,reels_total,reels_completed,pages_total,pages_completed,
                                   current_result_id,reuse_eligible
                            FROM item_extractions WHERE owner_id=%s AND extraction_type=%s AND recipe_key=%s

@@ -21,16 +21,19 @@ def get_item_for_user(
     *,
     item_id: UUID,
     user_id: str,
+    include_extracted_text: bool = False,
 ) -> dict[str, Any]:
     with conn.cursor() as cur:
         cur.execute(
             """
             SELECT id, user_id, category_id, content_type, title, source_url,
-                   source_domain, source_section, extracted_text, created_at, updated_at
+                   source_domain, source_section,
+                   CASE WHEN %s THEN extracted_text ELSE NULL END AS extracted_text,
+                   created_at, updated_at
             FROM saved_items
             WHERE id = %s
             """,
-            (item_id,),
+            (include_extracted_text, item_id),
         )
         row = cur.fetchone()
     return require_owned_row(row, requester_user_id=user_id, resource_label="item")
@@ -61,7 +64,7 @@ def list_items_for_user(
         cur.execute(
             f"""
             SELECT id, user_id, category_id, content_type, title, source_url,
-                   source_domain, source_section, extracted_text, created_at, updated_at
+                   source_domain, source_section, left(extracted_text,500) AS extracted_text, created_at, updated_at
             FROM saved_items
             WHERE {" AND ".join(clauses)}
             ORDER BY created_at DESC
@@ -83,9 +86,14 @@ def list_recent_items_for_user(
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT * FROM (
+            SELECT id, user_id, category_id, content_type, title, source_url,
+                   source_domain, source_section, extracted_text, created_at,
+                   updated_at, activity_at, notion_subpage
+            FROM (
                 SELECT i.id, i.user_id, i.category_id, i.content_type, i.title, i.source_url,
-                       i.source_domain, i.source_section, i.extracted_text, i.created_at, i.updated_at, i.activity_at,
+                       i.source_domain, i.source_section,
+                       left(i.extracted_text,500) AS extracted_text,
+                       i.created_at, i.updated_at, i.activity_at,
                        EXISTS (SELECT 1 FROM notion_imported_pages np WHERE np.item_id = i.id AND np.parent_item_id IS NOT NULL) AS notion_subpage
                 FROM saved_items i
                 WHERE i.user_id = %s AND i.activity_at IS NOT NULL
@@ -345,7 +353,9 @@ def search_items_for_user(
             cur.execute(
                 """
                 SELECT id, user_id, category_id, content_type, title, source_url,
-                       source_domain, source_section, extracted_text, created_at, updated_at,
+                       source_domain, source_section,
+                       left(extracted_text,500) AS extracted_text,
+                       created_at, updated_at,
                        ts_rank(
                            search_vector,
                            websearch_to_tsquery('english', %s)

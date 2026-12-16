@@ -166,7 +166,7 @@ export type ItemResponse = {
 };
 
 export function fetchUploadFormats(accessToken: string): Promise<{ items: { id: string; count: number }[] }> { return apiGet("/upload-formats", { accessToken }); }
-export function fetchUploadFormatItems(accessToken: string, group: string): Promise<{ items: ItemResponse[] }> { return apiGet(`/upload-formats/${encodeURIComponent(group)}/items`, { accessToken }); }
+export function fetchUploadFormatItems(accessToken: string, group: string, limit = 50, offset = 0): Promise<{ items: ItemResponse[] }> { const params = new URLSearchParams({ limit: String(limit), offset: String(offset) }); return apiGet(`/upload-formats/${encodeURIComponent(group)}/items?${params}`, { accessToken }); }
 export function fetchUploadedFileUrl(accessToken: string, itemId: string): Promise<{ url: string }> { return apiGet(`/items/${encodeURIComponent(itemId)}/file-url`, { accessToken }); }
 export async function uploadFile(accessToken: string, file: File, group?: string): Promise<void> {
   const params = new URLSearchParams({ filename: file.name });
@@ -201,8 +201,51 @@ export function fetchSpaceItems(accessToken: string, spaceId: string, opts: { q?
 }
 export function addItemsToSpace(accessToken: string, spaceId: string, itemIds: string[]): Promise<void> { return apiPost(`/spaces/${spaceId}/items`, { item_ids: itemIds }, { accessToken }); }
 export function removeItemFromSpace(accessToken: string, spaceId: string, itemId: string): Promise<void> { return apiDelete(`/spaces/${spaceId}/items/${itemId}`, { accessToken }); }
-export type SpaceExtraction = { item_id:string; extraction_id:string|null; source_url:string|null; extraction_type:string|null; status:string; stage:string; posts_total:number; posts_completed:number; reels_total:number; reels_completed:number; pages_total:number; pages_completed:number; data:Record<string,unknown>|null; extracted_text:string|null; last_error:string|null; updated_at:string };
+export type SpaceExtraction = { item_id:string; title:string|null; extraction_id:string|null; extraction_type:string|null; status:string; stage:string; posts_total:number; posts_completed:number; reels_total:number; reels_completed:number; pages_total:number; pages_completed:number; message:string|null; last_error:string|null; updated_at:string };
 export function fetchSpaceExtractions(accessToken:string,spaceId:string):Promise<{items:SpaceExtraction[]}>{return apiGet(`/spaces/${spaceId}/extractions`,{accessToken});}
+export async function streamSpaceExtractions(
+  accessToken: string,
+  spaceId: string,
+  signal: AbortSignal,
+  onItems: (items: SpaceExtraction[]) => void,
+): Promise<void> {
+  const response = await fetch(`${getApiBaseUrl()}/spaces/${spaceId}/extractions/events`, {
+    headers: { Accept: "text/event-stream", Authorization: `Bearer ${accessToken}` },
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) {
+    if (response.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event("contexo-auth-rejected"));
+    const payload = await response.json().catch(() => ({})) as ErrorPayload;
+    throw new ApiError(payload.error?.message ?? `Could not open Space updates (${response.status}).`, {
+      status: response.status,
+      code: payload.error?.code ?? "http_error",
+      details: payload.error?.details,
+    });
+  }
+  if (!response.body) throw new Error("The server did not open a Space update stream.");
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (!signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      buffer += decoder.decode(value, { stream: true });
+      const events = buffer.split(/\r?\n\r?\n/);
+      buffer = events.pop() ?? "";
+      for (const event of events) {
+        const data = event.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("\n");
+        if (!data) continue;
+        const payload = JSON.parse(data) as { items?: SpaceExtraction[] };
+        if (Array.isArray(payload.items)) onItems(payload.items);
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
 export function refreshSpaceExtraction(accessToken:string,spaceId:string,itemId:string):Promise<{status:string}>{return apiPost(`/spaces/${spaceId}/items/${itemId}/extraction/refresh`,{}, {accessToken});}
 
 export type SourceSectionResponse = {
@@ -296,20 +339,16 @@ export function fetchMe(accessToken: string): Promise<MeResponse> {
   return apiGet<MeResponse>("/me", { accessToken });
 }
 
-export async function fetchCategoryItems(
+export function fetchCategoryItems(
   accessToken: string,
   categoryId: string,
   sourceSection?: string,
+  limit = 50,
+  offset = 0,
 ): Promise<{ items: ItemResponse[] }> {
-  const items: ItemResponse[] = [];
-  const limit = 200;
-  while (true) {
-    const params = new URLSearchParams({ category_id: categoryId, limit: String(limit), offset: String(items.length) });
-    if (sourceSection) params.set("source_section", sourceSection);
-    const page = await apiGet<{ items: ItemResponse[] }>(`/items?${params.toString()}`, { accessToken });
-    items.push(...page.items);
-    if (page.items.length < limit) return { items };
-  }
+  const params = new URLSearchParams({ category_id: categoryId, limit: String(limit), offset: String(offset) });
+  if (sourceSection) params.set("source_section", sourceSection);
+  return apiGet<{ items: ItemResponse[] }>(`/items?${params.toString()}`, { accessToken });
 }
 
 export function fetchLinkSourceSections(
@@ -336,8 +375,11 @@ export function fetchFolder(
 export function fetchFolderItems(
   accessToken: string,
   folderId: string,
+  limit = 50,
+  offset = 0,
 ): Promise<{ items: ItemResponse[] }> {
-  return apiGet<{ items: ItemResponse[] }>(`/folders/${folderId}/items`, { accessToken });
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  return apiGet<{ items: ItemResponse[] }>(`/folders/${folderId}/items?${params}`, { accessToken });
 }
 
 export function createFolder(

@@ -3,6 +3,7 @@
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 import asyncio
+import time
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,6 +29,55 @@ class RedactQueryStringFromAccessLogs:
             if scope.get("type") == "http":
                 scope["query_string"] = b""
                 scope["raw_path"] = scope.get("path", "").encode("utf-8")
+
+
+class ApiResponseMetrics:
+    """Log route-level transfer metrics without inspecting or logging response content."""
+
+    def __init__(self, app):
+        self.app = app
+        self.logger = get_logger(__name__)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        started = time.perf_counter()
+        response_bytes = 0
+        status_code = 500
+        rows_returned = None
+        large_fields = None
+        database_work_ms = None
+
+        async def measured_send(message):
+            nonlocal response_bytes, status_code, rows_returned, large_fields, database_work_ms
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+                headers = {key.lower(): value.decode("latin-1") for key, value in message.get("headers", [])}
+                rows_returned = headers.get(b"x-response-rows")
+                large_fields = headers.get(b"x-large-content-fields")
+                database_work_ms = headers.get(b"x-database-work-ms")
+            elif message["type"] == "http.response.body":
+                response_bytes += len(message.get("body", b""))
+            await send(message)
+
+        try:
+            await self.app(scope, receive, measured_send)
+        finally:
+            route = scope.get("route")
+            endpoint = getattr(route, "path", scope.get("path", "unknown"))
+            self.logger.info(
+                "api_response_metrics",
+                endpoint=endpoint,
+                method=scope.get("method", ""),
+                status_code=status_code,
+                response_bytes=response_bytes,
+                duration_ms=max(0, int((time.perf_counter() - started) * 1000)),
+                rows_returned=rows_returned,
+                large_content_fields=large_fields,
+                database_work_ms=database_work_ms,
+            )
 
 
 def create_app() -> FastAPI:
@@ -84,6 +134,7 @@ def create_app() -> FastAPI:
         allow_headers=["Authorization", "Content-Type"],
     )
     app.add_middleware(RedactQueryStringFromAccessLogs)
+    app.add_middleware(ApiResponseMetrics)
 
     register_exception_handlers(app)
     app.include_router(api_router, prefix=settings.api_prefix)
