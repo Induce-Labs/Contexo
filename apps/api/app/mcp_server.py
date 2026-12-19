@@ -82,7 +82,7 @@ def _request(operation, requested_spaces=None):
     try:
         with get_connection() as conn:
             yield conn,identity.subject,sorted(allowed)
-        logger.info("mcp_tool_completed",operation=operation,space_count=len(requested_spaces or []))
+        logger.info("mcp_tool_completed",operation=operation,space_count=len(allowed if requested_spaces is None else requested_spaces))
     except AppError as exc:
         logger.info("mcp_tool_rejected",operation=operation,code=exc.code)
         raise ToolError("One or more requested resources are unavailable") from None
@@ -115,9 +115,14 @@ def create_mcp_app(settings):
             scopes_supported=["openid","profile","email","offline_access"],challenge_scopes=["openid"],
             required_scopes=[mcp_tokens.SCOPE],resource_name="Contexo Knowledge")
     server=FastMCP("Contexo Knowledge",mask_error_details=True,strict_input_validation=True,
-        instructions=("Search within authorized Spaces. Use list_spaces to discover exact IDs; "
-                      "ask the user to choose when two Spaces match. Cite only returned evidence. "
-                      "After no_evidence, report the gap and stop unless the user gives new terms or changes scope."),
+        instructions=("When the user names no Space, search all authorized Spaces by omitting space_ids. "
+                      "When they name a Space, use list_spaces to find its ID; ask if the name is ambiguous. "
+                      "Search for the content being requested. Leave out formatting and citation instructions. "
+                      "If a conversational query returns no_evidence, retry once with likely source terms "
+                      "(for example, use 'registration deadline' for 'last day to sign up'). "
+                      "For a multi-part question, search missing facts with focused queries. "
+                      "Semantic fallback passages may be weak matches. Cite only passages that support the answer. "
+                      "Report unsupported facts."),
         auth=auth_provider)
     tool_options={"auth":require_scopes(mcp_tokens.SCOPE),
                   "annotations":ToolAnnotations(readOnlyHint=True,destructiveHint=False,openWorldHint=False)}
@@ -142,7 +147,7 @@ def create_mcp_app(settings):
     @server.tool(**tool_options)
     def search_space_knowledge(
         query: Annotated[str,Field(min_length=1,max_length=2000,description="Natural-language question or an exact identifier.")],
-        space_ids: _SPACE_IDS,
+        space_ids: _SPACE_IDS | None=None,
         limit: Annotated[int,Field(ge=1,le=20,description="Maximum passages. Use a small limit unless breadth is needed.")]=6,
         source_type: Literal["webpage","document","image","text","social_post","social_profile"] | None=None,
         content_type: Literal["link","pdf","file","image","text"] | None=None,
@@ -151,24 +156,27 @@ def create_mcp_app(settings):
         date_from: date | None=None,
         date_to: date | None=None,
     ) -> dict:
-        """Find cited evidence with keyword and semantic search across one to ten chosen Spaces.
+        """Find cited evidence with keyword and semantic search.
 
         Use for a new question, exact lookup, or comparison across sources. For
         more text around a known evidence ID, use get_evidence_context instead.
+        Omit space_ids when the user doesn't specify a Space. It searches all
+        authorized Spaces. Supply exact IDs to narrow the search.
         Each hit includes the passage, citation metadata, item ID and evidence ID.
-        If no_evidence is returned, report that the selected Spaces have no
-        supporting evidence. Do not repeat or paraphrase the same search unless
-        the user provides new terms or changes scope. Preserve conflicting claims.
+        A search can return zero or more relevant hits, regardless of how many
+        Spaces were searched. For missing parts of a multi-part question, search
+        for those facts separately. Preserve conflicting claims.
         Date bounds are inclusive. Optional filters narrow the candidate set.
         """
-        with _request("search_space_knowledge",space_ids) as (conn,user,_):
+        with _request("search_space_knowledge",space_ids) as (conn,user,allowed):
             try:
-                request=retrieval.SearchRequest(query=query,space_ids=space_ids,limit=limit,source_type=source_type,
+                request=retrieval.SearchQuery(query=query,limit=limit,source_type=source_type,
                     content_type=content_type,item_id=item_id,source_url=source_url,date_from=date_from,date_to=date_to)
             except ValueError:
                 raise ToolError("Provide a non-empty query and an ordered date range") from None
             config=retrieval.RetrievalConfig.from_settings(settings)
-            return retrieval.search(conn,user,request,settings,config)
+            scope = allowed if space_ids is None else space_ids
+            return retrieval.search_granted_spaces(conn,user,scope,request,settings,config)
 
     @server.tool(**tool_options)
     def get_evidence_context(
