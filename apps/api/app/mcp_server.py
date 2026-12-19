@@ -62,7 +62,7 @@ def _verify_oauth_token(token: str, settings) -> AccessToken | None:
         if settings.is_staging and subject not in settings.staging_subjects:
             return None
         allowed = mcp_oauth_grants.resolve(subject,client_id)
-        if not allowed:
+        if allowed is None:
             return None
         return AccessToken(token=token,client_id=client_id,subject=subject,scopes=[mcp_tokens.SCOPE],
                            expires_at=int(claims["exp"]),claims={"space_ids":[str(space) for space in allowed]})
@@ -115,7 +115,7 @@ def create_mcp_app(settings):
             scopes_supported=["openid","profile","email","offline_access"],challenge_scopes=["openid"],
             required_scopes=[mcp_tokens.SCOPE],resource_name="Contexo Knowledge")
     server=FastMCP("Contexo Knowledge",mask_error_details=True,strict_input_validation=True,
-        instructions=("Search only explicitly chosen Spaces. Use list_spaces to discover exact IDs; "
+        instructions=("Search within authorized Spaces. Use list_spaces to discover exact IDs; "
                       "ask the user to choose when two Spaces match. Cite only returned evidence. "
                       "After no_evidence, report the gap and stop unless the user gives new terms or changes scope."),
         auth=auth_provider)
@@ -123,18 +123,21 @@ def create_mcp_app(settings):
                   "annotations":ToolAnnotations(readOnlyHint=True,destructiveHint=False,openWorldHint=False)}
 
     @server.tool(**tool_options)
-    def list_spaces() -> dict:
+    def list_spaces(offset: Annotated[int,Field(ge=0,le=2147483647)]=0) -> dict:
         """Discover authorized Space IDs by name before searching when IDs are unknown.
 
         Use this for discovery, never as evidence for a factual answer. If the
         user's Space name matches more than one result, ask which Space to use.
-        Returns up to 50 IDs and names. No query or identity argument is needed.
+        Returns up to 50 IDs and names. Continue with next_offset if present.
         """
         with _request("list_spaces") as (conn,user,allowed):
             rows=conn.execute("""SELECT id,name FROM spaces
-                WHERE user_id=%s AND id=ANY(%s::uuid[]) ORDER BY lower(name),id LIMIT 50""",
-                (user,allowed)).fetchall()
-            return {"status":"ok","spaces":[{"space_id":row["id"],"name":row["name"][:200]} for row in rows]}
+                WHERE user_id=%s AND id=ANY(%s::uuid[]) ORDER BY lower(name),id LIMIT 51 OFFSET %s""",
+                (user,allowed,offset)).fetchall()
+            result = {"status":"ok","spaces":[{"space_id":row["id"],"name":row["name"][:200]} for row in rows[:50]]}
+            if len(rows) > 50:
+                result["next_offset"] = offset + 50
+            return result
 
     @server.tool(**tool_options)
     def search_space_knowledge(

@@ -1,7 +1,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.config import get_settings
@@ -15,7 +15,14 @@ router = APIRouter(prefix="/mcp-oauth-grants", tags=["MCP OAuth grants"])
 class GrantRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     client_id: str = Field(min_length=1, max_length=2048)
-    space_ids: list[UUID] = Field(min_length=1, max_length=50)
+    space_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=50)
+    all_spaces: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="after")
+    def require_one_scope(self):
+        if self.all_spaces == (self.space_ids is not None):
+            raise ValueError("Provide either all_spaces=true or a list of Space IDs")
+        return self
 
 
 class RevokeRequest(BaseModel):
@@ -32,7 +39,7 @@ def require_enabled():
 def list_grants(user: AuthenticatedUser = Depends(get_current_user)):
     require_enabled()
     with get_connection() as conn:
-        return {"items": conn.execute("""SELECT client_id,space_ids,updated_at,revoked_at
+        return {"items": conn.execute("""SELECT client_id,space_ids,all_spaces,updated_at,revoked_at
             FROM mcp_oauth_space_grants ORDER BY updated_at DESC LIMIT 100""").fetchall()}
 
 

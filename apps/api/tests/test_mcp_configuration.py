@@ -6,7 +6,9 @@ from uuid import uuid4
 import pytest
 import jwt
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from pydantic import ValidationError
 
+from app.api.routes.mcp_oauth_grants import GrantRequest
 from app.mcp_server import create_mcp_app, _verify_oauth_token
 from app.services import mcp_tokens
 
@@ -60,4 +62,17 @@ def test_oauth_requires_exact_resource_issuer_client_and_live_grant(monkeypatch)
         assert _verify_oauth_token(invalid,settings) is None
     resolve.assert_not_called()
     resolve.return_value=[]
+    result = _verify_oauth_token(token(),settings)
+    assert result and result.claims["space_ids"] == []
+    resolve.return_value=None
     assert _verify_oauth_token(token(),settings) is None
+
+
+def test_oauth_grant_requires_explicit_scope():
+    client_id = "https://example.com/oauth-client"
+    space = uuid4()
+    assert GrantRequest(client_id=client_id, all_spaces=True).space_ids is None
+    assert GrantRequest(client_id=client_id, space_ids=[space]).space_ids == [space]
+    for invalid in ({}, {"space_ids": []}, {"all_spaces": True, "space_ids": [space]}):
+        with pytest.raises(ValidationError):
+            GrantRequest(client_id=client_id, **invalid)

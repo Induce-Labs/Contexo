@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { apiGet, apiPost, type SpaceResponse } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
 
-type Grant = { client_id: string; space_ids: string[]; revoked_at: string | null };
+type Grant = { client_id: string; space_ids: string[]; all_spaces: boolean; revoked_at: string | null };
 
 export default function McpGrants() {
   const [grants, setGrants] = useState<Grant[]>([]);
@@ -13,14 +13,14 @@ export default function McpGrants() {
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<string | null>(null);
 
-  async function refresh() {
-    const accessToken = await getAccessJwt();
-    const [grants, available] = await Promise.all([
+  function refresh() {
+    return getAccessJwt().then(accessToken => Promise.all([
       apiGet<{ items: Grant[] }>("/mcp-oauth-grants", { accessToken }),
       apiGet<{ items: SpaceResponse[] }>("/spaces", { accessToken }),
-    ]);
-    setGrants(grants.items);
-    setSpaces(available.items);
+    ])).then(([grants, available]) => {
+      setGrants(grants.items);
+      setSpaces(available.items);
+    });
   }
 
   useEffect(() => {
@@ -51,10 +51,10 @@ export default function McpGrants() {
       {grants.map(grant => <section key={grant.client_id} className="rounded-xl border border-border p-4">
         <h2 className="break-all font-semibold">{grant.client_id}</h2>
         {grant.revoked_at ? <p className="mt-2 text-muted">Revoked</p> : <>
-          <ul className="mt-3 space-y-2">{grant.space_ids.map(id => <li key={id} className="flex items-center justify-between gap-4">
+          {grant.all_spaces ? <p className="mt-3 text-sm text-muted">All current and future Spaces</p> : <ul className="mt-3 space-y-2">{grant.space_ids.map(id => <li key={id} className="flex items-center justify-between gap-4">
             <span>{spaces.find(space => space.id === id)?.name ?? "Unavailable Space"}</span>
             <button disabled={pending !== null} onClick={() => void update(grant,id)} className="text-sm underline">Remove</button>
-          </li>)}</ul>
+          </li>)}</ul>}
           <button disabled={pending !== null} onClick={() => void update(grant)} className="mt-4 rounded-full border border-border px-4 py-2">Revoke client</button>
         </>}
       </section>)}
