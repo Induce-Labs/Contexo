@@ -10,11 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.core.errors import NotFoundError
 from app.services.embeddings import EmbeddingConfig, request_embeddings
 
+_MCP_SEMANTIC_FALLBACK_THRESHOLD = 0.32
 
-class SearchRequest(BaseModel):
+
+class SearchQuery(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True,extra="forbid")
     query: str = Field(min_length=1,max_length=2000)
-    space_ids: list[UUID] = Field(min_length=1,max_length=10)
     limit: int = Field(default=6,ge=1,le=20)
     source_type: str | None = Field(default=None,max_length=40)
     content_type: str | None = Field(default=None,max_length=40)
@@ -28,6 +29,10 @@ class SearchRequest(BaseModel):
         if self.date_from and self.date_to and self.date_from>self.date_to:
             raise ValueError("date_from must precede date_to")
         return self
+
+
+class SearchRequest(SearchQuery):
+    space_ids: list[UUID] = Field(min_length=1,max_length=10)
 
 
 @dataclass(frozen=True)
@@ -84,10 +89,12 @@ _META = f"""
 """
 
 
-def _scope(conn,user_id,space_ids):
+def _scope(conn,user_id,space_ids,*,allow_all=False):
     unique=list(dict.fromkeys(space_ids))
-    if not 1<=len(unique)<=10:
+    if not allow_all and not 1<=len(unique)<=10:
         raise ValueError("Provide between one and ten Spaces")
+    if not unique:
+        return {"user":user_id,"spaces":[]}
     authorized=conn.execute("SELECT id FROM spaces WHERE user_id=%s AND id=ANY(%s::uuid[])",
                             (user_id,unique)).fetchall()
     if len(authorized)!=len(unique):
@@ -165,7 +172,19 @@ def _rank(lexical,semantic,config):
 
 
 def search(conn,user_id,request,settings,config):
-    params=_scope(conn,user_id,request.space_ids)
+    return _search(conn,_scope(conn,user_id,request.space_ids),request,settings,config)
+
+
+def search_granted_spaces(conn,user_id,space_ids,request,settings,config):
+    return _search(conn,_scope(conn,user_id,space_ids,allow_all=True),request,settings,config,
+                   allow_semantic_fallback=True)
+
+
+def _search(conn,params,request,settings,config,*,allow_semantic_fallback=False):
+    response={"status":"no_evidence","evidence":[],"coverage":{"sources":0,"spaces_requested":len(params["spaces"])},
+              "retrieval_mode":"lexical"}
+    if not params["spaces"]:
+        return response
     # Check for candidates before sending the user's query to the provider.
     params.update(query=request.query,kind=request.source_type,content_type=request.content_type,
                   item=request.item_id,url=request.source_url,date_from=request.date_from,date_to=request.date_to,
@@ -188,8 +207,6 @@ def search(conn,user_id,request,settings,config):
       AND (%(date_from)s::date IS NULL OR dates.evidence_date >= %(date_from)s::date)
       AND (%(date_to)s::date IS NULL OR dates.evidence_date <= %(date_to)s::date)
     ), filtered AS (SELECT DISTINCT chunk_id,owner_id FROM matches)"""
-    response={"status":"no_evidence","evidence":[],"coverage":{"sources":0,"spaces_requested":len(params["spaces"])},
-              "retrieval_mode":"lexical"}
     candidates=conn.execute(scoped+""", terms AS (
        SELECT websearch_to_tsquery('simple',%(query)s) exact,
               to_tsquery('simple',string_agg(quote_literal(term),' | ')) broad
@@ -211,11 +228,16 @@ def search(conn,user_id,request,settings,config):
     embedding=EmbeddingConfig.from_settings(settings)
     vector=_query_vector(request.query,settings,embedding)
     semantic=[]
+    weaker_semantic=[]
     if vector is not None:
         response["retrieval_mode"]="hybrid"
+        minimum_similarity = config.semantic_threshold
+        if allow_semantic_fallback and not lexical:
+            minimum_similarity = min(minimum_similarity,_MCP_SEMANTIC_FALLBACK_THRESHOLD)
         params.update(provider=embedding.provider,model=embedding.model,dimensions=embedding.dimensions,
-                      version=embedding.version,vector=_format_vector(vector),threshold=config.semantic_threshold)
-        semantic=conn.execute(scoped+""", compatible AS MATERIALIZED (
+                      version=embedding.version,vector=_format_vector(vector),threshold=config.semantic_threshold,
+                      minimum_similarity=minimum_similarity)
+        matches=conn.execute(scoped+""", compatible AS MATERIALIZED (
            SELECT f.chunk_id,e.embedding FROM filtered f
            JOIN chunk_embeddings e ON (e.owner_id,e.chunk_id)=(f.owner_id,f.chunk_id)
            WHERE (e.provider,e.model,e.dimensions,e.embedding_version)=
@@ -223,9 +245,17 @@ def search(conn,user_id,request,settings,config):
         ), ranked AS (
            SELECT chunk_id,embedding OPERATOR(public.<=>) %(vector)s::vector AS distance FROM compatible
         )
-        SELECT chunk_id FROM ranked WHERE distance<=1-%(threshold)s ORDER BY distance,chunk_id
+        SELECT chunk_id,distance<=1-%(threshold)s AS meets_threshold
+        FROM ranked WHERE distance<=1-%(minimum_similarity)s ORDER BY distance,chunk_id
         LIMIT %(candidates)s""",params).fetchall()
-    order,signals=_rank(lexical,semantic,config)
+        semantic=[row for row in matches if row["meets_threshold"]]
+        if not lexical and not semantic and minimum_similarity < config.semantic_threshold:
+            weaker_semantic=matches
+            if weaker_semantic:
+                response["retrieval_mode"]="semantic_fallback"
+    order,signals=_rank(lexical,semantic or weaker_semantic,config)
+    if weaker_semantic:
+        signals={chunk:["semantic_fallback"] for chunk in order}
     if not order:
         return response
     params["chunks"]=order

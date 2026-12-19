@@ -1,9 +1,14 @@
 from uuid import uuid4
+from unittest.mock import Mock
 
 import pytest
 from pydantic import ValidationError
 
-from app.services.retrieval import RetrievalConfig, SearchRequest, _locator, _rank, _safe_url
+from app.core.errors import NotFoundError
+from app.services.retrieval import (
+    RetrievalConfig, SearchQuery, SearchRequest, _locator, _rank, _safe_url, _scope,
+    search_granted_spaces,
+)
 
 
 def test_rank_fuses_signals_and_breaks_ties_deterministically():
@@ -24,6 +29,28 @@ def test_rank_fuses_signals_and_breaks_ties_deterministically():
 def test_search_contract_rejects_invalid_scope_or_budget(args):
     with pytest.raises(ValidationError):
         SearchRequest(**({"query":"test","space_ids":[uuid4()]}|args))
+
+
+def test_grant_search_can_scope_more_than_ten_spaces_without_bypassing_owner_check():
+    spaces = [uuid4() for _ in range(11)]
+    conn = Mock()
+    rows = conn.execute.return_value.fetchall
+    rows.return_value = [{"id": space} for space in spaces]
+    assert _scope(conn,"owner",spaces,allow_all=True)["spaces"] == spaces
+    assert conn.execute.call_args.args[1] == ("owner",spaces)
+    rows.return_value.pop()
+    with pytest.raises(NotFoundError):
+        _scope(conn,"owner",spaces,allow_all=True)
+    with pytest.raises(ValidationError):
+        SearchRequest(query="test",space_ids=spaces)
+
+
+def test_grant_search_without_spaces_returns_no_evidence_without_querying():
+    conn = Mock()
+    result = search_granted_spaces(conn,"owner",[],SearchQuery(query="anything"),None,RetrievalConfig())
+    assert result["status"] == "no_evidence"
+    assert result["coverage"]["spaces_requested"] == 0
+    conn.execute.assert_not_called()
 
 
 def test_source_locator_serializes_only_bounded_citation_fields():

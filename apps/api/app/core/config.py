@@ -1,6 +1,7 @@
 """Application settings loaded from environment variables."""
 
 from functools import lru_cache
+from datetime import datetime
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -18,6 +19,8 @@ class Settings(BaseSettings):
     app_name: str = "Contexo API"
     environment: str = Field(default="development", alias="ENVIRONMENT")
     debug: bool = Field(default=False, alias="DEBUG")
+    staging_test_subjects: str = Field(default="", alias="STAGING_TEST_SUBJECTS", repr=False)
+    staging_owner_created_after: datetime | None = Field(default=None, alias="STAGING_OWNER_CREATED_AFTER")
     api_prefix: str = "/api/v1"
 
     # Comma-separated origins for the web app and extension local origins.
@@ -64,6 +67,7 @@ class Settings(BaseSettings):
     retrieval_response_chars: int = Field(default=6000, ge=500, le=20000, alias="RETRIEVAL_RESPONSE_CHARS")
     retrieval_expansion_chars: int = Field(default=3500, ge=500, le=10000, alias="RETRIEVAL_EXPANSION_CHARS")
     mcp_enabled: bool = Field(default=False, alias="MCP_ENABLED")
+    mcp_oauth_enabled: bool = Field(default=False, alias="MCP_OAUTH_ENABLED")
     mcp_public_url: str | None = Field(default=None, alias="MCP_PUBLIC_URL")
     neon_storage_endpoint: str | None = Field(default=None, alias="NEON_STORAGE_ENDPOINT")
     neon_storage_region: str = Field(default="aws-ap-southeast-1", alias="NEON_STORAGE_REGION")
@@ -85,6 +89,14 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def is_staging(self) -> bool:
+        return self.environment.strip().lower() == "staging"
+
+    @property
+    def staging_subjects(self) -> set[str]:
+        return {value.strip() for value in self.staging_test_subjects.split(",") if value.strip()}
 
 
 @lru_cache
