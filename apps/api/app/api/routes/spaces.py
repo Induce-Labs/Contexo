@@ -9,6 +9,7 @@ from starlette.responses import StreamingResponse
 
 from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.db import get_connection
+from app.core.errors import NotFoundError
 from app.schemas.items import ItemResponse, ListItemsResponse
 from app.schemas.spaces import AddSpaceFolderRequest, AddSpaceItemsRequest, CreateSpaceRequest, ListSpacesResponse, SpaceResponse, UpdateSpaceRequest
 from app.services import spaces as service
@@ -96,12 +97,15 @@ def _space_extraction_status(space_id: UUID, user_id: str) -> dict:
             cur.execute("""SELECT si.item_id,i.title,e.id AS extraction_id,e.extraction_type,
                            sx.status,sx.stage,sx.posts_total,sx.posts_completed,sx.reels_total,sx.reels_completed,
                            sx.pages_total,sx.pages_completed,r.data #>> '{extraction,message}' AS message,
+                           COALESCE(r.item_id=si.item_id,false) AS has_extracted_content,
+                           d.status AS indexing_status,d.stage AS indexing_stage,d.last_error AS indexing_error,
                            sx.last_error,sx.extracted_at,sx.updated_at
                            FROM space_item_extraction_states sx JOIN space_saved_items si ON si.space_id=sx.space_id AND si.item_id=sx.item_id
                            JOIN saved_items i ON i.id=si.item_id
                            LEFT JOIN extraction_identities e ON e.id=sx.extraction_id
                            LEFT JOIN extraction_results r ON r.owner_id=e.owner_id AND r.extraction_id=e.id
                                 AND r.id=COALESCE(sx.pinned_result_id,e.current_result_id)
+                           LEFT JOIN content_derivation_jobs d ON (d.owner_id,d.result_id)=(r.owner_id,r.id)
                            WHERE sx.space_id=%s ORDER BY sx.updated_at DESC""", (space_id,))
             rows=cur.fetchall()
     return {"items":[{**r,"item_id":str(r["item_id"]),"extraction_id":str(r["extraction_id"]) if r["extraction_id"] else None,"extracted_at":r["extracted_at"].isoformat() if r["extracted_at"] else None,"updated_at":r["updated_at"].isoformat()} for r in rows]}
@@ -114,7 +118,32 @@ def list_extractions(space_id: UUID, response: Response, user: AuthenticatedUser
     response.headers["X-Response-Rows"]=str(len(result["items"]))
     response.headers["X-Database-Work-Ms"]=str(max(0,int((time.perf_counter()-started)*1000)))
     response.headers["X-Large-Content-Fields"]="data,extracted_text excluded"
+    response.headers["Cache-Control"]="no-store"
     return result
+
+
+@router.get("/{space_id}/items/{item_id}/extraction/content")
+def get_extraction_content(space_id: UUID, item_id: UUID, user: AuthenticatedUser = Depends(get_current_user), response: Response = None) -> dict:
+    with get_connection() as conn:
+        service._space(conn, space_id, user.user_id)
+        row = conn.execute(
+            """SELECT coalesce(nullif(r.extracted_text,''), r.data #>> '{data,markdown}', r.data->>'markdown') AS text,
+                      e.source_url, r.provenance_status
+               FROM space_item_extraction_states sx
+               JOIN space_saved_items si ON (si.space_id,si.item_id)=(sx.space_id,sx.item_id)
+               JOIN extraction_identities e ON (e.owner_id,e.id)=(sx.owner_id,sx.extraction_id)
+               JOIN extraction_results r ON (r.owner_id,r.extraction_id,r.item_id)=(sx.owner_id,e.id,sx.item_id)
+                 AND r.id=coalesce(sx.pinned_result_id,e.current_result_id)
+               WHERE sx.space_id=%s AND sx.item_id=%s""",
+            (space_id, item_id),
+        ).fetchone()
+    if not row:
+        raise NotFoundError("Extraction content is unavailable for this Space item.")
+    if response is not None:
+        response.headers["Cache-Control"]="no-store"
+    return {"text": row["text"], "source_url": row["source_url"],
+            "provenance_status": row["provenance_status"],
+            "provenance_warning": _provenance_warning(row["provenance_status"])}
 
 
 @router.get("/{space_id}/extractions/events")
@@ -152,6 +181,8 @@ def refresh_extraction(space_id: UUID, item_id: UUID, user: AuthenticatedUser = 
     with get_connection() as conn:
         service._space(conn,space_id,user.user_id)
         with conn.cursor() as cur:
+            cur.execute("SELECT id FROM spaces WHERE id=%s FOR UPDATE", (space_id,))
+            service._lock_extraction_memberships(cur, [item_id])
             cur.execute("""SELECT sx.extraction_id,e.extraction_type,x.id AS input_binding_id,
                                   x.item_id,x.content_version_id
                            FROM space_item_extraction_states sx JOIN saved_items i ON i.id=sx.item_id
@@ -159,19 +190,47 @@ def refresh_extraction(space_id: UUID, item_id: UUID, user: AuthenticatedUser = 
                            JOIN extraction_input_bindings x ON x.extraction_id=e.id AND x.item_id=i.id
                            WHERE sx.space_id=%s AND sx.item_id=%s AND i.user_id=%s
                              AND x.content_version_id=(SELECT v.id FROM content_versions v WHERE v.owner_id=i.owner_id AND v.item_id=i.id ORDER BY v.version_no DESC LIMIT 1)
-                           FOR UPDATE OF sx""", (space_id,item_id,user.user_id))
+                           """, (space_id,item_id,user.user_id))
             row=cur.fetchone()
             if not row or not row["extraction_id"]:
                 from app.core.errors import AppError
                 raise AppError("Extraction not found",code="not_found",status_code=404)
             extraction_id=row["extraction_id"]
-            cur.execute("UPDATE extraction_identities SET status='pending',last_error=NULL,stage='queued',pages_total=0,pages_completed=0,updated_at=now() WHERE id=%s", (extraction_id,))
-            cur.execute("UPDATE space_item_extraction_states SET status='pending',last_error=NULL,stage='queued',pages_total=0,pages_completed=0,updated_at=now() WHERE extraction_id=%s RETURNING space_id", (extraction_id,))
-            affected_space_ids = [str(row[0]) for row in cur.fetchall()]
-            cur.execute("UPDATE extraction_jobs SET status='dead',updated_at=now() WHERE extraction_id=%s AND status IN ('pending','running')", (extraction_id,))
-            cur.execute("""INSERT INTO extraction_jobs(extraction_id,input_binding_id,item_id,content_version_id)
-                           VALUES(%s,%s,%s,%s)""",
-                        (extraction_id,row["input_binding_id"],row["item_id"],row["content_version_id"]))
+            # Coalesce repeated refresh requests with existing queued or running work.
+            # Retain the processing mode of the previous job on a new refresh.
+            cur.execute("""INSERT INTO extraction_jobs(extraction_id,input_binding_id,item_id,content_version_id,processing_mode)
+                           VALUES(%s,%s,%s,%s,COALESCE((SELECT processing_mode FROM extraction_jobs
+                               WHERE extraction_id=%s ORDER BY created_at DESC,id DESC LIMIT 1),'legacy'))
+                           ON CONFLICT DO NOTHING RETURNING id""",
+                        (extraction_id,row["input_binding_id"],row["item_id"],row["content_version_id"],extraction_id))
+            if cur.fetchone() is None:
+                return {"status":"pending"}
+            cur.execute("UPDATE extraction_identities SET status='pending',last_error=NULL,stage='queued',posts_completed=0,reels_completed=0,pages_total=0,pages_completed=0,updated_at=now() WHERE id=%s", (extraction_id,))
+            cur.execute("UPDATE space_item_extraction_states SET status='pending',last_error=NULL,stage='queued',posts_completed=0,reels_completed=0,pages_total=0,pages_completed=0,updated_at=now() WHERE extraction_id=%s RETURNING space_id", (extraction_id,))
+            affected_space_ids = [str(state["space_id"]) for state in cur.fetchall()]
         conn.commit()
     space_events.publish_many(affected_space_ids)
     return {"status":"pending"}
+
+
+@router.post("/{space_id}/items/{item_id}/indexing/retry", status_code=202)
+def retry_indexing(space_id: UUID, item_id: UUID, user: AuthenticatedUser = Depends(get_current_user)) -> dict:
+    with get_connection() as conn:
+        service._space(conn, space_id, user.user_id)
+        with conn.cursor() as cur:
+            service._lock_extraction_memberships(cur, [item_id])
+            cur.execute("""SELECT d.result_id,d.status FROM space_item_extraction_states sx
+                JOIN space_saved_items m ON (m.owner_id,m.space_id,m.item_id)=(sx.owner_id,sx.space_id,sx.item_id)
+                JOIN extraction_identities e ON (e.owner_id,e.id)=(sx.owner_id,sx.extraction_id)
+                JOIN content_derivation_jobs d ON (d.owner_id,d.result_id)=(sx.owner_id,coalesce(sx.pinned_result_id,e.current_result_id))
+                WHERE sx.space_id=%s AND sx.item_id=%s AND d.item_id=sx.item_id""", (space_id,item_id))
+            job=cur.fetchone()
+            if not job:
+                raise NotFoundError("Indexing is unavailable for this Space item.")
+            if job["status"] == "dead":
+                cur.execute("SELECT extraction_lease.requeue_hierarchical_derivation(%s) AS queued", (job["result_id"],))
+                if cur.fetchone()["queued"]:
+                    job["status"] = "pending"
+        conn.commit()
+    space_events.publish(str(space_id))
+    return {"status":job["status"]}

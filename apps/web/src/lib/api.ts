@@ -201,8 +201,12 @@ export function fetchSpaceItems(accessToken: string, spaceId: string, opts: { q?
 }
 export function addItemsToSpace(accessToken: string, spaceId: string, itemIds: string[]): Promise<void> { return apiPost(`/spaces/${spaceId}/items`, { item_ids: itemIds }, { accessToken }); }
 export function removeItemFromSpace(accessToken: string, spaceId: string, itemId: string): Promise<void> { return apiDelete(`/spaces/${spaceId}/items/${itemId}`, { accessToken }); }
-export type SpaceExtraction = { item_id:string; title:string|null; extraction_id:string|null; extraction_type:string|null; status:string; stage:string; posts_total:number; posts_completed:number; reels_total:number; reels_completed:number; pages_total:number; pages_completed:number; message:string|null; last_error:string|null; updated_at:string };
+export type SpaceExtraction = { item_id:string; title:string|null; extraction_id:string|null; extraction_type:string|null; status:string; stage:string; posts_total:number; posts_completed:number; reels_total:number; reels_completed:number; pages_total:number; pages_completed:number; message:string|null; last_error:string|null; updated_at:string; has_extracted_content?:boolean; indexing_status?:string|null; indexing_stage?:string|null; indexing_error?:string|null };
 export function fetchSpaceExtractions(accessToken:string,spaceId:string):Promise<{items:SpaceExtraction[]}>{return apiGet(`/spaces/${spaceId}/extractions`,{accessToken});}
+export type SpaceExtractionContent = { text: string | null; source_url: string | null; provenance_status: string | null; provenance_warning: string | null };
+export function fetchSpaceExtractionContent(accessToken: string, spaceId: string, itemId: string): Promise<SpaceExtractionContent> {
+  return apiGet(`/spaces/${spaceId}/items/${itemId}/extraction/content`, { accessToken });
+}
 export async function streamSpaceExtractions(
   accessToken: string,
   spaceId: string,
@@ -247,6 +251,7 @@ export async function streamSpaceExtractions(
   }
 }
 export function refreshSpaceExtraction(accessToken:string,spaceId:string,itemId:string):Promise<{status:string}>{return apiPost(`/spaces/${spaceId}/items/${itemId}/extraction/refresh`,{}, {accessToken});}
+export function retrySpaceIndexing(accessToken:string,spaceId:string,itemId:string):Promise<{status:string}>{return apiPost(`/spaces/${spaceId}/items/${itemId}/indexing/retry`,{}, {accessToken});}
 
 export type SourceSectionResponse = {
   id: string;

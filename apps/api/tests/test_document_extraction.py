@@ -132,6 +132,61 @@ def test_image_ocr_extracts_printed_text():
     assert result["document"]["metadata"]["ocr_engine"] == "tesseract"
 
 
+@pytest.mark.skipif(not shutil.which("tesseract"), reason="Tesseract OCR is not installed")
+@pytest.mark.parametrize(("ext","codec","mime"), [
+    ("jpg","JPEG","image/jpeg"), ("jpeg","JPEG","image/jpeg"),
+    ("gif","GIF","image/gif"), ("webp","WEBP","image/webp"),
+])
+def test_remaining_image_formats(ext,codec,mime):
+    image=Image.open(BytesIO(_png_text_test())).convert("RGB")
+    buffer=BytesIO()
+    image.save(buffer,format=codec)
+    result=extract_document(buffer.getvalue(),filename=f"label.{ext}",mime_type=mime)
+    assert "TEST" in searchable_text(result).upper()
+
+
+@pytest.mark.parametrize(("filename","mime","raw"), [
+    ("notes.txt","text/plain",b"Phase nine plain text"),
+    ("notes.htm","text/html",b"<main>Phase nine plain text</main>"),
+])
+def test_remaining_text_formats(filename,mime,raw):
+    assert "Phase nine plain text" in searchable_text(extract_document(raw,filename=filename,mime_type=mime))
+
+
+def compound_file(stream_name):
+    """Minimal valid CFB container with an ordinary 4 KiB named stream."""
+    free,end,fat=0xFFFFFFFF,0xFFFFFFFE,0xFFFFFFFD
+    header=bytearray(512)
+    header[:8]=bytes.fromhex("D0CF11E0A1B11AE1")
+    struct.pack_into("<HHHHH",header,24,0x3E,3,0xFFFE,9,6)
+    struct.pack_into("<IIIIIIIII",header,40,0,1,0,0,4096,end,0,end,0)
+    struct.pack_into("<109I",header,76,9,*([free]*108))
+
+    def entry(name,kind,start,size,child=free):
+        result=bytearray(128)
+        encoded=(name+"\0").encode("utf-16le")
+        result[:len(encoded)]=encoded
+        struct.pack_into("<HBBIII",result,64,len(encoded),kind,1,free,free,child)
+        struct.pack_into("<IQ",result,116,start,size)
+        return result
+
+    directory=entry("Root Entry",5,end,0,1)+entry(stream_name,2,1,4096)+bytes(256)
+    content=b"Phase nine legacy Office recovery marker".ljust(4096,b"\0")
+    allocation=struct.pack("<128I",end,*range(2,9),end,fat,*([free]*118))
+    return bytes(header)+directory+content+allocation
+
+
+@pytest.mark.parametrize(("ext","stream","mime"), [
+    ("doc","WordDocument","application/msword"),
+    ("xls","Workbook","application/vnd.ms-excel"),
+    ("ppt","PowerPoint Document","application/vnd.ms-powerpoint"),
+])
+def test_legacy_office_text_recovery(ext,stream,mime):
+    result=extract_document(compound_file(stream),filename=f"legacy.{ext}",mime_type=mime)
+    assert "Phase nine legacy Office recovery marker" in searchable_text(result)
+    assert result["document"]["metadata"]["parser"]=="ole-text-recovery"
+
+
 def test_ocr_cleanup_drops_symbols_and_low_confidence_tokens():
     header = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
     rows = [
@@ -144,7 +199,8 @@ def test_ocr_cleanup_drops_symbols_and_low_confidence_tokens():
     tsv = header + "\n" + "\n".join(rows)
     assert _ocr_lines(tsv) == ["Clean structure"]
     blocks = _ocr_content(tsv, page=2, source="scan.png")
-    assert blocks == [{"type": "heading", "text": "Clean structure", "page": 2, "source": "scan.png"}]
+    assert blocks == [{"type": "heading", "text": "Clean structure", "page": 2, "source": "scan.png",
+                       "origin":"ocr","ocr_block":"1","ocr_paragraph":"1","ocr_line":"1"}]
 
 
 def text_pdf() -> bytes:

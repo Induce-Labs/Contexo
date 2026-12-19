@@ -1,0 +1,298 @@
+"""Space-scoped search and evidence expansion shared by API and MCP adapters."""
+from dataclasses import dataclass
+from datetime import date
+from urllib.parse import urlsplit
+from uuid import UUID
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.core.errors import NotFoundError
+from app.services.embeddings import EmbeddingConfig, request_embeddings
+
+
+class SearchRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True,extra="forbid")
+    query: str = Field(min_length=1,max_length=2000)
+    space_ids: list[UUID] = Field(min_length=1,max_length=10)
+    limit: int = Field(default=6,ge=1,le=20)
+    source_type: str | None = Field(default=None,max_length=40)
+    content_type: str | None = Field(default=None,max_length=40)
+    item_id: UUID | None = None
+    source_url: str | None = Field(default=None,max_length=2048)
+    date_from: date | None = None
+    date_to: date | None = None
+
+    @model_validator(mode="after")
+    def valid_dates(self):
+        if self.date_from and self.date_to and self.date_from>self.date_to:
+            raise ValueError("date_from must precede date_to")
+        return self
+
+
+@dataclass(frozen=True)
+class RetrievalConfig:
+    semantic_threshold: float = 0.48
+    lexical_weight: float = 1.0
+    semantic_weight: float = 1.0
+    candidate_limit: int = 40
+    passage_chars: int = 1200
+    response_chars: int = 6000
+    expansion_chars: int = 3500
+
+    @classmethod
+    def from_settings(cls,settings):
+        return cls(settings.retrieval_semantic_threshold,settings.retrieval_lexical_weight,
+                   settings.retrieval_semantic_weight,settings.retrieval_candidate_limit,
+                   settings.retrieval_passage_chars,settings.retrieval_response_chars,
+                   settings.retrieval_expansion_chars)
+
+
+# Match ownership again in the query itself. The existing index scope
+# resolves only current/pinned results with active Space membership.
+_SCOPE = """
+    SELECT DISTINCT sc.chunk_id,sc.chunk_set_id,sc.item_id,s.owner_id
+    FROM spaces s CROSS JOIN LATERAL public.space_indexed_children(s.owner_id,s.id) sc
+    WHERE s.id=ANY(%(spaces)s::uuid[]) AND s.user_id=%(user)s
+"""
+_SOURCE = """
+    JOIN content_chunks c ON (c.owner_id,c.id)=(s.owner_id,s.chunk_id)
+    JOIN content_chunk_sets cs ON (cs.owner_id,cs.id)=(s.owner_id,s.chunk_set_id)
+    JOIN extraction_results r ON (r.owner_id,r.id)=(cs.owner_id,cs.result_id)
+    JOIN extraction_identities x ON (x.owner_id,x.id)=(r.owner_id,r.extraction_id)
+    JOIN saved_items i ON (i.owner_id,i.id)=(s.owner_id,s.item_id)
+    JOIN content_versions v ON (v.owner_id,v.id)=(r.owner_id,r.content_version_id)
+"""
+_URL = "coalesce(r.normalized_content#>>'{source,original_url}',v.source_url,i.source_url)"
+_PUBLISHED = """coalesce(c.source_locator->>'published_at',
+        r.normalized_content#>>'{source,metadata,published_at}', r.data#>>'{source,published_at}')"""
+_META = f"""
+    s.chunk_id,s.item_id,c.chunk_set_id,c.parent_chunk_id,c.ordinal,c.content_sha256,
+    r.content_version_id,r.item_id AS extracted_item_id,r.provenance_status,x.extraction_type,
+    left(coalesce(r.normalized_content#>>'{{source,title}}',r.data#>>'{{source,title}}',i.title),350) AS title,
+    left({_URL},2048) AS source_url,v.input_manifest_id,
+    left(coalesce(r.filename,r.data#>>'{{document,filename}}'),350) AS filename,
+    left(coalesce(r.normalized_content#>>'{{source,metadata,author}}',r.data#>>'{{source,author}}',
+         r.data#>>'{{document,metadata,author}}',
+         (SELECT coalesce(b#>>'{{structure,author,name}}',b#>>'{{structure,author,handle}}')
+          FROM jsonb_array_elements(coalesce(r.normalized_content->'blocks','[]'::jsonb)) AS a(b)
+          WHERE b->>'kind'='post' AND (b#>>'{{structure,id}}'=c.source_locator->>'post_id'
+            OR b#>>'{{structure,url}}'=c.source_locator->>'post_url') LIMIT 1),
+         c.source_locator#>>'{{profile,name}}'),350) AS author,
+    left({_PUBLISHED},100) AS published_at,c.source_locator,
+    left(c.content,%(passage_chars)s) AS passage,char_length(c.content)>%(passage_chars)s AS truncated
+"""
+
+
+def _scope(conn,user_id,space_ids):
+    unique=list(dict.fromkeys(space_ids))
+    if not 1<=len(unique)<=10:
+        raise ValueError("Provide between one and ten Spaces")
+    authorized=conn.execute("SELECT id FROM spaces WHERE user_id=%s AND id=ANY(%s::uuid[])",
+                            (user_id,unique)).fetchall()
+    if len(authorized)!=len(unique):
+        raise NotFoundError("One or more Spaces are unavailable")
+    return {"user":user_id,"spaces":unique}
+
+
+def _safe_url(value):
+    if isinstance(value,str):
+        try:
+            parsed=urlsplit(value[:2048])
+            if parsed.scheme in {"http","https"} and parsed.hostname and not parsed.username:
+                return value[:2048]
+        except ValueError:
+            pass
+    return None
+
+
+def _locator(value):
+    value=value or {}
+    fields=("page","slide","chapter","sheet","origin","ocr_block","ocr_line","start","end","startTime",
+            "endTime","startMs","endMs","timestamp","offset","duration","post_id","published_at","block")
+    clean={k:v[:160] if isinstance(v,str) else v for k,v in value.items()
+           if k in fields and isinstance(v,(str,int,float))}
+    clean["headings"]=[entry[:160] for entry in (value.get("headings") or [])[:6] if isinstance(entry,str)]
+    clean["post_url"]=_safe_url(value.get("post_url"))
+    profile=value.get("profile")
+    if isinstance(profile,dict):
+        clean["profile"]={k:str(profile[k])[:160] for k in ("id","name","handle")
+                          if isinstance(profile.get(k),(str,int))}
+    return clean
+
+
+def _evidence(row):
+    locator=_locator(row["source_locator"])
+    raw_locators=(row["source_locator"] or {}).get("blocks") or []
+    # Preserve timestamp-bearing segments before trimming redundant line locators.
+    blocks=[b for b in raw_locators if isinstance(b,dict)]
+    blocks.sort(key=lambda b:b.get("origin")!="transcribed")
+    locator["blocks"]=[_locator(block) for block in blocks[:8]]
+    source={"title":row["title"],"type":row["extraction_type"],"url":_safe_url(row["source_url"]),
+            "filename":row["filename"],"file_manifest_id":row["input_manifest_id"],
+            "author":row["author"],"published_at":row["published_at"]}
+    return {"evidence_id":row["chunk_id"],"item_id":row["item_id"],"content_version_id":row["content_version_id"],
+            "extracted_item_id":row["extracted_item_id"],"source":source,"locator":locator,"passage":row["passage"],
+            "passage_truncated":row["truncated"],"provenance":row["provenance_status"],
+            "evidence_kind":"source_passage","context_available":True,
+            "missing_metadata":[k for k in ("title","author","published_at") if not source[k]]}
+
+
+def _query_vector(query,settings,embedding):
+    key=embedding.credential(settings)
+    if not key:
+        return None
+    try:
+        with httpx.Client(timeout=12,trust_env=False) as client:
+            return request_embeddings(client,key,[query],embedding)[0]
+    except (httpx.HTTPError,ValueError):
+        return None
+
+
+def _format_vector(vector):
+    return "["+",".join(str(value) for value in vector)+"]" if vector is not None else None
+
+
+def _rank(lexical,semantic,config):
+    scores,signals={},{}
+    for name,rows,weight in (("lexical",lexical,config.lexical_weight),("semantic",semantic,config.semantic_weight)):
+        for rank,row in enumerate(rows,1):
+            chunk=row["chunk_id"]
+            scores[chunk]=scores.get(chunk,0)+weight/(60+rank)
+            signals.setdefault(chunk,[]).append(name)
+    order=sorted(scores,key=lambda chunk:(-scores[chunk],str(chunk)))
+    return order,signals
+
+
+def search(conn,user_id,request,settings,config):
+    params=_scope(conn,user_id,request.space_ids)
+    # Check for candidates before sending the user's query to the provider.
+    params.update(query=request.query,kind=request.source_type,content_type=request.content_type,
+                  item=request.item_id,url=request.source_url,date_from=request.date_from,date_to=request.date_to,
+                  candidates=config.candidate_limit,passage_chars=config.passage_chars)
+    filters=f"""
+      (%(kind)s::text IS NULL OR x.extraction_type=%(kind)s)
+      AND (%(content_type)s::text IS NULL OR i.content_type=%(content_type)s)
+      AND (%(item)s::uuid IS NULL OR s.item_id=%(item)s)
+      AND (%(url)s::text IS NULL OR {_URL}=%(url)s OR c.source_locator->>'post_url'=%(url)s)
+    """
+    # Prefer publication date. Epoch values from social sources and ISO dates
+    # become sortable dates. Undated results use the saved item's date.
+    date_sql=f"""CROSS JOIN LATERAL (SELECT CASE
+      WHEN {_PUBLISHED} ~ '^[0-9]{{10}}$' THEN (to_timestamp(({_PUBLISHED})::double precision) AT TIME ZONE 'UTC')::date
+      WHEN left({_PUBLISHED},10) ~ '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}$'
+        THEN CASE WHEN pg_input_is_valid(left({_PUBLISHED},10),'date') THEN left({_PUBLISHED},10)::date ELSE i.created_at::date END
+      ELSE i.created_at::date END AS evidence_date) dates"""
+    scoped=f"""WITH scope AS ({_SCOPE}), matches AS MATERIALIZED (
+      SELECT DISTINCT s.chunk_id,s.owner_id,s.item_id,s.chunk_set_id FROM scope s {_SOURCE} {date_sql} WHERE {filters}
+      AND (%(date_from)s::date IS NULL OR dates.evidence_date >= %(date_from)s::date)
+      AND (%(date_to)s::date IS NULL OR dates.evidence_date <= %(date_to)s::date)
+    ), filtered AS (SELECT DISTINCT chunk_id,owner_id FROM matches)"""
+    response={"status":"no_evidence","evidence":[],"coverage":{"sources":0,"spaces_requested":len(params["spaces"])},
+              "retrieval_mode":"lexical"}
+    candidates=conn.execute(scoped+""", terms AS (
+       SELECT websearch_to_tsquery('simple',%(query)s) exact,
+              to_tsquery('simple',string_agg(quote_literal(term),' | ')) broad
+       FROM unnest(tsvector_to_array(to_tsvector('english',%(query)s))) AS t(term)
+       WHERE term NOT IN ('compar','differ','explain','discuss','summar','tell','evid','sourc','report','relat')
+    ), lexical_candidates AS (
+    SELECT f.chunk_id,coalesce(ts_rank_cd(to_tsvector('simple',c.content),t.exact),0)*3
+        +coalesce(ts_rank_cd(to_tsvector('english',c.content),t.broad),0) AS score
+    FROM filtered f JOIN content_chunks c ON (c.owner_id,c.id)=(f.owner_id,f.chunk_id)
+    CROSS JOIN terms t WHERE c.kind='child' AND (to_tsvector('simple',c.content) @@ t.exact
+      OR to_tsvector('english',c.content) @@ t.broad)
+    ORDER BY score DESC,f.chunk_id
+    LIMIT %(candidates)s)
+    SELECT EXISTS(SELECT 1 FROM filtered) AS has_candidates,
+        ARRAY(SELECT chunk_id FROM lexical_candidates ORDER BY score DESC,chunk_id) AS lexical_ids""",params).fetchone()
+    if not candidates["has_candidates"]:
+        return response
+    lexical=[{"chunk_id":chunk_id} for chunk_id in candidates["lexical_ids"]]
+    embedding=EmbeddingConfig.from_settings(settings)
+    vector=_query_vector(request.query,settings,embedding)
+    semantic=[]
+    if vector is not None:
+        response["retrieval_mode"]="hybrid"
+        params.update(provider=embedding.provider,model=embedding.model,dimensions=embedding.dimensions,
+                      version=embedding.version,vector=_format_vector(vector),threshold=config.semantic_threshold)
+        semantic=conn.execute(scoped+""", compatible AS MATERIALIZED (
+           SELECT f.chunk_id,e.embedding FROM filtered f
+           JOIN chunk_embeddings e ON (e.owner_id,e.chunk_id)=(f.owner_id,f.chunk_id)
+           WHERE (e.provider,e.model,e.dimensions,e.embedding_version)=
+                 (%(provider)s,%(model)s,%(dimensions)s,%(version)s)
+        ), ranked AS (
+           SELECT chunk_id,embedding OPERATOR(public.<=>) %(vector)s::vector AS distance FROM compatible
+        )
+        SELECT chunk_id FROM ranked WHERE distance<=1-%(threshold)s ORDER BY distance,chunk_id
+        LIMIT %(candidates)s""",params).fetchall()
+    order,signals=_rank(lexical,semantic,config)
+    if not order:
+        return response
+    params["chunks"]=order
+    rows=conn.execute(scoped+f" SELECT {_META} FROM matches s {_SOURCE} "
+                      "WHERE s.chunk_id=ANY(%(chunks)s::uuid[]) ORDER BY s.item_id DESC",params).fetchall()
+    by_id={row["chunk_id"]:row for row in rows}
+    seen_hashes,seen_sources,primary,overflow=set(),set(),[],[]
+    for chunk in order:
+        row=by_id.get(chunk)
+        if not row or row["content_sha256"] in seen_hashes:
+            continue
+        seen_hashes.add(row["content_sha256"])
+        (overflow if row["item_id"] in seen_sources else primary).append(row)
+        seen_sources.add(row["item_id"])
+    budget=config.response_chars
+    for row in primary+overflow:
+        if budget<=0 or len(response["evidence"])>=request.limit:
+            break
+        evidence=_evidence(row)
+        evidence["passage_truncated"] |= len(evidence["passage"])>budget
+        evidence["passage"]=evidence["passage"][:budget]
+        evidence["match_signals"]=signals[row["chunk_id"]]
+        budget-=len(evidence["passage"])
+        response["evidence"].append(evidence)
+    if response["evidence"]:
+        response["status"]="ok"
+        response["coverage"]["sources"]=len({entry["item_id"] for entry in response["evidence"]})
+    return response
+
+
+def expand(conn,user_id,space_ids,evidence_id,config,mode="parent"):
+    params=_scope(conn,user_id,space_ids)
+    params.update(chunk=evidence_id,budget=config.expansion_chars)
+    row=conn.execute(f"""WITH scope AS ({_SCOPE}), target AS (
+      SELECT s.owner_id,c.id,c.parent_chunk_id,c.chunk_set_id,c.ordinal
+      FROM scope s JOIN content_chunks c ON (c.owner_id,c.id)=(s.owner_id,s.chunk_id)
+      WHERE s.chunk_id=%(chunk)s
+    )
+    SELECT t.id,left(p.content,%(budget)s) AS context,char_length(p.content)>%(budget)s AS truncated
+      FROM target t JOIN content_chunks p ON (p.owner_id,p.chunk_set_id,p.id)=
+        (t.owner_id,t.chunk_set_id,coalesce(t.parent_chunk_id,t.id))""",params).fetchone()
+    if not row:
+        raise NotFoundError("Evidence is unavailable in the selected Spaces")
+    if mode=="parent":
+        return {"evidence_id":evidence_id,"context":row["context"],"truncated":row["truncated"]}
+    adjacent=conn.execute(f"""WITH scope AS ({_SCOPE}), target AS (
+        SELECT s.owner_id,c.chunk_set_id,c.ordinal,c.parent_chunk_id,c.source_locator
+        FROM scope s JOIN content_chunks c ON (c.owner_id,c.id)=(s.owner_id,s.chunk_id)
+        WHERE s.chunk_id=%(chunk)s)
+      SELECT c.id,left(c.content,%(budget)s/2) AS passage,
+        char_length(c.content)>%(budget)s/2 AS truncated
+      FROM target t JOIN content_chunks c ON (c.owner_id,c.chunk_set_id)=(t.owner_id,t.chunk_set_id)
+      WHERE c.kind='child' AND c.ordinal BETWEEN t.ordinal-1 AND t.ordinal+1 AND c.ordinal<>t.ordinal
+        AND c.parent_chunk_id IS NOT DISTINCT FROM t.parent_chunk_id
+        AND c.source_locator->>'post_id' IS NOT DISTINCT FROM t.source_locator->>'post_id'
+        AND c.source_locator->>'page' IS NOT DISTINCT FROM t.source_locator->>'page'
+        AND c.source_locator->'headings' IS NOT DISTINCT FROM t.source_locator->'headings'
+        ORDER BY c.ordinal""",params).fetchall()
+    return {"evidence_id":evidence_id,"neighbors":adjacent}
+
+
+def source_details(conn,user_id,space_ids,item_id):
+    params=_scope(conn,user_id,space_ids)
+    params.update(item=item_id,passage_chars=1)
+    row=conn.execute(f"""WITH scope AS ({_SCOPE}) SELECT {_META}
+      FROM scope s {_SOURCE} WHERE s.item_id=%(item)s ORDER BY c.ordinal,s.chunk_id LIMIT 1""",params).fetchone()
+    if not row:
+        raise NotFoundError("Source is unavailable in the selected Spaces")
+    details=_evidence(row)
+    return {key:details[key] for key in ("item_id","content_version_id","extracted_item_id","source","provenance","missing_metadata")}

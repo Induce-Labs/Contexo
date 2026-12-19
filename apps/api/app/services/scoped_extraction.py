@@ -1,0 +1,327 @@
+"""Out-of-process dispatcher and processor for the scoped extraction queue."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import json
+import logging
+import os
+import ssl
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Event, Lock, Thread
+from uuid import UUID
+
+import httpx
+import psycopg
+from psycopg.types.json import Jsonb
+
+from app.core.config import get_settings
+from app.core.db import get_extraction_database_url
+from app.services.document_extraction import extract_document
+from app.services.extraction_worker import _extract, _text, saved_text_result, AnyAPIRequestError
+
+LOG = logging.getLogger(__name__)
+MAX_ASSIGNMENT_BYTES = 1024
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class Assignment:
+    job_id: UUID
+    generation: int
+    capability: bytes = field(repr=False)
+
+    @property
+    def params(self):
+        return self.job_id, self.generation, self.capability
+
+    def payload(self):
+        return {"job_id": str(self.job_id), "generation": self.generation, "capability": self.capability.hex()}
+
+    @classmethod
+    def parse(cls, payload):
+        generation = payload["generation"]
+        capability = bytes.fromhex(payload["capability"])
+        if type(generation) is not int or generation < 1 or len(capability) != 32:
+            raise ValueError("Invalid assignment")
+        return cls(UUID(payload["job_id"]), generation, capability)
+
+
+def query(dsn, statement, params=()):
+    with psycopg.connect(dsn, connect_timeout=10, prepare_threshold=None) as conn:
+        conn.execute("SET LOCAL statement_timeout = '15s'")
+        cursor = conn.execute(statement, params)
+        return cursor.fetchone()
+
+
+def claim(dsn, processor_login):
+    row = query(dsn, "select * from extraction_lease.claim_jobs(%s)", (processor_login,))
+    return Assignment(row[0], row[1], bytes(row[2])) if row else None
+
+
+def client_tls():
+    context = ssl.create_default_context(cafile=os.environ["EXTRACTION_TLS_CA"])
+    context.load_cert_chain(os.environ["EXTRACTION_TLS_CERT"], os.environ["EXTRACTION_TLS_KEY"])
+    return context
+
+
+def dispatch_once(dsn, login, processor_url, client):
+    if httpx.URL(processor_url).scheme != "https":
+        raise ValueError("Processor endpoint requires HTTPS")
+    assignment = claim(dsn, login)
+    if not assignment:
+        return False
+    # On an ambiguous delivery failure the database lease expires naturally.
+    client.post(processor_url, json=assignment.payload()).raise_for_status()
+    return True
+
+
+def download_input(assignment, broker_url):
+    if httpx.URL(broker_url).scheme != "https":
+        raise ValueError("Broker endpoint requires HTTPS")
+    with httpx.Client(verify=client_tls(), trust_env=False, timeout=60) as broker:
+        response = broker.post(broker_url, json=assignment.payload())
+        response.raise_for_status()
+        manifest = response.json()
+
+    if httpx.URL(manifest["url"]).scheme != "https":
+        raise ValueError("Storage endpoint requires HTTPS")
+    expected_size = manifest["byte_size"]
+    if not 0 < expected_size <= MAX_UPLOAD_BYTES:
+        raise ValueError("Invalid storage size")
+    data = bytearray()
+    with httpx.Client(trust_env=False, timeout=60) as storage:
+        with storage.stream("GET", manifest["url"]) as response:
+            response.raise_for_status()
+            for chunk in response.iter_bytes():
+                data.extend(chunk)
+                if len(data) > expected_size:
+                    raise ValueError("Storage size exceeds manifest")
+    if len(data) != expected_size or not hmac.compare_digest(hashlib.sha256(data).hexdigest(), manifest["sha256"]):
+        raise ValueError("Storage bytes do not match manifest")
+    return bytes(data), manifest
+
+
+def process(dsn, assignment, *, anyapi_key, broker_url=None):
+    params = assignment.params
+    row = query(dsn, "select * from extraction_lease.get_extraction_inputs(%s,%s,%s)", params)
+    if row is None:
+        raise RuntimeError("Missing extraction input")
+    kind, source_url, version_id, manifest_id = row
+    stop = Event()
+    lost = Event()
+
+    def renew():
+        while not stop.wait(30):
+            try:
+                query(dsn, "select extraction_lease.renew_job_lease(%s,%s,%s)", params)
+            except psycopg.Error:
+                lost.set()
+                return
+
+    heartbeat = Thread(target=renew, daemon=True)
+    heartbeat.start()
+
+    def progress(stage=None, **_):
+        if lost.is_set():
+            raise RuntimeError("Extraction lease lost")
+        if stage and stage != "completed":
+            query(dsn, "select extraction_lease.update_progress(%s,%s,%s,%s)", (*params, stage))
+
+    failure_code = "scoped_extraction_failed"
+    try:
+        evidence = None
+        if kind == "text":
+            progress(stage="extracting_text")
+            row = query(dsn,"select extraction_lease.get_saved_text(%s,%s,%s)",params)
+            result = saved_text_result(row[0] if row else {})
+        elif kind in {"document", "image"} and broker_url:
+            progress(stage="downloading_file")
+            failure_code = "storage_download_failed"
+            try:
+                raw, manifest = download_input(assignment, broker_url)
+            except ValueError:
+                failure_code = "storage_integrity_failed"
+                raise
+            failure_code = "scoped_extraction_failed"
+            original_name = query(dsn,"select extraction_lease.get_document_name(%s,%s,%s)",params)[0]
+            result = extract_document(raw, filename=original_name or manifest["filename"], mime_type=manifest["mime_type"], progress=progress)
+            result["document"]["metadata"]["input_reference"] = {
+                "content_version_id":str(version_id),"manifest_id":str(manifest_id),
+                "sha256":manifest["sha256"],"byte_size":manifest["byte_size"],
+            }
+        elif kind in {"webpage", "social_post", "social_profile"} and source_url and anyapi_key:
+            failure_code = "provider_request_failed"
+            if kind == "webpage":
+                progress(stage="extracting_text")
+            result, calls = _extract(kind, source_url, anyapi_key, progress=progress)
+            evidence = Jsonb({"calls": [
+                {"sku": call.get("sku"), "provider": call.get("provider"),
+                 "succeeded": call.get("succeeded", True),
+                 "cost": str(call.get("cost")) if call.get("cost") is not None else None,
+                 "request_at": call["request_at"].isoformat() if call.get("request_at") else None,
+                 "response_at": call["response_at"].isoformat() if call.get("response_at") else None}
+                for call in calls
+            ]})
+        else:
+            failure_code = "provider_or_input_unavailable"
+            raise ValueError("Extraction provider or input is unavailable")
+        if lost.is_set():
+            return
+        query(dsn, "select extraction_lease.finish_job(%s,%s,%s,%s,%s,%s)",
+              (*params, Jsonb(result), _text(result) or _text(result.get("data")), evidence))
+    except Exception as exc:
+        # Never include URLs, capabilities, or provider responses in logs.
+        LOG.warning("Scoped extraction failed (%s)", type(exc).__name__)
+        if not lost.is_set():
+            try:
+                retryable = not isinstance(exc,ValueError)
+                if isinstance(exc,AnyAPIRequestError):
+                    if exc.code in {"source_http_429","provider_http_429"}:
+                        failure_code = "provider_rate_limited"
+                    elif exc.code in {"source_content_unavailable","unsupported_source_content_type","source_http_404","source_http_410"}:
+                        failure_code = "unsupported_source"
+                        retryable = False
+                    elif exc.code == "provider_timeout":
+                        failure_code = "provider_timeout"
+                    else:
+                        failure_code = "provider_fetch_failed"
+                query(dsn, "select extraction_lease.fail_job(%s,%s,%s,%s,%s)",
+                      (*params, retryable, failure_code))
+            except psycopg.errors.InsufficientPrivilege:
+                pass
+    finally:
+        stop.set()
+        heartbeat.join()
+
+
+def broker_input(dsn, login, assignment):
+    from app.core.storage import get_storage_client
+
+    row = query(dsn, "select * from extraction_lease.get_storage_input(%s,%s,%s,%s)",
+                (*assignment.params, login))
+    if row is None:
+        raise ValueError("Missing authorized storage input")
+    bucket, key, version, mime, size, digest, remaining = row
+    if remaining < 5 or not 0 < size <= MAX_UPLOAD_BYTES:
+        raise ValueError("Storage input is unavailable")
+    params = {"Bucket": bucket, "Key": key}
+    if version:
+        params["VersionId"] = version
+    url = get_storage_client().generate_presigned_url(
+        "get_object", Params=params, ExpiresIn=min(60, remaining - 2), HttpMethod="GET")
+    suffix = {"application/pdf": ".pdf", "text/plain": ".txt", "image/png": ".png",
+              "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif",
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx"}.get(mime, "")
+    return {"url": url, "mime_type": mime, "byte_size": size, "sha256": digest,
+            "filename": "upload" + suffix}
+
+
+class ProcessorBusy(Exception):
+    pass
+
+
+def serve(handle, trusted_fingerprint):
+    if not trusted_fingerprint or len(trusted_fingerprint) != 64:
+        raise ValueError("A pinned SHA-256 peer certificate fingerprint is required")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(os.environ["EXTRACTION_TLS_CERT"], os.environ["EXTRACTION_TLS_KEY"])
+    context.load_verify_locations(os.environ["EXTRACTION_TLS_CA"])
+    context.verify_mode = ssl.CERT_REQUIRED
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            try:
+                peer = hashlib.sha256(self.connection.getpeercert(binary_form=True)).hexdigest()
+                if not hmac.compare_digest(peer, trusted_fingerprint):
+                    self.send_error(403)
+                    return
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= MAX_ASSIGNMENT_BYTES:
+                    self.send_error(400)
+                    return
+                result = handle(Assignment.parse(json.loads(self.rfile.read(length))))
+            except ProcessorBusy:
+                self.send_error(503, "Processor busy")
+                return
+            except Exception:
+                self.send_error(400, "Assignment rejected")
+                return
+            body = json.dumps(result).encode() if result is not None else b""
+            self.send_response(200 if body else 204)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+
+    class Server(HTTPServer):
+        def get_request(self):
+            connection, address = super().get_request()
+            connection.settimeout(10)
+            try:
+                return context.wrap_socket(connection, server_side=True), address
+            except OSError:
+                connection.close()
+                raise
+
+    with Server((os.environ.get("EXTRACTION_LISTEN_HOST", "127.0.0.1"),
+                 int(os.environ["EXTRACTION_LISTEN_PORT"])), Handler) as server:
+        server.serve_forever()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("role", choices=("dispatcher", "processor", "broker", "legacy"))
+    role = parser.parse_args().role
+    stop = Event()
+    if role == "legacy":
+        from app.services.extraction_worker import run_once
+        while True:
+            stop.wait(0.25 if run_once() else 3)
+    peer = os.environ.get("EXTRACTION_TRUSTED_PEER_SHA256")
+    if role == "broker":
+        dsn = os.environ["EXTRACTION_BROKER_DATABASE_URL"]
+        # The pinned certificate maps to this single registered login.
+        login = os.environ["EXTRACTION_TARGET_LOGIN"]
+        serve(lambda assignment: broker_input(dsn, login, assignment), peer)
+        return
+    dsn = get_extraction_database_url(role)
+    if role == "processor":
+        busy = Lock()
+
+        def handle(assignment):
+            if not busy.acquire(blocking=False):
+                raise ProcessorBusy()
+
+            def run():
+                try:
+                    process(dsn, assignment, anyapi_key=get_settings().anyapi_api_key,
+                            broker_url=os.environ.get("EXTRACTION_BROKER_URL"))
+                except Exception as exc:
+                    LOG.warning("Scoped assignment stopped (%s)", type(exc).__name__)
+                finally:
+                    busy.release()
+
+            Thread(target=run, daemon=True).start()
+        serve(handle, peer)
+        return
+    with httpx.Client(verify=client_tls(), trust_env=False, timeout=15) as client:
+        while True:
+            try:
+                worked = dispatch_once(dsn, os.environ["EXTRACTION_TARGET_LOGIN"],
+                                       os.environ["EXTRACTION_PROCESSOR_URL"], client)
+            except (httpx.HTTPError, psycopg.Error) as exc:
+                LOG.warning("Scoped dispatch interrupted (%s)", type(exc).__name__)
+                worked = False
+            stop.wait(0.25 if worked else 3)
+
+
+if __name__ == "__main__":
+    main()

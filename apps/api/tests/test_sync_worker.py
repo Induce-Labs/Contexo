@@ -6,12 +6,12 @@ from app.services import sync_worker
 
 
 class Connection:
-    def __init__(self): self.commits = 0; self.rollbacks = 0
+    def __init__(self): self.commits = 0; self.rollbacks = 0; self.statements = []
     def cursor(self): return self
     def __enter__(self): return self
     def __exit__(self, *args): pass
-    def execute(self, *args): pass
-    def fetchone(self): return {"provider": "notion"}
+    def execute(self, *args): self.statements.append(args)
+    def fetchone(self): return {"provider": "notion", "user_id": "test-owner"}
     def commit(self): self.commits += 1
     def rollback(self): self.rollbacks += 1
 
@@ -34,6 +34,9 @@ def test_worker_commits_cursor_and_completion_together(monkeypatch):
     assert sync_worker.run_once({"notion": adapter}, connection_factory=database)
     assert adapter.applied[0][2] == ["batch"]
     assert conn.commits == 2
+    if sync_worker.get_settings().rls_enabled:
+        assert adapter.applied[0][1]["user_id"] == "test-owner"
+        assert any("set_config('app.auth_subject'" in args[0] and args[1] == ("test-owner",) for args in conn.statements)
 
 
 def test_worker_rolls_back_when_lease_expires_after_apply(monkeypatch):

@@ -1,0 +1,183 @@
+"""Read-only FastMCP adapter for Contexo's canonical retrieval service."""
+from contextlib import contextmanager
+from datetime import date
+import logging
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from fastmcp.server.auth import AccessToken, TokenVerifier, require_scopes
+from fastmcp.server.dependencies import get_access_token
+from mcp.types import ToolAnnotations
+import psycopg
+from pydantic import Field
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse
+
+from app.core.config import get_settings
+from app.core.db import get_connection, reset_auth_subject, set_auth_subject
+from app.core.errors import AppError
+from app.core.logging import get_logger
+from app.services import mcp_tokens, retrieval
+
+logger=get_logger(__name__)
+_SPACE_IDS=Annotated[list[UUID],Field(min_length=1,max_length=10,
+    description="Exact Space IDs from list_spaces or prior context. Ask the user if names are ambiguous.")]
+
+
+class ContexoTokenVerifier(TokenVerifier):
+    async def verify_token(self,token: str) -> AccessToken | None:
+        try:
+            record=await run_in_threadpool(mcp_tokens.resolve,token)
+        except (AppError,psycopg.Error) as exc:
+            logger.warning("mcp_token_store_unavailable",error_type=type(exc).__name__)
+            return None
+        if not record:
+            return None
+        return AccessToken(token=token,client_id=str(record["token_id"]),subject=record["subject"],
+                           scopes=[mcp_tokens.SCOPE],expires_at=int(record["expires_at"].timestamp()),
+                           claims={"space_ids":[str(space) for space in record["space_ids"]]})
+
+
+@contextmanager
+def _request(operation, requested_spaces=None):
+    identity=get_access_token()
+    if identity is None or not identity.subject or mcp_tokens.SCOPE not in identity.scopes:
+        raise ToolError("Authentication required")
+    allowed={UUID(value) for value in identity.claims["space_ids"]}
+    if requested_spaces is not None and not set(requested_spaces)<=allowed:
+        raise ToolError("One or more Spaces are unavailable")
+    context=set_auth_subject(identity.subject)
+    try:
+        with get_connection() as conn:
+            yield conn,identity.subject,sorted(allowed)
+        logger.info("mcp_tool_completed",operation=operation,space_count=len(requested_spaces or []))
+    except AppError as exc:
+        logger.info("mcp_tool_rejected",operation=operation,code=exc.code)
+        raise ToolError("One or more requested resources are unavailable") from None
+    except psycopg.Error as exc:
+        logger.warning("mcp_tool_database_error",operation=operation,error_type=type(exc).__name__)
+        raise ToolError("Knowledge service is temporarily unavailable. Retry later.") from None
+    finally:
+        reset_auth_subject(context)
+
+
+def create_mcp_app(settings):
+    if not settings.rls_enabled or not settings.database_api_url:
+        raise RuntimeError("MCP requires RLS_ENABLED and DATABASE_API_URL")
+    public_url=(settings.mcp_public_url or "").strip() or None
+    parsed=urlsplit(public_url) if public_url else None
+    if parsed and (parsed.scheme!="https" or not parsed.hostname or parsed.username or parsed.password
+                   or parsed.query or parsed.fragment or parsed.path!="/knowledge/mcp"):
+        raise ValueError("MCP_PUBLIC_URL must be an HTTPS URL ending in /knowledge/mcp")
+    # Keep protocol argument dumps out of normal API logs, including in debug.
+    logging.getLogger("fastmcp").setLevel(logging.WARNING)
+    logging.getLogger("mcp").setLevel(logging.WARNING)
+    server=FastMCP("Contexo Knowledge",mask_error_details=True,strict_input_validation=True,
+        instructions=("Search only explicitly chosen Spaces. Use list_spaces to discover exact IDs; "
+                      "ask the user to choose when two Spaces match. Cite only returned evidence. "
+                      "After no_evidence, report the gap and stop unless the user gives new terms or changes scope."),
+        auth=ContexoTokenVerifier(base_url=public_url.removesuffix("/mcp") if public_url else None,
+                                  required_scopes=[mcp_tokens.SCOPE]))
+    tool_options={"auth":require_scopes(mcp_tokens.SCOPE),
+                  "annotations":ToolAnnotations(readOnlyHint=True,destructiveHint=False,openWorldHint=False)}
+
+    @server.tool(**tool_options)
+    def list_spaces() -> dict:
+        """Discover authorized Space IDs by name before searching when IDs are unknown.
+
+        Use this for discovery, never as evidence for a factual answer. If the
+        user's Space name matches more than one result, ask which Space to use.
+        Returns up to 50 IDs and names. No query or identity argument is needed.
+        """
+        with _request("list_spaces") as (conn,user,allowed):
+            rows=conn.execute("""SELECT id,name FROM spaces
+                WHERE user_id=%s AND id=ANY(%s::uuid[]) ORDER BY lower(name),id LIMIT 50""",
+                (user,allowed)).fetchall()
+            return {"status":"ok","spaces":[{"space_id":row["id"],"name":row["name"][:200]} for row in rows]}
+
+    @server.tool(**tool_options)
+    def search_space_knowledge(
+        query: Annotated[str,Field(min_length=1,max_length=2000,description="Natural-language question or an exact identifier.")],
+        space_ids: _SPACE_IDS,
+        limit: Annotated[int,Field(ge=1,le=20,description="Maximum passages. Use a small limit unless breadth is needed.")]=6,
+        source_type: Literal["webpage","document","image","text","social_post","social_profile"] | None=None,
+        content_type: Literal["link","pdf","file","image","text"] | None=None,
+        item_id: UUID | None=None,
+        source_url: Annotated[str,Field(max_length=2048)] | None=None,
+        date_from: date | None=None,
+        date_to: date | None=None,
+    ) -> dict:
+        """Find cited evidence with keyword and semantic search across one to ten chosen Spaces.
+
+        Use for a new question, exact lookup, or comparison across sources. For
+        more text around a known evidence ID, use get_evidence_context instead.
+        Each hit includes the passage, citation metadata, item ID and evidence ID.
+        If no_evidence is returned, report that the selected Spaces have no
+        supporting evidence. Do not repeat or paraphrase the same search unless
+        the user provides new terms or changes scope. Preserve conflicting claims.
+        Date bounds are inclusive. Optional filters narrow the candidate set.
+        """
+        with _request("search_space_knowledge",space_ids) as (conn,user,_):
+            try:
+                request=retrieval.SearchRequest(query=query,space_ids=space_ids,limit=limit,source_type=source_type,
+                    content_type=content_type,item_id=item_id,source_url=source_url,date_from=date_from,date_to=date_to)
+            except ValueError:
+                raise ToolError("Provide a non-empty query and an ordered date range") from None
+            config=retrieval.RetrievalConfig.from_settings(settings)
+            return retrieval.search(conn,user,request,settings,config)
+
+    @server.tool(**tool_options)
+    def get_evidence_context(
+        evidence_id: Annotated[UUID,Field(description="Stable evidence ID returned by search.")],
+        space_ids: _SPACE_IDS,
+        mode: Literal["parent","neighbors"]="parent",
+    ) -> dict:
+        """Expand a known passage within the same authorized Spaces as the search.
+
+        Use parent for the containing section and neighbors for adjacent
+        passages. This is bounded context, not a new search or a full document.
+        Truncation is flagged when text exceeds its budget.
+        """
+        with _request("get_evidence_context",space_ids) as (conn,user,_):
+            return {"status":"ok",**retrieval.expand(conn,user,space_ids,evidence_id,
+                    retrieval.RetrievalConfig.from_settings(settings),mode)}
+
+    @server.tool(**tool_options)
+    def get_source_details(
+        item_id: Annotated[UUID,Field(description="Saved item ID from a search hit.")],
+        space_ids: _SPACE_IDS,
+    ) -> dict:
+        """Fetch citation metadata for a known saved item in the selected authorized Spaces.
+
+        Use for source details when the existing citation is insufficient. It
+        returns title, original URL or file reference, provenance and available
+        author/date, with missing fields flagged. It does not return a passage.
+        """
+        with _request("get_source_details",space_ids) as (conn,user,_):
+            return {"status":"ok",**retrieval.source_details(conn,user,space_ids,item_id)}
+
+    @server.custom_route("/health",methods=["GET"],include_in_schema=False)
+    async def health(_):
+        return JSONResponse({"status":"ok"})
+
+    @server.custom_route("/ready",methods=["GET"],include_in_schema=False)
+    async def ready(_):
+        def check():
+            with get_connection() as conn:
+                conn.execute("SELECT * FROM public.resolve_mcp_token(NULL::bytea)").fetchall()
+        try:
+            await run_in_threadpool(check)
+        except (psycopg.Error,AppError) as exc:
+            logger.warning("mcp_readiness_failed",error_type=type(exc).__name__)
+            return JSONResponse({"status":"unavailable"},status_code=503)
+        return JSONResponse({"status":"ready"})
+
+    local_hosts=["127.0.0.1","localhost","[::1]"]
+    hosts=[parsed.netloc] if parsed else local_hosts+[host+":*" for host in local_hosts]
+    origins=[f"https://{parsed.netloc}"] if parsed else ["http://"+host for host in hosts]
+    return server.http_app(path="/mcp",transport="streamable-http",stateless_http=True,json_response=True,
+                           host_origin_protection=True,allowed_hosts=hosts,allowed_origins=origins,
+                           max_request_body_size=32768)

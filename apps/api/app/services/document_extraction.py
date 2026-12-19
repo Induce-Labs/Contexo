@@ -75,7 +75,7 @@ def _split_text(text: str, *, page: int | None = None) -> list[dict]:
     return blocks
 
 
-def _ocr_lines(tsv: str, *, min_confidence: float = 35.0) -> list[str]:
+def _ocr_line_records(tsv: str, *, min_confidence: float = 35.0) -> list[tuple[tuple[str,str,str],str]]:
     """Read Tesseract TSV, dropping low-confidence words and symbol-only noise."""
     groups: dict[tuple[str, str, str], list[str]] = {}
     try:
@@ -97,9 +97,8 @@ def _ocr_lines(tsv: str, *, min_confidence: float = 35.0) -> list[str]:
     except csv.Error:
         return []
 
-    lines: list[str] = []
-    seen: set[str] = set()
-    for tokens in groups.values():
+    lines = []
+    for key,tokens in groups.items():
         line = " ".join(tokens)
         line = "".join(ch for ch in line if unicodedata.category(ch)[0] != "C")
         line = re.sub(r"[\t ]+", " ", line).strip()
@@ -116,25 +115,23 @@ def _ocr_lines(tsv: str, *, min_confidence: float = 35.0) -> list[str]:
             continue
         if visible >= 5 and alphanumeric / visible < 0.4:
             continue
-        fingerprint = line.casefold()
-        if fingerprint not in seen:
-            lines.append(line)
-            seen.add(fingerprint)
+        lines.append((key,line))
     return lines
 
 
+def _ocr_lines(tsv: str, *, min_confidence: float = 35.0) -> list[str]:
+    return [text for _,text in _ocr_line_records(tsv,min_confidence=min_confidence)]
+
+
 def _ocr_content(tsv: str, *, page: int | None = None, source: str | None = None) -> list[dict]:
-    content = _split_text("\n".join(_ocr_lines(tsv)), page=page)
-    if source:
-        for block in content:
-            block["source"] = source
-    # Join wrapped OCR lines into readable paragraphs while preserving headings
-    # and list entries as separate structured blocks.
+    # Tesseract supplies ordered blocks and paragraphs. Do not merge text
+    # across those boundaries or discard repeated legitimate lines.
     grouped: list[dict] = []
-    for block in content:
-        if block["type"] == "paragraph" and grouped and grouped[-1]["type"] == "paragraph":
-            grouped[-1]["text"] = f"{grouped[-1]['text']} {block['text']}"
-        else:
+    for (block_no,paragraph_no,line_no),text in _ocr_line_records(tsv):
+        for block in _split_text(text,page=page):
+            block.update({"origin":"ocr","ocr_block":block_no,"ocr_paragraph":paragraph_no,"ocr_line":line_no})
+            if source:
+                block["source"] = source
             grouped.append(block)
     return grouped
 
@@ -413,6 +410,9 @@ def extract_document(raw: bytes, *, filename: str, mime_type: str, progress: Pro
     if ext in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
         progress(stage="running_ocr")
         content, metadata = _ocr(raw, detected.mime, filename, progress)
+        from PIL import Image
+        with Image.open(io.BytesIO(raw)) as image:
+            metadata.update({"width":image.width,"height":image.height,"image_format":image.format})
     elif ext == ".pdf":
         progress(stage="extracting_text")
         try:
@@ -447,6 +447,7 @@ def extract_document(raw: bytes, *, filename: str, mime_type: str, progress: Pro
                 ocr_content, ocr_meta = _ocr_pdf_pages(raw, filename, scanned_pages, page_count, native_pages, progress)
                 content.extend(ocr_content)
                 metadata.update(ocr_meta)
+            content.sort(key=lambda block: block.get("page",0))
         except ImportError as exc:
             raise ExtractionError("PDF extraction requires the pypdf package to be installed.") from exc
     elif ext in {".txt", ".md"}:

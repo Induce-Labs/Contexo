@@ -600,7 +600,7 @@ function boot(): void {
     lastContextImageUrl = null;
     const x = event.clientX;
     const y = event.clientY;
-    let best: { url: string; area: number } | null = null;
+    const best: { url: string | null; area: number } = { url: null, area: Infinity };
 
     const consider = (url: string | null, el: Element) => {
       if (!url) {
@@ -614,8 +614,9 @@ function boot(): void {
         return;
       }
       const area = rect.width * rect.height;
-      if (!best || area < best.area) {
-        best = { url, area };
+      if (area < best.area) {
+        best.url = url;
+        best.area = area;
       }
     };
 
@@ -637,7 +638,7 @@ function boot(): void {
       }
     }
 
-    lastContextImageUrl = best?.url ?? null;
+    lastContextImageUrl = best.url;
   }
 
   function rememberContextImage(event: MouseEvent): void {
