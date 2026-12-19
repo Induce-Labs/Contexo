@@ -11,6 +11,7 @@ from app.core.errors import NotFoundError
 from app.services.embeddings import EmbeddingConfig, request_embeddings
 
 _MCP_SEMANTIC_FALLBACK_THRESHOLD = 0.32
+_MCP_RELATED_SOURCE_THRESHOLD = 0.20
 
 
 class SearchQuery(BaseModel):
@@ -56,9 +57,11 @@ class RetrievalConfig:
 # Match ownership again in the query itself. The existing index scope
 # resolves only current/pinned results with active Space membership.
 _SCOPE = """
-    SELECT DISTINCT sc.chunk_id,sc.chunk_set_id,sc.item_id,s.owner_id
+    SELECT sc.chunk_id,sc.chunk_set_id,sc.item_id,s.owner_id,
+           array_agg(DISTINCT s.id ORDER BY s.id) AS space_ids
     FROM spaces s CROSS JOIN LATERAL public.space_indexed_children(s.owner_id,s.id) sc
     WHERE s.id=ANY(%(spaces)s::uuid[]) AND s.user_id=%(user)s
+    GROUP BY sc.chunk_id,sc.chunk_set_id,sc.item_id,s.owner_id
 """
 _SOURCE = """
     JOIN content_chunks c ON (c.owner_id,c.id)=(s.owner_id,s.chunk_id)
@@ -93,13 +96,14 @@ def _scope(conn,user_id,space_ids,*,allow_all=False):
     unique=list(dict.fromkeys(space_ids))
     if not allow_all and not 1<=len(unique)<=10:
         raise ValueError("Provide between one and ten Spaces")
-    if not unique:
-        return {"user":user_id,"spaces":[]}
-    authorized=conn.execute("SELECT id FROM spaces WHERE user_id=%s AND id=ANY(%s::uuid[])",
-                            (user_id,unique)).fetchall()
+    authorized=conn.execute("SELECT id,name FROM spaces WHERE user_id=%s AND id=ANY(%s::uuid[])",
+                            (user_id,unique)).fetchall() if unique else []
     if len(authorized)!=len(unique):
         raise NotFoundError("One or more Spaces are unavailable")
-    return {"user":user_id,"spaces":unique}
+    params={"user":user_id,"spaces":unique}
+    if allow_all:
+        params["spaces_by_id"]={row["id"]:row["name"][:200] for row in authorized}
+    return params
 
 
 def _safe_url(value):
@@ -176,13 +180,47 @@ def search(conn,user_id,request,settings,config):
 
 
 def search_granted_spaces(conn,user_id,space_ids,request,settings,config):
-    return _search(conn,_scope(conn,user_id,space_ids,allow_all=True),request,settings,config,
-                   allow_semantic_fallback=True)
+    return _search(conn,_scope(conn,user_id,space_ids,allow_all=True),request,settings,config)
 
 
-def _search(conn,params,request,settings,config,*,allow_semantic_fallback=False):
+def _related_chunks(conn,scoped,params,anchor,missing_spaces):
+    # Look for a second Space using a lexical hit as context. A candidate
+    # must still resemble the original query and share two additional terms.
+    return conn.execute(scoped+""", anchor_terms AS (
+        SELECT term FROM filtered f
+        JOIN content_chunks c ON (c.owner_id,c.id)=(f.owner_id,f.chunk_id)
+        CROSS JOIN LATERAL unnest(tsvector_to_array(to_tsvector('english',left(c.content,%(passage_chars)s)))) AS words(term)
+        WHERE f.chunk_id=%(anchor)s AND length(term)>=4
+          AND NOT term=ANY(tsvector_to_array(to_tsvector('english',%(query)s)))
+    ), scored AS (
+        SELECT m.chunk_id,target.space_id,
+            e.embedding OPERATOR(public.<=>) %(vector)s::vector AS distance,
+            (SELECT count(*) FROM anchor_terms
+             WHERE term=ANY(tsvector_to_array(to_tsvector('english',left(c.content,%(passage_chars)s))))) AS shared_terms
+        FROM matches m
+        JOIN content_chunks c ON (c.owner_id,c.id)=(m.owner_id,m.chunk_id)
+        JOIN chunk_embeddings e ON (e.owner_id,e.chunk_id)=(m.owner_id,m.chunk_id)
+        CROSS JOIN LATERAL unnest(m.space_ids) AS target(space_id)
+        WHERE c.kind='child' AND target.space_id=ANY(%(missing_spaces)s::uuid[])
+          AND (e.provider,e.model,e.dimensions,e.embedding_version)=(%(provider)s,%(model)s,%(dimensions)s,%(version)s)
+    ), best AS (
+        SELECT DISTINCT ON (space_id) chunk_id,distance,shared_terms
+        FROM scored WHERE shared_terms>=2 AND distance<=1-%(related_threshold)s
+        ORDER BY space_id,shared_terms DESC,distance,chunk_id
+    )
+    SELECT chunk_id FROM best ORDER BY shared_terms DESC,distance,chunk_id LIMIT %(candidates)s
+    """,{**params,"anchor":anchor,"missing_spaces":missing_spaces,
+         "related_threshold":_MCP_RELATED_SOURCE_THRESHOLD}).fetchall()
+
+
+def _search(conn,params,request,settings,config):
+    spaces_by_id=params.get("spaces_by_id")
     response={"status":"no_evidence","evidence":[],"coverage":{"sources":0,"spaces_requested":len(params["spaces"])},
               "retrieval_mode":"lexical"}
+    if spaces_by_id is not None:
+        response["coverage"]["by_space"]=[
+            {"space_id":space_id,"name":name,"sources":0} for space_id,name in spaces_by_id.items()
+        ]
     if not params["spaces"]:
         return response
     # Check for candidates before sending the user's query to the provider.
@@ -203,7 +241,7 @@ def _search(conn,params,request,settings,config,*,allow_semantic_fallback=False)
         THEN CASE WHEN pg_input_is_valid(left({_PUBLISHED},10),'date') THEN left({_PUBLISHED},10)::date ELSE i.created_at::date END
       ELSE i.created_at::date END AS evidence_date) dates"""
     scoped=f"""WITH scope AS ({_SCOPE}), matches AS MATERIALIZED (
-      SELECT DISTINCT s.chunk_id,s.owner_id,s.item_id,s.chunk_set_id FROM scope s {_SOURCE} {date_sql} WHERE {filters}
+      SELECT DISTINCT s.chunk_id,s.owner_id,s.item_id,s.chunk_set_id,s.space_ids FROM scope s {_SOURCE} {date_sql} WHERE {filters}
       AND (%(date_from)s::date IS NULL OR dates.evidence_date >= %(date_from)s::date)
       AND (%(date_to)s::date IS NULL OR dates.evidence_date <= %(date_to)s::date)
     ), filtered AS (SELECT DISTINCT chunk_id,owner_id FROM matches)"""
@@ -232,7 +270,7 @@ def _search(conn,params,request,settings,config,*,allow_semantic_fallback=False)
     if vector is not None:
         response["retrieval_mode"]="hybrid"
         minimum_similarity = config.semantic_threshold
-        if allow_semantic_fallback and not lexical:
+        if spaces_by_id is not None and not lexical:
             minimum_similarity = min(minimum_similarity,_MCP_SEMANTIC_FALLBACK_THRESHOLD)
         params.update(provider=embedding.provider,model=embedding.model,dimensions=embedding.dimensions,
                       version=embedding.version,vector=_format_vector(vector),threshold=config.semantic_threshold,
@@ -258,9 +296,22 @@ def _search(conn,params,request,settings,config,*,allow_semantic_fallback=False)
         signals={chunk:["semantic_fallback"] for chunk in order}
     if not order:
         return response
-    params["chunks"]=order
-    rows=conn.execute(scoped+f" SELECT {_META} FROM matches s {_SOURCE} "
-                      "WHERE s.chunk_id=ANY(%(chunks)s::uuid[]) ORDER BY s.item_id DESC",params).fetchall()
+    def fetch_evidence(chunks):
+        return conn.execute(scoped+f" SELECT s.space_ids,{_META} FROM matches s {_SOURCE} "
+                            "WHERE s.chunk_id=ANY(%(chunks)s::uuid[]) ORDER BY s.item_id DESC",
+                            {**params,"chunks":chunks}).fetchall()
+
+    rows=fetch_evidence(order)
+    if spaces_by_id is not None and vector is not None and lexical and request.limit>1:
+        covered={space_id for row in rows for space_id in row["space_ids"]}
+        missing_spaces=[space_id for space_id in spaces_by_id if space_id not in covered]
+        if covered and missing_spaces:
+            related=_related_chunks(conn,scoped,params,lexical[0]["chunk_id"],missing_spaces)
+            new_chunks=list(dict.fromkeys(row["chunk_id"] for row in related if row["chunk_id"] not in signals))
+            if new_chunks:
+                rows.extend(fetch_evidence(new_chunks))
+                order.extend(new_chunks)
+                signals.update({chunk:["related_source"] for chunk in new_chunks})
     by_id={row["chunk_id"]:row for row in rows}
     seen_hashes,seen_sources,primary,overflow=set(),set(),[],[]
     for chunk in order:
@@ -270,19 +321,35 @@ def _search(conn,params,request,settings,config,*,allow_semantic_fallback=False)
         seen_hashes.add(row["content_sha256"])
         (overflow if row["item_id"] in seen_sources else primary).append(row)
         seen_sources.add(row["item_id"])
+    preferred=[]
+    if spaces_by_id is not None:
+        represented=set()
+        for row in primary:
+            if represented.issuperset(row["space_ids"]):
+                continue
+            represented.update(row["space_ids"])
+            preferred.append(row)
+    preferred_ids={row["chunk_id"] for row in preferred}
     budget=config.response_chars
-    for row in primary+overflow:
+    sources_by_space={}
+    for row in preferred+[row for row in primary if row["chunk_id"] not in preferred_ids]+overflow:
         if budget<=0 or len(response["evidence"])>=request.limit:
             break
         evidence=_evidence(row)
         evidence["passage_truncated"] |= len(evidence["passage"])>budget
         evidence["passage"]=evidence["passage"][:budget]
         evidence["match_signals"]=signals[row["chunk_id"]]
+        if spaces_by_id is not None:
+            evidence["space_ids"]=row["space_ids"]
+            for space_id in row["space_ids"]:
+                sources_by_space.setdefault(space_id,set()).add(row["item_id"])
         budget-=len(evidence["passage"])
         response["evidence"].append(evidence)
     if response["evidence"]:
         response["status"]="ok"
         response["coverage"]["sources"]=len({entry["item_id"] for entry in response["evidence"]})
+    for entry in response["coverage"].get("by_space",[]):
+        entry["sources"]=len(sources_by_space.get(entry["space_id"],()))
     return response
 
 

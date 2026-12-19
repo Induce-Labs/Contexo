@@ -5,6 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.errors import NotFoundError
+from app.services import retrieval
 from app.services.retrieval import (
     RetrievalConfig, SearchQuery, SearchRequest, _locator, _rank, _safe_url, _scope,
     search_granted_spaces,
@@ -35,7 +36,7 @@ def test_grant_search_can_scope_more_than_ten_spaces_without_bypassing_owner_che
     spaces = [uuid4() for _ in range(11)]
     conn = Mock()
     rows = conn.execute.return_value.fetchall
-    rows.return_value = [{"id": space} for space in spaces]
+    rows.return_value = [{"id": space,"name":"Test"} for space in spaces]
     assert _scope(conn,"owner",spaces,allow_all=True)["spaces"] == spaces
     assert conn.execute.call_args.args[1] == ("owner",spaces)
     rows.return_value.pop()
@@ -51,6 +52,38 @@ def test_grant_search_without_spaces_returns_no_evidence_without_querying():
     assert result["status"] == "no_evidence"
     assert result["coverage"]["spaces_requested"] == 0
     conn.execute.assert_not_called()
+
+
+def test_grant_search_prioritizes_a_related_passage_from_a_missing_space(monkeypatch):
+    first, second = uuid4(), uuid4()
+    anchor, same_space, related = uuid4(), uuid4(), uuid4()
+    conn = Mock()
+    conn.execute.side_effect = [
+        Mock(**{"fetchall.return_value": [{"id": first, "name": "First"}, {"id": second, "name": "Second"}]}),
+        Mock(**{"fetchone.return_value": {"has_candidates": True, "lexical_ids": [anchor, same_space]}}),
+        Mock(**{"fetchall.return_value": []}),
+        Mock(**{"fetchall.return_value": [
+            {"chunk_id": anchor, "item_id": anchor, "content_sha256": "anchor", "space_ids": [first]},
+            {"chunk_id": same_space, "item_id": same_space, "content_sha256": "same", "space_ids": [first]},
+        ]}),
+        Mock(**{"fetchall.return_value": [
+            {"chunk_id": related, "item_id": related, "content_sha256": "related", "space_ids": [second]},
+        ]}),
+    ]
+    config = Mock(provider="test",model="test",dimensions=1,version="test")
+    monkeypatch.setattr(retrieval,"EmbeddingConfig",Mock(**{"from_settings.return_value": config}))
+    monkeypatch.setattr(retrieval,"_query_vector",lambda *args: [1.0])
+    monkeypatch.setattr(retrieval,"_evidence",lambda row: {"item_id": row["item_id"],
+                                                        "passage": "test", "passage_truncated": False})
+    find_related = Mock(return_value=[{"chunk_id": related}])
+    monkeypatch.setattr(retrieval,"_related_chunks",find_related)
+
+    result = search_granted_spaces(conn,"owner",[first,second],SearchQuery(query="test",limit=2),None,RetrievalConfig())
+
+    assert find_related.call_args.args[-2:] == (anchor,[second])
+    assert [entry["item_id"] for entry in result["evidence"]] == [anchor,related]
+    assert result["evidence"][1]["match_signals"] == ["related_source"]
+    assert [entry["sources"] for entry in result["coverage"]["by_space"]] == [1,1]
 
 
 def test_source_locator_serializes_only_bounded_citation_fields():
