@@ -1,10 +1,14 @@
-"""Best-effort in-process notifications for live Space extraction status."""
+"""Coalesced notifications for live Space extraction status."""
 
 from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from threading import Lock
+from threading import Event, Lock, Thread
+
+import psycopg
+
+from app.core.logging import get_logger
 
 
 @dataclass(eq=False)
@@ -66,3 +70,32 @@ def publish(space_id: str) -> None:
 def publish_many(space_ids: set[str] | list[str]) -> None:
     for space_id in set(space_ids):
         publish(space_id)
+
+
+def start_listener(database_url: str) -> Event:
+    """Bridge committed worker updates to existing, authorized SSE streams."""
+    logger = get_logger(__name__)
+    stopped = Event()
+
+    def listen() -> None:
+        while not stopped.is_set():
+            try:
+                with psycopg.connect(database_url, autocommit=True, connect_timeout=10) as conn:
+                    conn.execute("LISTEN contexo_extraction_changed")
+                    _publish_to_active_spaces()
+                    while not stopped.is_set():
+                        for _ in conn.notifies(timeout=1):
+                            _publish_to_active_spaces()
+            except psycopg.Error as exc:
+                logger.warning("extraction_events_disconnected", error_type=type(exc).__name__)
+                stopped.wait(3)
+
+    Thread(target=listen, name="space-extraction-notifications", daemon=True).start()
+    return stopped
+
+
+def _publish_to_active_spaces() -> None:
+    # The notification carries no tenant data. Each stream reads with its own auth.
+    with _lock:
+        space_ids = list(_subscribers)
+    publish_many(space_ids)

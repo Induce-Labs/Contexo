@@ -13,6 +13,10 @@ class FakeConn:
     def commit(self): self.commits += 1
     def rollback(self): self.rollbacks += 1
     def close(self): self.closed = True
+    def cursor(self): return self
+    def __enter__(self): return self
+    def __exit__(self, *args): return False
+    def execute(self, *args): pass
 
 
 def test_connections_are_reused_and_errors_roll_back(monkeypatch):

@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import time
 from threading import Lock
+from urllib.parse import urlsplit, unquote
 
 import psycopg
 from psycopg.rows import dict_row
@@ -37,6 +38,27 @@ def get_worker_database_url() -> str:
     settings = get_settings()
     url = settings.database_worker_url if settings.rls_enabled else settings.database_url
     if not url:
+        raise DatabaseNotConfiguredError()
+    return url
+
+
+def get_extraction_database_url(role: str) -> str:
+    """Return only the explicitly configured extraction credential for this process."""
+    settings = get_settings()
+    if role not in {"dispatcher", "processor"}:
+        raise ValueError("Unknown extraction role")
+    url = settings.extraction_dispatcher_database_url if role == "dispatcher" else settings.extraction_processor_database_url
+    if not url:
+        raise DatabaseNotConfiguredError()
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"postgres", "postgresql"} or not parsed.hostname or not parsed.username:
+        raise DatabaseNotConfiguredError()
+    username = unquote(parsed.username)
+    for broad_url in (settings.database_url, settings.database_api_url, settings.database_worker_url):
+        if broad_url and unquote(urlsplit(broad_url).username or "") == username:
+            raise DatabaseNotConfiguredError()
+    other = settings.extraction_processor_database_url if role == "dispatcher" else settings.extraction_dispatcher_database_url
+    if other and unquote(urlsplit(other).username or "") == username:
         raise DatabaseNotConfiguredError()
     return url
 

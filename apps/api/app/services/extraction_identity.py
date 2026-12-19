@@ -67,11 +67,14 @@ def recipe_key(manifest: Mapping[str, Any]) -> str:
 
 def recipe_for_input(extraction_type: str, source_url: str | None) -> dict[str, Any]:
     """Return the current extraction recipe, including settings that affect output."""
+    if extraction_type == "text":
+        return build_recipe_manifest(extraction_type="text",provider="local",method="saved-text-snapshot-v1",
+                                     configuration={"preserve_context":True},limits={})
     if extraction_type in {"document", "image"}:
         return build_recipe_manifest(
             extraction_type=extraction_type,
             provider="local",
-            method="local-document-structure-v2" if extraction_type == "document" else "local-image-ocr-v2",
+            method="local-document-structure-v3" if extraction_type == "document" else "local-image-ocr-v3",
             configuration={
                 "pdf_native_text": True,
                 "ocr_language": "eng",
@@ -91,7 +94,8 @@ def recipe_for_input(extraction_type: str, source_url: str | None) -> dict[str, 
     limits: dict[str, Any] = {"max_cost_usd_per_call": "0.50", "request_timeout_seconds": 90}
     if extraction_type == "webpage":
         method = "web.scrape"
-        configuration = {"formats": ["markdown"], "onlyMainContent": True}
+        configuration = {"formats": ["markdown","html"], "onlyMainContent": True,"blockAds":True,
+                         "excludeTags":["nav","footer","aside"],"requireFields":["statusCode","contentType"]}
     elif extraction_type == "social_post":
         method = "linkedin.post" if host.endswith("linkedin.com") else "twitter.tweet" if host in {"x.com", "twitter.com"} else "instagram.post"
         configuration = {"transcript_max_items": 1, "transcript_timeout_seconds": 35}
@@ -117,6 +121,7 @@ def recipe_for_input(extraction_type: str, source_url: str | None) -> dict[str, 
         configuration=configuration,
         limits=limits,
         model_versions={"provider_api": "v1", "provider_processor": "unknown"},
+        recipe_version="2",
     )
 
 
@@ -210,7 +215,7 @@ def _local_runtime_versions() -> dict[str, str]:
             versions["tesseract"] = "unavailable"
     else:
         versions["tesseract"] = "unavailable"
-    versions["local_parser_recipe"] = "document-structure-v2"
+    versions["local_parser_recipe"] = "document-structure-v3"
     return versions
 
 

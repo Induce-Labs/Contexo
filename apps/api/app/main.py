@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
 from app.api.routes.import_jobs import start_worker, stop_worker
+from app.services import space_events
 from app.services.sync_suggestions import start_background_sync
 
 
@@ -95,14 +96,16 @@ def create_app() -> FastAPI:
         worker_stop = start_worker()
         sync_stop = start_background_sync()
         worker = asyncio.create_task(_extraction_loop())
+        event_listener_stop = None
+        if settings.extraction_events_database_url:
+            event_listener_stop = space_events.start_listener(settings.extraction_events_database_url)
         try:
             yield
         finally:
             worker.cancel()
-            try:
-                await worker
-            except asyncio.CancelledError:
-                pass
+            await asyncio.gather(worker, return_exceptions=True)
+            if event_listener_stop:
+                event_listener_stop.set()
             stop_worker(worker_stop)
             sync_stop.set()
 
@@ -118,10 +121,19 @@ def create_app() -> FastAPI:
                 logger.exception("extraction_worker_iteration_failed")
                 await asyncio.sleep(5)
 
+    app_lifespan = lifespan
+    mcp_app = None
+    if settings.mcp_enabled:
+        from fastmcp.utilities.lifespan import combine_lifespans
+        from app.mcp_server import create_mcp_app
+
+        mcp_app = create_mcp_app(settings)
+        app_lifespan = combine_lifespans(lifespan,mcp_app.lifespan)
+
     app = FastAPI(
         title=settings.app_name,
         version="0.1.0",
-        lifespan=lifespan,
+        lifespan=app_lifespan,
         docs_url="/docs" if settings.debug or settings.environment == "development" else None,
         redoc_url=None,
     )
@@ -138,6 +150,8 @@ def create_app() -> FastAPI:
 
     register_exception_handlers(app)
     app.include_router(api_router, prefix=settings.api_prefix)
+    if mcp_app is not None:
+        app.mount("/knowledge",mcp_app)
     return app
 
 

@@ -69,6 +69,9 @@ def update_space(conn: psycopg.Connection, space_id: UUID, user_id: str, name: s
 def delete_space(conn: psycopg.Connection, space_id: UUID, user_id: str) -> None:
     _space(conn, space_id, user_id)
     with conn.cursor() as cur:
+        cur.execute("SELECT id FROM spaces WHERE id=%s FOR UPDATE", (space_id,))
+        cur.execute("SELECT item_id FROM space_saved_items WHERE space_id=%s ORDER BY item_id", (space_id,))
+        _lock_extraction_memberships(cur, [row["item_id"] for row in cur.fetchall()])
         cur.execute("DELETE FROM spaces WHERE id=%s AND user_id=%s", (space_id,user_id))
 
 
@@ -99,6 +102,20 @@ def list_items(conn: psycopg.Connection, space_id: UUID, user_id: str, *, limit:
         return list(cur.fetchall())
 
 
+def _lock_extraction_memberships(cur, item_ids: list[UUID]) -> None:
+    # Acquire the same transaction locks as the membership trigger, in a
+    # stable order for bulk requests. Lock jobs before touching their states.
+    for item_id in sorted(set(item_ids), key=str):
+        cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s::text,0))", (item_id,))
+    cur.execute("""SELECT j.id FROM extraction_jobs j
+                   WHERE j.status IN ('pending','running') AND EXISTS (
+                       SELECT 1 FROM extraction_input_bindings b
+                       WHERE b.owner_id=j.owner_id AND b.extraction_id=j.extraction_id
+                         AND b.item_id=ANY(%s::uuid[]))
+                   ORDER BY j.id FOR UPDATE""", (item_ids,))
+    cur.fetchall()
+
+
 def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: list[UUID]) -> None:
     _space(conn, space_id, user_id)
     if not item_ids:
@@ -107,6 +124,8 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
         cur.execute("SELECT count(DISTINCT id)::int AS n FROM saved_items WHERE user_id=%s AND id=ANY(%s)", (user_id,item_ids))
         if cur.fetchone()["n"] != len(set(item_ids)):
             raise AppError("One or more items were not found", code="item_not_found", status_code=404)
+        cur.execute("SELECT id FROM spaces WHERE id=%s FOR UPDATE", (space_id,))
+        _lock_extraction_memberships(cur, item_ids)
         cur.execute("INSERT INTO space_saved_items(space_id,item_id) SELECT %s, unnest(%s::uuid[]) ON CONFLICT DO NOTHING", (space_id,item_ids))
         cur.execute("""SELECT i.id,i.owner_id,i.user_id,i.content_type,i.source_url,
                               CASE WHEN i.content_type='image' AND i.extracted_text ~* '^https?://'
@@ -114,6 +133,7 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
                               EXISTS(SELECT 1 FROM uploaded_assets a
                               WHERE a.owner_id=i.owner_id AND a.item_id=i.id) AS has_asset,
                               v.id AS content_version_id,v.provenance_status AS version_provenance_status,
+                              (v.capture_metadata->>'text' IS NOT NULL AND btrim(v.capture_metadata->>'text')<>'') AS has_saved_text,
                               v.provider,v.provider_version,v.content_type AS version_content_type,
                               m.fingerprint_algorithm AS manifest_fingerprint_algorithm,
                               m.input_fingerprint AS manifest_input_fingerprint,m.finalized_at,
@@ -125,7 +145,7 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
                                   ) ORDER BY o.ordinal) FROM input_objects o
                                   WHERE o.owner_id=v.owner_id AND o.manifest_id=v.input_manifest_id),'[]'::jsonb) AS input_objects
                        FROM saved_items i
-                        LEFT JOIN LATERAL (SELECT v.id,v.owner_id,v.item_id,v.input_manifest_id,
+                        LEFT JOIN LATERAL (SELECT v.id,v.owner_id,v.item_id,v.input_manifest_id,v.capture_metadata,
                                                   v.provenance_status,v.provider,v.provider_version,v.content_type
                                            FROM content_versions v WHERE v.owner_id=i.owner_id AND v.item_id=i.id
                                           ORDER BY v.version_no DESC LIMIT 1) v ON true
@@ -137,7 +157,9 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
             if item["content_type"] == "image" and isinstance(item["extracted_text"], str) and re.match(r"^https?://", item["extracted_text"], re.I):
                 effective_url = item["extracted_text"]
             kind = _extraction_type(item["content_type"], effective_url)
-            if not effective_url and not item["has_asset"]:
+            if kind == "text" and not item.get("has_saved_text"):
+                continue
+            if kind != "text" and not effective_url and not item["has_asset"]:
                 continue
             manifest = recipe_for_input(kind, effective_url)
             key = recipe_key(manifest)
@@ -156,9 +178,21 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
                     reusable_fingerprint = candidate
             has_verified_input = reusable_fingerprint is not None
             reuse_eligible = has_verified_input and recipe_supports_safe_reuse(manifest)
-            source_key = (f"{item['id']}:{item['content_version_id']}" if not reuse_eligible else
+            source_key = (f"version:{item['id']}:{item['content_version_id']}" if not reuse_eligible else
                           (f"image:{item['id']}" if kind == "image" else
                            f"file:{item['id']}" if not effective_url else effective_url.rstrip("/").lower()))
+            if not reuse_eligible:
+                # Earlier Space membership code used an unprefixed version
+                # key. Keep existing identities and align new ones with the
+                # database's content-version refresh trigger.
+                old_source_key = f"{item['id']}:{item['content_version_id']}"
+                cur.execute("""SELECT source_key FROM extraction_identities WHERE owner_id=%s AND source_item_id=%s
+                    AND extraction_type=%s AND recipe_key=%s AND source_key IN (%s,%s)
+                    ORDER BY current_result_id IS NOT NULL DESC LIMIT 1""",
+                    (item["owner_id"],item["id"],kind,key,source_key,old_source_key))
+                identity = cur.fetchone()
+                if identity:
+                    source_key = identity["source_key"]
             stored_url = effective_url
             cur.execute("""INSERT INTO extraction_identities
                            (user_id,source_item_id,source_key,source_url,extraction_type,recipe_key,
@@ -208,14 +242,18 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
                              updated_at=now()""",
                         (item["owner_id"],item["id"],kind,kind,binding_id,
                          extraction_id if selected_result_id else None,binding_id if selected_result_id else None,selected_result_id))
-            cur.execute("""SELECT 1 FROM extraction_jobs WHERE owner_id=%s AND input_binding_id=%s
-                           AND status IN ('pending','running')""", (item["owner_id"],binding_id))
+            cur.execute("""SELECT 1 FROM extraction_jobs WHERE owner_id=%s AND extraction_id=%s
+                           AND status IN ('pending','running')""", (item["owner_id"],extraction_id))
             has_active_job = cur.fetchone() is not None
             if not selected_result_id and not has_active_job:
                 cur.execute("UPDATE extraction_identities SET status='pending',last_error=NULL,stage='queued',updated_at=now() WHERE id=%s", (extraction_id,))
-                cur.execute("""INSERT INTO extraction_jobs(extraction_id,input_binding_id,item_id,content_version_id)
-                               VALUES(%s,%s,%s,%s)""",
-                            (extraction_id,binding_id,item["id"],item["content_version_id"]))
+                cur.execute("""INSERT INTO extraction_jobs(extraction_id,input_binding_id,item_id,content_version_id,processing_mode)
+                               VALUES(%s,%s,%s,%s,COALESCE((SELECT processing_mode FROM extraction_jobs
+                                   WHERE extraction_id=%s ORDER BY created_at DESC,id DESC LIMIT 1),
+                                   (SELECT processing_mode FROM extraction_jobs WHERE owner_id=%s AND item_id=%s
+                                   ORDER BY created_at DESC,id DESC LIMIT 1),'legacy'))
+                               ON CONFLICT DO NOTHING""",
+                            (extraction_id,binding_id,item["id"],item["content_version_id"],extraction_id,item["owner_id"],item["id"]))
             space_status = ("partially_completed" if current_result and current_result.get("outcome") == "partial" else
                             "completed" if selected_result_id else "pending")
             cur.execute("""INSERT INTO space_item_extraction_states
@@ -241,6 +279,8 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
 
 
 def _extraction_type(content_type: str, source_url: str | None) -> str:
+    if content_type == "text":
+        return "text"
     if content_type == "image":
         return "image"
     if not source_url:
@@ -249,7 +289,7 @@ def _extraction_type(content_type: str, source_url: str | None) -> str:
     path = urlparse(source_url).path.lower()
     if host.endswith("instagram.com") and re.search(r"/(p|reel|reels|tv)/", path):
         return "social_post"
-    if host.endswith("linkedin.com") and "/posts/" in path:
+    if host.endswith("linkedin.com") and ("/posts/" in path or "/feed/update/" in path):
         return "social_post"
     if host in {"twitter.com","x.com"} and re.search(r"/[^/]+/status/", path):
         return "social_post"
@@ -263,6 +303,8 @@ def _extraction_type(content_type: str, source_url: str | None) -> str:
 def remove_item(conn: psycopg.Connection, space_id: UUID, item_id: UUID, user_id: str) -> None:
     _space(conn, space_id, user_id)
     with conn.cursor() as cur:
+        cur.execute("SELECT id FROM spaces WHERE id=%s FOR UPDATE", (space_id,))
+        _lock_extraction_memberships(cur, [item_id])
         cur.execute("DELETE FROM space_item_extraction_states WHERE space_id=%s AND item_id=%s", (space_id,item_id))
         cur.execute("DELETE FROM space_saved_items si USING saved_items i WHERE si.space_id=%s AND si.item_id=%s AND i.id=si.item_id AND i.user_id=%s", (space_id,item_id,user_id))
 

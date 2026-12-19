@@ -9,12 +9,32 @@ import { displayedItemTitle } from "@/components/items/links/link-preview";
 import { FolderCard, providerTone } from "@/components/categories/FolderCard";
 import { Masonry } from "@/components/ui/Masonry";
 import { ItemRow } from "@/components/items/ItemRow";
-import { fetchSpaceFolders, removeFolderFromSpace, type SpaceFolder, fetchSpace, fetchSpaceItems, fetchSpaceExtractions, streamSpaceExtractions, refreshSpaceExtraction, updateSpace, deleteSpace, removeItemFromSpace, fetchUploadedFileUrl, type ItemResponse, type SpaceResponse, type SpaceExtraction } from "@/lib/api";
+import { fetchSpaceFolders, removeFolderFromSpace, type SpaceFolder, fetchSpace, fetchSpaceItems, fetchSpaceExtractionContent, streamSpaceExtractions, refreshSpaceExtraction, retrySpaceIndexing, updateSpace, deleteSpace, removeItemFromSpace, fetchUploadedFileUrl, type ItemResponse, type SpaceResponse, type SpaceExtraction, type SpaceExtractionContent } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
 
 const emptyEnrichment: ItemCardEnrichment = { reelCaptions:{},reelCovers:{},profilePhotos:{},linkedInPhotos:{},xAvatars:{},brokenCovers:{},markCoverBroken:()=>{},markProfileThumbBad:()=>{} };
 
-function ExtractionProgressCard({x,title,onRetry}:{x:SpaceExtraction;title:string;onRetry:()=>void}) {
+function ExtractionProgressCard({x,title,onRetry,spaceId}:{x:SpaceExtraction;title:string;onRetry:(indexing:boolean)=>Promise<void>;spaceId:string}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [content, setContent] = useState("Loading…");
+  const [source, setSource] = useState<SpaceExtractionContent|null>(null);
+  const [retrying, setRetrying] = useState(false);
+  async function retry(indexing:boolean) {
+    setRetrying(true);
+    try { await onRetry(indexing); } finally { setRetrying(false); }
+  }
+  async function openContent() {
+    setContent("Loading…");
+    setSource(null);
+    dialog.current?.showModal();
+    try {
+      const result = await fetchSpaceExtractionContent(await getAccessJwt(), spaceId, x.item_id);
+      setContent(result.text || "No extracted text is available.");
+      setSource(result);
+    } catch {
+      setContent("Could not load the extracted content.");
+    }
+  }
   const isPost=x.extraction_type==="social_post";
   const isProfile=x.extraction_type==="social_profile";
   const isDocument=x.extraction_type==="document";
@@ -25,8 +45,42 @@ function ExtractionProgressCard({x,title,onRetry}:{x:SpaceExtraction;title:strin
   const pct=x.status==="completed"||x.status==="partially_completed"?100:stagePct;
   const labels:Record<string,string>={fetching_profile:"Fetching profile",extracting_posts:"Extracting posts",processing_reels:"Processing transcripts",downloading_file:"Downloading file",detecting_format:"Detecting format",extracting_text:"Extracting text",running_ocr:"Running OCR",structuring_content:"Structuring content"};
   const label=x.status==="completed"?"Completed":x.status==="partially_completed"?"Partially completed":x.status==="failed"?"Failed":x.status==="running"?(labels[x.stage]||"In progress"):"Queued";
-  const countLabel=isPost?"Individual post / Reel":isProfile?`${x.posts_completed}/${x.posts_total||20} posts${reelTotal?` · transcripts ${reelDone}/${reelTotal}`:""}`:isImage?extractionMessage||"Image OCR":isDocument?x.pages_total?`${x.pages_completed}/${x.pages_total} pages processed`:"Document text extraction":"Webpage content extraction";
-  return <div className="rounded-xl border border-border px-4 py-3"><div className="flex items-center justify-between gap-3 text-xs"><span className="truncate font-medium">{title}</span><span>{label}</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-border"><div className="h-full rounded-full bg-accent transition-all" style={{width:`${pct}%`}}/></div><div className="mt-1 text-[11px] text-muted">{countLabel}{(x.status==="failed"||x.status==="partially_completed")&&<button className="ml-3 underline" onClick={onRetry}>Retry</button>}</div>{x.last_error&&<p className="mt-2 text-xs text-red-600">{x.last_error}</p>}</div>;
+  const countLabel=isPost?"Individual post / Reel":isProfile?`${x.posts_total?`${x.posts_completed}/${x.posts_total} posts`:x.status==="completed"||x.status==="partially_completed"?`${x.posts_completed} posts`:`${x.posts_completed} posts fetched`}${reelTotal?` · transcripts ${reelDone}/${reelTotal}`:""}`:isImage?extractionMessage||"Image OCR":isDocument?x.pages_total?`${x.pages_completed}/${x.pages_total} pages processed`:"Document text extraction":x.extraction_type==="text"?"Saved text":"Webpage content extraction";
+  return (
+    <div className="rounded-xl border border-border px-4 py-3">
+      <div className="flex items-center justify-between gap-3 text-xs">
+        <span className="truncate font-medium">{title}</span>
+        <span>{label}</span>
+      </div>
+      <div role="progressbar" aria-label={`${title} extraction`} aria-valuenow={pct} className="mt-2 h-1.5 overflow-hidden rounded-full bg-border">
+        <div className="h-full rounded-full bg-accent transition-all" style={{width:`${pct}%`}}/>
+      </div>
+      <div className="mt-1 text-[11px] text-muted">
+        {countLabel}
+        {x.indexing_status&&(
+          <span className="ml-3">
+            {x.indexing_status==="completed"?"Indexed":x.indexing_status==="running"?(x.indexing_stage==="embedding"?"Generating embeddings":"Chunking content"):x.indexing_status==="pending"?"Indexing queued":x.indexing_status==="skipped"?"No text to index":x.indexing_status==="dead"?"Indexing failed":"Indexing cancelled"}
+          </span>
+        )}
+        {(x.has_extracted_content ?? (x.status==="completed"||x.status==="partially_completed"))&&(
+          <button type="button" className="ml-3 underline" onClick={() => void openContent()}>View extracted text</button>
+        )}
+        {(x.status==="failed"||x.status==="partially_completed")&&<button type="button" disabled={retrying} className="ml-3 underline disabled:opacity-50" onClick={()=>void retry(false)}>{retrying?"Retrying…":"Retry extraction"}</button>}
+        {x.indexing_status==="dead"&&<button type="button" disabled={retrying} className="ml-3 underline disabled:opacity-50" onClick={()=>void retry(true)}>{retrying?"Retrying…":"Retry indexing"}</button>}
+      </div>
+      {x.last_error&&<p className="mt-2 text-xs text-red-600">{x.last_error}</p>}
+      {x.indexing_status==="dead"&&<p className="mt-2 text-xs text-red-600">Indexing failed. Retry indexing to continue from the saved extraction.</p>}
+      <dialog ref={dialog} aria-label={`Extracted text for ${title}`} className="m-auto max-h-[80vh] w-[min(90vw,44rem)] overflow-auto rounded-xl border border-border bg-surface p-5 text-foreground backdrop:bg-black/60">
+        <div className="flex items-start justify-between gap-4">
+          <h2 className="font-semibold">{title}</h2>
+          <form method="dialog"><button type="submit" className="text-sm underline">Close</button></form>
+        </div>
+        {source?.source_url&&/^https?:\/\//i.test(source.source_url)&&<a className="mt-2 inline-block text-xs underline" href={source.source_url} target="_blank" rel="noopener noreferrer">Open original source</a>}
+        {source?.provenance_warning&&<p className="mt-2 text-xs text-muted">{source.provenance_warning}</p>}
+        <div aria-live="polite" className="mt-4 whitespace-pre-wrap break-words text-sm">{content}</div>
+      </dialog>
+    </div>
+  );
 }
 
 export function SpaceWorkspace({ spaceId }: { spaceId: string }) {
@@ -42,32 +96,51 @@ export function SpaceWorkspace({ spaceId }: { spaceId: string }) {
     const timer=setTimeout(()=>void reloadItems(),delay);
     return()=>clearTimeout(timer);
   },[reloadItems,q]);
-  const refreshExtractions=useCallback(async()=>{try{const rows=await fetchSpaceExtractions(await getAccessJwt(),spaceId);setExtractions(rows.items);}catch{}},[spaceId]);
-  useEffect(()=>{void Promise.resolve().then(refreshExtractions);},[refreshExtractions]);
+  const [streamStatus,setStreamStatus]=useState<"connecting"|"live"|"reconnecting"|"unavailable">("connecting");
   useEffect(()=>{
-    if(activeTab!=="extraction")return;
     let controller:AbortController|null=null;
     let stopped=false;
-    let retryTimer:ReturnType<typeof setTimeout>|undefined;
-    let retryDelay=1500;
     const connect=()=>{
       if(stopped||document.hidden||controller)return;
       controller=new AbortController();
       const current=controller;
+      let retryDelay=1500;
       void (async()=>{
         while(!stopped&&!current.signal.aborted){
-          try{await streamSpaceExtractions(await getAccessJwt(),spaceId,current.signal,rows=>setExtractions(rows));}
-          catch(error){if(current.signal.aborted||stopped)return;if(error instanceof Error&&"status" in error&&[401,403,404].includes(Number((error as {status:number}).status)))return;retryDelay=Math.min(retryDelay*2,30000);}
-          if(!current.signal.aborted&&!stopped)await new Promise<void>(resolve=>{retryTimer=setTimeout(resolve,retryDelay);});
+          try{await streamSpaceExtractions(await getAccessJwt(),spaceId,current.signal,rows=>{
+            if(current.signal.aborted||stopped)return;
+            setExtractions(rows);setStreamStatus("live");retryDelay=1500;
+          });}
+          catch(error){
+            if(current.signal.aborted||stopped)return;
+            if(error instanceof Error&&"status" in error&&[401,403,404].includes(Number((error as {status:number}).status))){setStreamStatus("unavailable");return;}
+          }
+          if(!current.signal.aborted&&!stopped){
+            setStreamStatus("reconnecting");
+            await new Promise<void>(resolve=>{
+              const finish=()=>{clearTimeout(timer);current.signal.removeEventListener("abort",finish);resolve();};
+              const timer=setTimeout(finish,retryDelay);
+              current.signal.addEventListener("abort",finish,{once:true});
+            });
+            retryDelay=Math.min(retryDelay*2,30000);
+          }
         }
       })().finally(()=>{if(controller===current)controller=null;});
     };
     const onVisibility=()=>{if(document.hidden){controller?.abort();controller=null;}else connect();};
     connect();
     document.addEventListener("visibilitychange",onVisibility);
-    return()=>{stopped=true;controller?.abort();if(retryTimer)clearTimeout(retryTimer);document.removeEventListener("visibilitychange",onVisibility);};
-  },[activeTab,spaceId]);
-  async function retryExtraction(itemId:string){try{await refreshSpaceExtraction(await getAccessJwt(),spaceId,itemId);}catch(e){setError(e instanceof Error?e.message:"Could not retry extraction.");}}
+    return()=>{stopped=true;controller?.abort();document.removeEventListener("visibilitychange",onVisibility);};
+  },[spaceId]);
+  async function retryExtraction(itemId:string,indexing:boolean){
+    setError("");
+    try{
+      const token=await getAccessJwt();
+      if(indexing)await retrySpaceIndexing(token,spaceId,itemId);
+      else await refreshSpaceExtraction(token,spaceId,itemId);
+      setNotice(indexing?"Indexing retry requested.":"Extraction retry requested.");
+    }catch(e){setError(e instanceof Error?e.message:"Could not retry ingestion.");}
+  }
   async function edit(){if(!space)return;const name=window.prompt("Space name",space.name);if(name===null)return;const description=window.prompt("Description (leave blank for none)",space.description||"");if(description===null)return;try{const token=await getAccessJwt();setSpace(await updateSpace(token,spaceId,{name,description:description||null}));}catch(e){setError(e instanceof Error?e.message:"Could not update Space.");}}
   async function removeSpace(){if(!window.confirm(`Delete “${space?.name}”? Its items will remain in Collection.`))return;try{await deleteSpace(await getAccessJwt(),spaceId);router.push("/spaces");}catch(e){setError(e instanceof Error?e.message:"Could not delete Space.");}}
   async function openItem(item:ItemResponse){if(item.source_url){window.open(item.source_url,"_blank","noopener,noreferrer");return;}try{const result=await fetchUploadedFileUrl(await getAccessJwt(),item.id);window.open(result.url,"_blank","noopener,noreferrer");}catch(e){setError(e instanceof Error?e.message:"Could not open file.");}}
@@ -75,5 +148,5 @@ export function SpaceWorkspace({ spaceId }: { spaceId: string }) {
   async function removeItem(item:ItemResponse){try{await removeItemFromSpace(await getAccessJwt(),spaceId,item.id);setItems(cur=>cur.filter(x=>x.id!==item.id));setSpace(cur=>cur?{...cur,item_count:Math.max(0,cur.item_count-1)}:cur);}catch(e){setError(e instanceof Error?e.message:"Could not remove item.");}}
   return <section className="w-full"><Link href="/spaces" className="text-sm text-muted hover:text-foreground">← Spaces</Link>{space&&<header className="mt-5 flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-3xl font-semibold">{space.name}</h1><p className="mt-2 text-sm text-muted">{space.description||"No description"}</p><p className="mt-2 text-xs text-muted">{folders.length>0&&`${folders.length} ${folders.length===1?"folder":"folders"} · `}{space.item_count} items</p></div><div className="relative"><button aria-haspopup="menu" aria-expanded={optionsOpen} onClick={()=>setOptionsOpen(!optionsOpen)} className="rounded-full border border-border px-4 py-2 text-sm">Space options</button>{optionsOpen&&<div role="menu" className="absolute right-0 z-30 mt-2 w-44 rounded-xl border border-border bg-surface p-1 shadow-lg"><button role="menuitem" onClick={()=>{setOptionsOpen(false);void edit()}} className="block w-full px-3 py-2 text-left text-sm">Edit Space</button><button role="menuitem" onClick={()=>{setOptionsOpen(false);void removeSpace()}} className="block w-full px-3 py-2 text-left text-sm">Delete Space</button></div>}</div></header>}<div role="tablist" aria-label="Space sections" className="mt-6 flex gap-2 border-b border-border"><button role="tab" aria-selected={activeTab==="items"} onClick={()=>setActiveTab("items")} className={`border-b-2 px-4 py-2 text-sm ${activeTab==="items"?"border-foreground font-medium":"border-transparent text-muted"}`}>Items</button><button role="tab" aria-selected={activeTab==="extraction"} onClick={()=>setActiveTab("extraction")} className={`border-b-2 px-4 py-2 text-sm ${activeTab==="extraction"?"border-foreground font-medium":"border-transparent text-muted"}`}>Extraction{extractions.some(x=>x.status==="running"||x.status==="pending")&&<span className="ml-2">•</span>}</button></div>
     <div className={`${activeTab==="items"?"":"hidden"} mt-6 flex flex-wrap gap-2`}><input aria-label="Search this Space" placeholder="Search this Space" value={q} onChange={e=>{setPage(0);setQ(e.target.value)}} className="h-10 min-w-52 flex-1 rounded-full border border-border bg-background px-4 text-sm"/><select aria-label="Sort items" value={sort} onChange={e=>{setPage(0);setSort(e.target.value)}} className="rounded-full border border-border bg-background px-3 text-sm"><option value="added">Recently added</option><option value="updated">Recently updated</option><option value="name_asc">Name A–Z</option><option value="name_desc">Name Z–A</option></select><select aria-label="Content type" value={type} onChange={e=>{setPage(0);setType(e.target.value)}} className="rounded-full border border-border bg-background px-3 text-sm"><option value="">All types</option><option value="link">Links</option><option value="image">Images</option><option value="text">Text</option><option value="pdf">PDFs</option></select><select aria-label="Source" value={source} onChange={e=>{setPage(0);setSource(e.target.value)}} className="rounded-full border border-border bg-background px-3 text-sm"><option value="">All sources</option><option value="linkedin">LinkedIn</option><option value="youtube">YouTube</option><option value="instagram">Instagram</option><option value="x">X</option><option value="websites">Websites</option><option value="others">Others</option></select><button onClick={()=>setView("grid")} aria-pressed={view==="grid"} className="rounded-full border border-border px-3 text-sm">Grid</button><button onClick={()=>setView("list")} aria-pressed={view==="list"} className="rounded-full border border-border px-3 text-sm">List</button></div>
-    {error&&<p role="alert" className="mt-5 text-sm text-red-600">{error}</p>}{notice&&<p role="status" className="mt-4 text-sm text-muted">{notice}</p>}<div className={activeTab==="extraction"?"mt-5 space-y-2":"hidden"} aria-live="polite">{extractions.length>0&&<div className="space-y-2">{extractions.map(x=><ExtractionProgressCard key={x.item_id} x={x} title={x.title||items.find(i=>i.id===x.item_id)?.title||"Saved item"} onRetry={()=>void retryExtraction(x.item_id)}/>)}</div>}</div><div className={activeTab==="items"?"":"hidden"}>{!busy&&folders.length>0&&!(q||type||source)&&<div className="mt-6 cx-grid">{folders.map(folder=><div key={folder.id} className="relative min-w-0"><Link href={`/spaces/${spaceId}/folders/${folder.id}`} className="block rounded-[24px] outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-4 focus-visible:ring-offset-background"><FolderCard tone={providerTone(folder.provider)} name={folder.name} source={folder.provider==="notion"?"NOTION":"DRIVE"} meta={`${folder.item_count} ${folder.item_count===1?"item":"items"}`}/></Link><button type="button" onClick={()=>void removeFolder(folder)} aria-label={`Remove ${folder.name} from this Space`} className="absolute right-2 top-2 rounded-full border border-border bg-surface px-2.5 py-1 text-xs text-muted hover:text-foreground">Remove</button></div>)}</div>}{busy?<p className="mt-6 text-sm text-muted">Loading…</p>:!items.length&&folders.length&&!(q||type||source)?null:!items.length?<div className="mt-8 rounded-2xl border border-dashed border-border p-10 text-center"><p className="font-medium">{q||type||source ? "No matching items" : "This Space is empty"}</p><p className="mt-2 text-sm text-muted">Add saved items or folders from Collection to get started.</p><Link href="/categories" className="mt-4 inline-block text-sm underline">Go to Collection</Link></div>:(()=>{const renderItem=(item:ItemResponse)=><article key={item.id} onContextMenu={event=>{event.preventDefault();event.currentTarget.querySelector<HTMLButtonElement>('[aria-label="Item actions"]')?.click()}} className="relative min-w-0">{view==="list"?<ItemRow item={item} onOpen={it=>void openItem(it)}/>:<ItemCardRouter item={item} onOpen={it=>void openItem(it)} enrichment={emptyEnrichment}/>}<SavedItemActions item={item} name={displayedItemTitle(item,{})} onStatus={setNotice} onError={setError} onDeleted={()=>{setItems(cur=>cur.filter(x=>x.id!==item.id));setSpace(cur=>cur?{...cur,item_count:Math.max(0,cur.item_count-1)}:cur)}} onRenamed={updated=>setItems(cur=>cur.map(x=>x.id===item.id?updated:x))} onRemoveFromSpace={()=>void removeItem(item)} inRow={view==="list"} /><span className="sr-only">{displayedItemTitle(item,{})}</span></article>;return view==="grid"?<div className="mt-6"><Masonry items={items}>{renderItem}</Masonry></div>:<div className="mt-6 flex flex-col gap-2.5">{items.map(renderItem)}</div>;})()}{(page>0||items.length===100)&&<div className="mt-6 flex gap-3"><button disabled={page===0} onClick={()=>setPage(page-1)} className="rounded-full border border-border px-4 py-2 disabled:opacity-50">Previous</button><span className="py-2 text-sm">Page {page+1}</span><button disabled={items.length<100} onClick={()=>setPage(page+1)} className="rounded-full border border-border px-4 py-2 disabled:opacity-50">Next</button></div>}</div></section>;
+    {error&&<p role="alert" className="mt-5 text-sm text-red-600">{error}</p>}{notice&&<p role="status" className="mt-4 text-sm text-muted">{notice}</p>}<div className={activeTab==="extraction"?"mt-5 space-y-2":"hidden"} aria-live="polite">{streamStatus!=="live"&&<p className="text-xs text-muted">{streamStatus==="connecting"?"Loading extraction status…":streamStatus==="reconnecting"?"Reconnecting to live updates…":"Live updates unavailable. Reopen this Space to try again."}</p>}{streamStatus==="live"&&!extractions.length&&<p className="text-sm text-muted">No extraction jobs for this Space yet.</p>}{extractions.length>0&&<div className="space-y-2">{extractions.map(x=><ExtractionProgressCard key={x.item_id} spaceId={spaceId} x={x} title={x.title||items.find(i=>i.id===x.item_id)?.title||"Saved item"} onRetry={(indexing)=>retryExtraction(x.item_id,indexing)}/>)}</div>}</div><div className={activeTab==="items"?"":"hidden"}>{!busy&&folders.length>0&&!(q||type||source)&&<div className="mt-6 cx-grid">{folders.map(folder=><div key={folder.id} className="relative min-w-0"><Link href={`/spaces/${spaceId}/folders/${folder.id}`} className="block rounded-[24px] outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-4 focus-visible:ring-offset-background"><FolderCard tone={providerTone(folder.provider)} name={folder.name} source={folder.provider==="notion"?"NOTION":"DRIVE"} meta={`${folder.item_count} ${folder.item_count===1?"item":"items"}`}/></Link><button type="button" onClick={()=>void removeFolder(folder)} aria-label={`Remove ${folder.name} from this Space`} className="absolute right-2 top-2 rounded-full border border-border bg-surface px-2.5 py-1 text-xs text-muted hover:text-foreground">Remove</button></div>)}</div>}{busy?<p className="mt-6 text-sm text-muted">Loading…</p>:!items.length&&folders.length&&!(q||type||source)?null:!items.length?<div className="mt-8 rounded-2xl border border-dashed border-border p-10 text-center"><p className="font-medium">{q||type||source ? "No matching items" : "This Space is empty"}</p><p className="mt-2 text-sm text-muted">Add saved items or folders from Collection to get started.</p><Link href="/categories" className="mt-4 inline-block text-sm underline">Go to Collection</Link></div>:(()=>{const renderItem=(item:ItemResponse)=><article key={item.id} onContextMenu={event=>{event.preventDefault();event.currentTarget.querySelector<HTMLButtonElement>('[aria-label="Item actions"]')?.click()}} className="relative min-w-0">{view==="list"?<ItemRow item={item} onOpen={it=>void openItem(it)}/>:<ItemCardRouter item={item} onOpen={it=>void openItem(it)} enrichment={emptyEnrichment}/>}<SavedItemActions item={item} name={displayedItemTitle(item,{})} onStatus={setNotice} onError={setError} onDeleted={()=>{setItems(cur=>cur.filter(x=>x.id!==item.id));setSpace(cur=>cur?{...cur,item_count:Math.max(0,cur.item_count-1)}:cur)}} onRenamed={updated=>setItems(cur=>cur.map(x=>x.id===item.id?updated:x))} onRemoveFromSpace={()=>void removeItem(item)} inRow={view==="list"} /><span className="sr-only">{displayedItemTitle(item,{})}</span></article>;return view==="grid"?<div className="mt-6"><Masonry items={items}>{renderItem}</Masonry></div>:<div className="mt-6 flex flex-col gap-2.5">{items.map(renderItem)}</div>;})()}{(page>0||items.length===100)&&<div className="mt-6 flex gap-3"><button disabled={page===0} onClick={()=>setPage(page-1)} className="rounded-full border border-border px-4 py-2 disabled:opacity-50">Previous</button><span className="py-2 text-sm">Page {page+1}</span><button disabled={items.length<100} onClick={()=>setPage(page+1)} className="rounded-full border border-border px-4 py-2 disabled:opacity-50">Next</button></div>}</div></section>;
 }

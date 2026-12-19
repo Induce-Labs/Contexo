@@ -15,10 +15,11 @@ from psycopg.rows import dict_row
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.storage import asset_bucket, get_storage_client
-from app.services.document_extraction import ExtractionError, extract_document
+from app.services.document_extraction import ExtractionError, extract_document, searchable_text
 from app.services import provider_resources
 from app.services.remote_images import fetch_remote_image
 from app.services import space_events
+from app.services.source_adapters import webpage_source, social_source, normalized_social_text
 
 _RUN_URL = "https://api.getanyapi.com/v1/run/{}"
 _MAX_COST_USD = "0.50"
@@ -133,13 +134,33 @@ def _extract(kind: str, url: str, key: str, calls: list[dict] | None = None, pro
     progress = progress or (lambda **kwargs: None)
     with httpx.Client(timeout=httpx.Timeout(90, connect=10)) as client:
         if kind == "webpage":
-            call = _run(calls, client, key, "web.scrape", {"url": url, "formats": ["markdown"], "onlyMainContent": True})
-            return call["output"], calls
+            call = _run(calls, client, key, "web.scrape", {"url": url, "formats": ["markdown","html"],
+                "onlyMainContent": True,"blockAds":True,"excludeTags":["nav","footer","aside"],
+                "requireFields":["statusCode","contentType"]})
+            output = call["output"]
+            if not isinstance(output,dict):
+                raise AnyAPIRequestError("web.scrape","invalid_provider_response")
+            page = output.get("data") if isinstance(output.get("data"),dict) else output
+            status = page.get("statusCode")
+            if isinstance(status,int) and status >= 400:
+                raise AnyAPIRequestError("web.scrape",f"source_http_{status}")
+            content_type = page.get("contentType")
+            if isinstance(content_type,str) and not content_type.lower().startswith(("text/html","application/xhtml+xml","text/plain")):
+                raise AnyAPIRequestError("web.scrape","unsupported_source_content_type")
+            if output.get("found") is False or not isinstance(page.get("markdown"),str) or not page["markdown"].strip():
+                raise AnyAPIRequestError("web.scrape","source_content_unavailable")
+            source = webpage_source(output,url)
+            # HTML is used only for source metadata; keep the clean Markdown.
+            page.pop("html",None)
+            page.pop("rawHtml",None)
+            return {**output,"source":source}, calls
         if kind == "social_post":
             host = (httpx.URL(url).host or "").lower().removeprefix("www.")
             sku = "linkedin.post" if host.endswith("linkedin.com") else "twitter.tweet" if host in {"x.com", "twitter.com"} else "instagram.post"
             call = _run(calls, client, key, sku, {"url": url})
             result = call["output"]
+            if not isinstance(result,dict) or result.get("found") is False:
+                raise AnyAPIRequestError(sku,"source_content_unavailable")
             post = result.get("data") if isinstance(result, dict) else None
             if isinstance(post, dict) and (post.get("productType") in {"clips", "reel"} or "reel" in url.lower()):
                 try:
@@ -149,6 +170,10 @@ def _extract(kind: str, url: str, key: str, calls: list[dict] | None = None, pro
                 except AnyAPIRequestError as exc:
                     calls.append(exc.evidence | {"succeeded": False, "error": exc.code})
                     result["transcript_error"] = exc.code
+            if isinstance(result,dict):
+                result["normalized_social"] = social_source(result,url,False)
+                if result.get("transcript_error"):
+                    result["extraction"] = {"status":"partially_completed","error":"transcript_unavailable"}
             return result, calls
         host = (httpx.URL(url).host or "").lower().removeprefix("www.")
         if host.endswith("linkedin.com"):
@@ -162,37 +187,27 @@ def _extract(kind: str, url: str, key: str, calls: list[dict] | None = None, pro
             profile = _run(calls, client, key, "twitter.profile", {"handle": handle})
             progress(stage="extracting_posts")
             posts_call = _run(calls, client, key, "twitter.user_posts", {"handle": handle})
+            posts_call = _page_social_posts(calls,client,key,"twitter.user_posts",handle,posts_call)
         else:
             handle = _handle(url)
             progress(stage="fetching_profile")
             profile = _run(calls, client, key, "instagram.profile", {"handle": handle})
             progress(stage="extracting_posts")
             posts_call = _run(calls, client, key, "instagram.user_posts", {"handle": handle})
-            first_data = posts_call["output"].get("data") or {}
-            instagram_posts = list(first_data.get("posts", [])) if isinstance(first_data, dict) else []
-            cursor = first_data.get("nextCursor") if isinstance(first_data, dict) else None
-            while len(instagram_posts) < 20 and cursor:
-                page = _run(calls, client, key, "instagram.user_posts", {"handle": handle, "cursor": cursor})
-                page_data = page["output"].get("data") or {}
-                if not isinstance(page_data, dict):
-                    break
-                instagram_posts.extend(page_data.get("posts", []))
-                next_cursor = page_data.get("nextCursor")
-                if not next_cursor or next_cursor == cursor:
-                    break
-                cursor = next_cursor
-            posts_call["output"] = {**posts_call["output"], "data": {**(first_data if isinstance(first_data, dict) else {}), "posts": instagram_posts[:20], "nextCursor": cursor}}
+            posts_call = _page_social_posts(calls,client,key,"instagram.user_posts",handle,posts_call)
         output = {"profile": profile["output"], "posts": posts_call["output"]}
+        if output["profile"].get("found") is False:
+            raise AnyAPIRequestError(profile["sku"],"source_content_unavailable")
         rows = posts_call["output"].get("data", [])
         if isinstance(rows, dict):
             # AnyAPI uses platform-specific normalized collection names.
             rows = rows.get("posts", rows.get("tweets", rows.get("items", [])))
         if not isinstance(rows, list):
             rows = []
-        rows = rows[:20]
+        rows = [row for row in rows if isinstance(row,dict)][:20]
         progress(stage="processing_reels", posts_total=len(rows), posts_completed=len(rows))
         output["posts"] = {**posts_call["output"], "data": rows}
-        reels = [p for p in rows if p.get("productType") in {"clips", "reel"} or "/reel/" in p.get("url", "")][:5]
+        reels = [p for p in rows if p.get("productType") in {"clips", "reel"} or "/reel/" in (p.get("url") or "")][:5] if host=="instagram.com" or host.endswith(".instagram.com") else []
         progress(reels_total=len(reels), reels_completed=0)
         reels_done = 0
         for post in reels:
@@ -208,7 +223,35 @@ def _extract(kind: str, url: str, key: str, calls: list[dict] | None = None, pro
                     post["transcript_error"] = exc.code
                 progress(reels_completed=reels_done)
         progress(stage="completed")
+        output["normalized_social"] = social_source(output,url,True)
+        profile_data = profile["output"].get("data") or {}
+        expected_posts = next((profile_data[k] for k in ("tweets","postsCount","posts","mediaCount")
+                               if isinstance(profile_data,dict) and isinstance(profile_data.get(k),int)),0)
+        if posts_call["output"].get("found") is False or (expected_posts>0 and not rows):
+            output["extraction"] = {"status":"partially_completed","error":"profile_posts_unavailable"}
+        elif any(not call.get("succeeded",True) for call in calls):
+            output["extraction"] = {"status":"partially_completed","error":"transcript_unavailable"}
         return output, calls
+
+
+def _page_social_posts(calls,client,key,sku,handle,first_call):
+    first_data = first_call["output"].get("data") or {}
+    if not isinstance(first_data,dict):
+        return first_call
+    posts = list(first_data.get("posts") or first_data.get("tweets") or first_data.get("items") or [])
+    cursor = first_data.get("nextCursor")
+    seen = set()
+    for _ in range(4):
+        if len(posts)>=20 or not cursor or cursor in seen:
+            break
+        seen.add(cursor)
+        page = _run(calls,client,key,sku,{"handle":handle,"cursor":cursor})
+        data = page["output"].get("data") or {}
+        if not isinstance(data,dict):
+            break
+        posts.extend(data.get("posts") or data.get("tweets") or data.get("items") or [])
+        cursor = data.get("nextCursor")
+    return {**first_call,"output":{**first_call["output"],"data":{**first_data,"posts":posts[:20],"nextCursor":cursor}}}
 
 
 def _set_progress(settings, extraction_id, job_id, lease_token, **values):
@@ -245,8 +288,9 @@ def run_once() -> bool:
                 FROM extraction_jobs j JOIN extraction_identities e ON e.id=j.extraction_id
                 JOIN content_versions cv ON cv.owner_id=j.owner_id AND cv.item_id=j.item_id
                      AND cv.id=j.content_version_id
-                WHERE (j.status='pending' AND j.available_at<=now())
-                   OR (j.status='running' AND j.lease_expires_at<now())
+                WHERE coalesce(to_jsonb(j)->>'processing_mode','legacy')='legacy' AND
+                  ((j.status='pending' AND j.available_at<=now())
+                   OR (j.status='running' AND j.lease_expires_at<now()))
                 ORDER BY j.created_at FOR UPDATE OF j SKIP LOCKED LIMIT 1)
                 SELECT id,extraction_id,source_url,extraction_type,source_key,user_id,owner_id,
                        input_binding_id,item_id,content_version_id FROM candidate""")
@@ -280,7 +324,15 @@ def run_once() -> bool:
     retryable = True
     verified_input = False
     try:
-        if kind in {"document", "image"}:
+        if kind == "text":
+            with _worker_connect(settings) as conn:
+                snapshot = conn.execute("""SELECT capture_metadata FROM content_versions
+                    WHERE owner_id=%s AND item_id=%s AND id=%s AND content_type='text'""",
+                    (owner_id,item_id,content_version_id)).fetchone()
+            result = saved_text_result(snapshot[0] if snapshot else {})
+            document_text = result["text"]
+            success,error = True,None
+        elif kind in {"document", "image"}:
             progress = lambda **v: _set_progress(settings, extraction_id, job_id, lease, **v)
             if kind == "image":
                 progress(stage="downloading_file")
@@ -329,7 +381,11 @@ def run_once() -> bool:
                     content_version_id=content_version_id,object_key=asset[0],
                     bucket=asset_bucket(asset[2]),mime_type=mime,raw=raw)
             result = extract_document(raw, filename=filename, mime_type=mime, progress=progress)
-            document_text = None
+            result["document"]["metadata"]["input_reference"] = {
+                "content_version_id":str(content_version_id),"sha256":hashlib.sha256(raw).hexdigest(),
+                "byte_size":len(raw),
+            }
+            document_text = searchable_text(result)
             success, error = True, None
         else:
             result, calls = _extract(kind, url, settings.anyapi_api_key, calls, lambda **v: _set_progress(settings, extraction_id, job_id, lease, **v))
@@ -338,6 +394,7 @@ def run_once() -> bool:
     except AnyAPIRequestError as exc:
         result, success, error, failed_sku = None, False, exc.code, exc.sku
         document_text = None
+        retryable = exc.code not in {"source_content_unavailable","source_http_400","source_http_403","source_http_404","source_http_410","provider_http_400","provider_http_404","provider_http_422"}
     except AppError as exc:
         result, success, error, failed_sku, document_text = None, False, exc.message[:1000], "image.provider", None
         retryable = exc.status_code >= 500 or exc.status_code == 429
@@ -352,6 +409,11 @@ def run_once() -> bool:
     affected_space_ids = []
     with _worker_connect(settings) as conn:
         with conn.cursor() as cur:
+            cur.execute("""SELECT status,lease_token,lease_expires_at>clock_timestamp()
+                           FROM extraction_jobs WHERE id=%s FOR UPDATE""", (job_id,))
+            active_job = cur.fetchone()
+            if not active_job or active_job[0] != "running" or active_job[1] != lease or not active_job[2]:
+                return True
             duration_ms = max(0, int((time.monotonic() - started) * 1000))
             evidence_ids: list[UUID] = []
             for call in calls:
@@ -366,15 +428,8 @@ def run_once() -> bool:
                              json.dumps(call.get("response_record",{})),call.get("request_at") or datetime.now(timezone.utc),
                              call.get("response_at"),json.dumps(call.get("attestation")) if call.get("attestation") is not None else None))
                 evidence_ids.append(cur.fetchone()[0])
-            cur.execute("SELECT status,lease_token FROM extraction_jobs WHERE id=%s FOR UPDATE", (job_id,))
-            active_job = cur.fetchone()
-            if not active_job or active_job[0] != "running" or active_job[1] != lease:
-                cur.execute("""UPDATE extraction_job_attempts SET status='abandoned',lease_token=NULL,
-                               lease_expires_at=NULL,finished_at=now(),error_code='lease_lost'
-                               WHERE id=%s AND status='running' AND lease_token=%s""", (attempt_id,lease))
-                return True
             if success:
-                partial_error = result.get("extraction", {}).get("error") if kind in {"document", "image"} else None
+                partial_error = result.get("extraction", {}).get("error")
                 final_status = "partially_completed" if partial_error or any(not call.get("succeeded", True) for call in calls) else "completed"
                 pages_processed = result.get("extraction", {}).get("pages_processed", 0) if kind in {"document", "image"} else 0
                 provenance_status = "provider_unverified" if evidence_ids else "verified" if verified_input else "legacy_unverified"
@@ -471,5 +526,21 @@ def _sku(kind: str) -> str:
 def _text(value):
     if not isinstance(value, dict):
         return None
+    if isinstance(value.get("content"), list):
+        return searchable_text(value)
+    if isinstance(value.get("normalized_social"),dict):
+        return normalized_social_text(value["normalized_social"])
     candidates = [value.get("markdown"), value.get("caption"), value.get("text"), value.get("transcript")]
+    if not any(isinstance(x,str) and x for x in candidates) and isinstance(value.get("data"),dict):
+        return _text(value["data"])
     return "\n\n".join(x for x in candidates if isinstance(x, str) and x)
+
+
+def saved_text_result(snapshot: dict) -> dict:
+    text = snapshot.get("text")
+    if not isinstance(text,str) or not text.strip():
+        raise ValueError("saved_text_missing")
+    return {"text":text,"source":{"title":snapshot.get("title"),"url":snapshot.get("source_url"),
+            "domain":snapshot.get("source_domain"),"section":snapshot.get("source_section"),
+            "context":snapshot.get("context") or {}},
+            "extraction":{"method":"captured_text","status":"completed"}}
