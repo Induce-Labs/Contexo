@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     environment: str = Field(default="development", alias="ENVIRONMENT")
     debug: bool = Field(default=False, alias="DEBUG")
     staging_test_subjects: str = Field(default="", alias="STAGING_TEST_SUBJECTS", repr=False)
+    staging_existing_owner_subjects: str = Field(default="", alias="STAGING_EXISTING_OWNER_SUBJECTS", repr=False)
     staging_owner_created_after: datetime | None = Field(default=None, alias="STAGING_OWNER_CREATED_AFTER")
     api_prefix: str = "/api/v1"
 
@@ -96,7 +97,14 @@ class Settings(BaseSettings):
 
     @property
     def staging_subjects(self) -> set[str]:
-        return {value.strip() for value in self.staging_test_subjects.split(",") if value.strip()}
+        synthetic = {value.strip() for value in self.staging_test_subjects.split(",") if value.strip()}
+        return synthetic | self.staging_existing_owners
+
+    @property
+    def staging_existing_owners(self) -> set[str]:
+        if not self.is_staging:
+            return set()
+        return {value.strip() for value in self.staging_existing_owner_subjects.split(",") if value.strip()}
 
 
 @lru_cache
