@@ -5,6 +5,9 @@ import { apiGet, apiPost, type SpaceResponse } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
 
 type Grant = { client_id: string; space_ids: string[]; all_spaces: boolean; revoked_at: string | null };
+type GrantAction = "allow-all" | "revoke" | { removeSpace: string };
+
+const chatGptClientId = "https://chatgpt.com/oauth/client.json";
 
 export default function McpGrants() {
   const [grants, setGrants] = useState<Grant[]>([]);
@@ -27,13 +30,15 @@ export default function McpGrants() {
     void refresh().catch(() => setError("Sign in to manage your MCP grants.")).finally(() => setLoading(false));
   }, []);
 
-  async function update(grant: Grant, removedSpace?: string) {
+  async function update(grant: Grant, action: GrantAction) {
     setPending(grant.client_id);
     setError("");
     try {
-      const remaining = grant.space_ids.filter(id => id !== removedSpace);
       const accessToken = await getAccessJwt();
-      if (removedSpace && remaining.length) {
+      const remaining = typeof action === "object" ? grant.space_ids.filter(id => id !== action.removeSpace) : [];
+      if (action === "allow-all") {
+        await apiPost("/mcp-oauth-grants", { client_id: grant.client_id, all_spaces: true }, { accessToken });
+      } else if (remaining.length) {
         await apiPost("/mcp-oauth-grants", { client_id: grant.client_id, space_ids: remaining }, { accessToken });
       } else {
         await apiPost("/mcp-oauth-grants/revoke", { client_id: grant.client_id }, { accessToken });
@@ -53,9 +58,13 @@ export default function McpGrants() {
         {grant.revoked_at ? <p className="mt-2 text-muted">Revoked</p> : <>
           {grant.all_spaces ? <p className="mt-3 text-sm text-muted">All current and future Spaces</p> : <ul className="mt-3 space-y-2">{grant.space_ids.map(id => <li key={id} className="flex items-center justify-between gap-4">
             <span>{spaces.find(space => space.id === id)?.name ?? "Unavailable Space"}</span>
-            <button disabled={pending !== null} onClick={() => void update(grant,id)} className="text-sm underline">Remove</button>
+            <button disabled={pending !== null} onClick={() => void update(grant,{ removeSpace: id })} className="text-sm underline">Remove</button>
           </li>)}</ul>}
-          <button disabled={pending !== null} onClick={() => void update(grant)} className="mt-4 rounded-full border border-border px-4 py-2">Revoke client</button>
+          {grant.client_id === chatGptClientId && !grant.all_spaces && <div className="mt-4">
+            <p className="text-sm text-muted">Give ChatGPT read access to all current and future Spaces you own.</p>
+            <button disabled={pending !== null} onClick={() => void update(grant,"allow-all")} className="mt-2 rounded-full bg-ink px-4 py-2 text-on-ink">Allow ChatGPT to read all Spaces</button>
+          </div>}
+          <button disabled={pending !== null} onClick={() => void update(grant,"revoke")} className="mt-4 rounded-full border border-border px-4 py-2">Revoke client</button>
         </>}
       </section>)}
     </div>
