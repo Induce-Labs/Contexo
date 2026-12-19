@@ -5,6 +5,9 @@ import { authClient } from "@/lib/auth/client";
 import { getAccessJwt } from "@/lib/auth/access-token";
 import { apiGet, apiPost, getApiBaseUrl, type SpaceResponse } from "@/lib/api";
 
+const chatGptClientId = "https://chatgpt.com/oauth/client.json";
+const chatGptRedirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
+
 export default function McpConsent() {
   const [request, setRequest] = useState<{ clientId: string; name: string; redirect: string; scopes: string } | null>(null);
   const [spaces, setSpaces] = useState<SpaceResponse[]>([]);
@@ -18,10 +21,16 @@ export default function McpConsent() {
       const clientId = params.get("client_id");
       const resource = getApiBaseUrl().replace(/\/api\/v1$/, "/knowledge/mcp");
       if (!clientId || params.get("resource") !== resource) throw new Error("Invalid MCP authorization request.");
-      const redirect = new URL(params.get("redirect_uri") ?? "");
+      const redirectUri = params.get("redirect_uri") ?? "";
+      const redirect = new URL(redirectUri);
       const { data, error } = await authClient.oauth2.publicClient({ query: { client_id: clientId } });
       if (error || !data) throw new Error("The requesting OAuth client could not be verified.");
-      if (!data.redirect_uris?.includes(redirect.href)) throw new Error("The client's redirect URL is unavailable.");
+      // Neon public client metadata can omit redirect URIs. Pin ChatGPT's published pair
+      // in that case. Neon still validates the signed authorization request on consent.
+      const redirectAllowed = data.redirect_uris?.length
+        ? data.redirect_uris.includes(redirect.href)
+        : clientId === chatGptClientId && redirectUri === chatGptRedirectUri;
+      if (!redirectAllowed) throw new Error("The client's redirect URL is unavailable.");
       const token = await getAccessJwt();
       const available = await apiGet<{ items: SpaceResponse[] }>("/spaces", { accessToken: token });
       setSpaces(available.items);
