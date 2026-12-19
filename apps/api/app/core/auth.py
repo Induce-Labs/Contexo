@@ -21,7 +21,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.config import get_settings
 from app.core.db import reset_auth_subject, set_auth_subject
-from app.core.errors import AppError, UnauthorizedError
+from app.core.errors import AppError, ForbiddenError, UnauthorizedError
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -170,6 +170,9 @@ async def get_current_user(
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise UnauthorizedError("Authentication required")
     user = verify_access_token(credentials.credentials)
+    settings = get_settings()
+    if settings.is_staging and user.user_id not in settings.staging_subjects:
+        raise ForbiddenError()
     token = set_auth_subject(user.user_id)
     try:
         yield user

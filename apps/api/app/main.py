@@ -8,8 +8,9 @@ import time
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.router import api_router
+from app.api.router import api_router, staging_router
 from app.core.config import get_settings
+from app.core.db import get_connection
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
 from app.api.routes.import_jobs import start_worker, stop_worker
@@ -83,31 +84,53 @@ class ApiResponseMetrics:
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    if settings.is_staging and (
+        not settings.rls_enabled or not settings.database_api_url or not settings.staging_subjects
+        or settings.staging_owner_created_after is None or settings.staging_owner_created_after.utcoffset() is None
+    ):
+        raise RuntimeError("Staging requires RLS, a restricted API DSN, synthetic subjects and an aware owner cutoff")
     configure_logging(debug=settings.debug)
     logger = get_logger(__name__)
 
+    def check_staging_routing():
+        with get_connection() as conn:
+            route = conn.execute("""SELECT 1 FROM pg_trigger
+                WHERE tgrelid='public.extraction_jobs'::regclass
+                  AND tgname='route_requested_scoped_extraction' AND tgenabled IN ('O','A')""").fetchone()
+            if not route:
+                raise RuntimeError("Staging requires the scoped job routing migration")
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        if settings.is_staging:
+            await asyncio.to_thread(check_staging_routing)
         logger.info(
             "api_started",
             environment=settings.environment,
             api_prefix=settings.api_prefix,
         )
-        worker_stop = start_worker()
-        sync_stop = start_background_sync()
-        worker = asyncio.create_task(_extraction_loop())
+        worker_stop = None
+        sync_stop = None
+        worker = None
+        if not settings.is_staging:
+            worker_stop = start_worker()
+            sync_stop = start_background_sync()
+            worker = asyncio.create_task(_extraction_loop())
         event_listener_stop = None
         if settings.extraction_events_database_url:
             event_listener_stop = space_events.start_listener(settings.extraction_events_database_url)
         try:
             yield
         finally:
-            worker.cancel()
-            await asyncio.gather(worker, return_exceptions=True)
+            if worker is not None:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
             if event_listener_stop:
                 event_listener_stop.set()
-            stop_worker(worker_stop)
-            sync_stop.set()
+            if worker_stop is not None:
+                stop_worker(worker_stop)
+            if sync_stop is not None:
+                sync_stop.set()
 
     async def _extraction_loop() -> None:
         from app.services.extraction_worker import run_once
@@ -149,8 +172,15 @@ def create_app() -> FastAPI:
     app.add_middleware(ApiResponseMetrics)
 
     register_exception_handlers(app)
-    app.include_router(api_router, prefix=settings.api_prefix)
+    app.include_router(staging_router if settings.is_staging else api_router, prefix=settings.api_prefix)
     if mcp_app is not None:
+        if settings.mcp_oauth_enabled:
+            @app.get("/.well-known/oauth-protected-resource/knowledge/mcp", include_in_schema=False)
+            def mcp_protected_resource():
+                return {"resource":settings.mcp_public_url,
+                        "authorization_servers":[settings.neon_auth_base_url.rstrip("/")],
+                        "scopes_supported":["openid","profile","email","offline_access"],
+                        "bearer_methods_supported":["header"],"resource_name":"Contexo Knowledge"}
         app.mount("/knowledge",mcp_app)
     return app
 

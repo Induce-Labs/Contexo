@@ -5,10 +5,11 @@ import logging
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
+import jwt
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from fastmcp.server.auth import AccessToken, TokenVerifier, require_scopes
+from fastmcp.server.auth import AccessToken, RemoteAuthProvider, TokenVerifier, require_scopes
 from fastmcp.server.dependencies import get_access_token
 from mcp.types import ToolAnnotations
 import psycopg
@@ -17,10 +18,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 from app.core.config import get_settings
+from app.core.auth import _public_key_for_token
 from app.core.db import get_connection, reset_auth_subject, set_auth_subject
 from app.core.errors import AppError
 from app.core.logging import get_logger
-from app.services import mcp_tokens, retrieval
+from app.services import mcp_oauth_grants, mcp_tokens, retrieval
 
 logger=get_logger(__name__)
 _SPACE_IDS=Annotated[list[UUID],Field(min_length=1,max_length=10,
@@ -29,6 +31,9 @@ _SPACE_IDS=Annotated[list[UUID],Field(min_length=1,max_length=10,
 
 class ContexoTokenVerifier(TokenVerifier):
     async def verify_token(self,token: str) -> AccessToken | None:
+        settings = get_settings()
+        if settings.mcp_oauth_enabled and not token.startswith("ctx_mcp_"):
+            return await run_in_threadpool(_verify_oauth_token, token, settings)
         try:
             record=await run_in_threadpool(mcp_tokens.resolve,token)
         except (AppError,psycopg.Error) as exc:
@@ -36,9 +41,33 @@ class ContexoTokenVerifier(TokenVerifier):
             return None
         if not record:
             return None
+        if settings.is_staging and record["subject"] not in settings.staging_subjects:
+            return None
         return AccessToken(token=token,client_id=str(record["token_id"]),subject=record["subject"],
                            scopes=[mcp_tokens.SCOPE],expires_at=int(record["expires_at"].timestamp()),
                            claims={"space_ids":[str(space) for space in record["space_ids"]]})
+
+
+def _verify_oauth_token(token: str, settings) -> AccessToken | None:
+    try:
+        claims = jwt.decode(token, _public_key_for_token(token), algorithms=["EdDSA"],
+                            issuer=settings.neon_auth_base_url.rstrip("/"), audience=settings.mcp_public_url,
+                            options={"require": ["iss", "aud", "exp", "sub"]})
+        subject = claims["sub"]
+        client_id = claims.get("client_id") or claims.get("azp")
+        if not isinstance(subject,str) or not subject or not isinstance(client_id,str) or not client_id:
+            return None
+        if claims.get("client_id") and claims.get("azp") and claims["client_id"] != claims["azp"]:
+            return None
+        if settings.is_staging and subject not in settings.staging_subjects:
+            return None
+        allowed = mcp_oauth_grants.resolve(subject,client_id)
+        if not allowed:
+            return None
+        return AccessToken(token=token,client_id=client_id,subject=subject,scopes=[mcp_tokens.SCOPE],
+                           expires_at=int(claims["exp"]),claims={"space_ids":[str(space) for space in allowed]})
+    except (jwt.PyJWTError,AppError,psycopg.Error,ValueError,TypeError):
+        return None
 
 
 @contextmanager
@@ -75,12 +104,21 @@ def create_mcp_app(settings):
     # Keep protocol argument dumps out of normal API logs, including in debug.
     logging.getLogger("fastmcp").setLevel(logging.WARNING)
     logging.getLogger("mcp").setLevel(logging.WARNING)
+    base_url=public_url.removesuffix("/mcp") if public_url else None
+    verifier=ContexoTokenVerifier(base_url=base_url,required_scopes=[mcp_tokens.SCOPE])
+    auth_provider=verifier
+    if getattr(settings,"mcp_oauth_enabled",False):
+        if not public_url or not settings.neon_auth_base_url:
+            raise RuntimeError("MCP OAuth requires the public resource URL and Neon Auth issuer")
+        auth_provider=RemoteAuthProvider(token_verifier=verifier,base_url=base_url,
+            authorization_servers=[settings.neon_auth_base_url.rstrip("/")],
+            scopes_supported=["openid","profile","email","offline_access"],challenge_scopes=["openid"],
+            required_scopes=[mcp_tokens.SCOPE],resource_name="Contexo Knowledge")
     server=FastMCP("Contexo Knowledge",mask_error_details=True,strict_input_validation=True,
         instructions=("Search only explicitly chosen Spaces. Use list_spaces to discover exact IDs; "
                       "ask the user to choose when two Spaces match. Cite only returned evidence. "
                       "After no_evidence, report the gap and stop unless the user gives new terms or changes scope."),
-        auth=ContexoTokenVerifier(base_url=public_url.removesuffix("/mcp") if public_url else None,
-                                  required_scopes=[mcp_tokens.SCOPE]))
+        auth=auth_provider)
     tool_options={"auth":require_scopes(mcp_tokens.SCOPE),
                   "annotations":ToolAnnotations(readOnlyHint=True,destructiveHint=False,openWorldHint=False)}
 

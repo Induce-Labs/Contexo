@@ -11,6 +11,8 @@ import os
 import ssl
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
 from uuid import UUID
 
@@ -62,9 +64,26 @@ def claim(dsn, processor_login):
     return Assignment(row[0], row[1], bytes(row[2])) if row else None
 
 
-def client_tls():
-    context = ssl.create_default_context(cafile=os.environ["EXTRACTION_TLS_CA"])
+def _load_tls_credentials(context):
+    ca, certificate, key = (os.environ.get(f"EXTRACTION_TLS_{name}_PEM") for name in ("CA", "CERT", "KEY"))
+    if any((ca, certificate, key)):
+        if not all((ca, certificate, key)):
+            raise ValueError("The CA, certificate, and key PEM values must all be configured")
+        context.load_verify_locations(cadata=ca)
+        with TemporaryDirectory(prefix="contexo-worker-tls-") as directory:
+            cert_path, key_path = Path(directory) / "cert", Path(directory) / "key"
+            cert_path.write_text(certificate, encoding="ascii")
+            with open(os.open(key_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="ascii") as key_file:
+                key_file.write(key)
+            context.load_cert_chain(cert_path, key_path)
+        return
+    context.load_verify_locations(os.environ["EXTRACTION_TLS_CA"])
     context.load_cert_chain(os.environ["EXTRACTION_TLS_CERT"], os.environ["EXTRACTION_TLS_KEY"])
+
+
+def client_tls():
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    _load_tls_credentials(context)
     return context
 
 
@@ -206,6 +225,9 @@ def broker_input(dsn, login, assignment):
     if row is None:
         raise ValueError("Missing authorized storage input")
     bucket, key, version, mime, size, digest, remaining = row
+    settings = get_settings()
+    if settings.is_staging and bucket != settings.neon_storage_bucket:
+        raise ValueError("Storage input is outside the staging bucket")
     if remaining < 5 or not 0 < size <= MAX_UPLOAD_BYTES:
         raise ValueError("Storage input is unavailable")
     params = {"Bucket": bucket, "Key": key}
@@ -228,8 +250,7 @@ def serve(handle, trusted_fingerprint):
     if not trusted_fingerprint or len(trusted_fingerprint) != 64:
         raise ValueError("A pinned SHA-256 peer certificate fingerprint is required")
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(os.environ["EXTRACTION_TLS_CERT"], os.environ["EXTRACTION_TLS_KEY"])
-    context.load_verify_locations(os.environ["EXTRACTION_TLS_CA"])
+    _load_tls_credentials(context)
     context.verify_mode = ssl.CERT_REQUIRED
 
     class Handler(BaseHTTPRequestHandler):

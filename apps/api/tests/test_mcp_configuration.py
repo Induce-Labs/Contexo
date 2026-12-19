@@ -1,9 +1,13 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 import pytest
+import jwt
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from app.mcp_server import create_mcp_app
+from app.mcp_server import create_mcp_app, _verify_oauth_token
 from app.services import mcp_tokens
 
 
@@ -28,3 +32,32 @@ def test_malformed_token_does_not_access_database(monkeypatch):
     monkeypatch.setattr(mcp_tokens,"get_connection",connection)
     assert mcp_tokens.resolve("wrong-format") is None
     connection.assert_not_called()
+
+
+def test_oauth_requires_exact_resource_issuer_client_and_live_grant(monkeypatch):
+    private_key = Ed25519PrivateKey.generate()
+    monkeypatch.setattr("app.mcp_server._public_key_for_token", lambda _: private_key.public_key())
+    subject, other = str(uuid4()), str(uuid4())
+    space = uuid4()
+    client_id = "https://example.com/oauth-client"
+    resolve = Mock(return_value=[space])
+    monkeypatch.setattr("app.mcp_server.mcp_oauth_grants.resolve", resolve)
+    settings = SimpleNamespace(neon_auth_base_url="https://auth.example.com/neondb/auth",
+        mcp_public_url="https://api.example.com/knowledge/mcp",is_staging=True,staging_subjects={subject})
+    claims = {"iss":settings.neon_auth_base_url,"aud":settings.mcp_public_url,"sub":subject,
+        "azp":client_id,"exp":datetime.now(timezone.utc)+timedelta(minutes=5)}
+
+    def token(**overrides):
+        return jwt.encode({**claims,**overrides},private_key,algorithm="EdDSA")
+
+    result = _verify_oauth_token(token(),settings)
+    assert result and result.scopes == [mcp_tokens.SCOPE] and result.claims["space_ids"] == [str(space)]
+    resolve.assert_called_once_with(subject,client_id)
+    resolve.reset_mock()
+    for invalid in (token(iss="https://other.example.com"), token(aud="https://other.example.com"),
+                    token(sub=other), token(azp=None), token(client_id="different"),
+                    token(exp=datetime.now(timezone.utc)-timedelta(seconds=1))):
+        assert _verify_oauth_token(invalid,settings) is None
+    resolve.assert_not_called()
+    resolve.return_value=[]
+    assert _verify_oauth_token(token(),settings) is None

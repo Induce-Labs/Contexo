@@ -13,7 +13,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from app.core.config import get_settings
-from app.core.errors import AppError
+from app.core.errors import AppError, ForbiddenError
 
 
 class DatabaseNotConfiguredError(AppError):
@@ -139,13 +139,22 @@ def get_connection() -> Iterator[psycopg.Connection]:
     conn = _checkout()
     try:
         subject = _auth_subject.get()
-        if get_settings().rls_enabled:
-            if not get_settings().database_api_url:
+        settings = get_settings()
+        if settings.rls_enabled:
+            if not settings.database_api_url:
                 raise DatabaseNotConfiguredError()
             with conn.cursor() as cur:
                 if subject:
+                    if settings.is_staging and subject not in settings.staging_subjects:
+                        raise ForbiddenError()
                     cur.execute("SELECT set_config('app.auth_subject', %s, true)", (subject,))
                     cur.execute("SELECT register_current_app_user()")
+                    if settings.is_staging:
+                        cur.execute("SELECT 1 FROM public.app_users WHERE auth_subject=%s AND created_at>%s",
+                                    (subject, settings.staging_owner_created_after))
+                        if not cur.fetchone():
+                            raise ForbiddenError()
+                        cur.execute("SELECT set_config('contexo.extraction_mode', 'scoped', true)")
         yield conn
         if not conn.closed:
             conn.commit()
