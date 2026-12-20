@@ -24,6 +24,7 @@ from app.core.config import get_settings
 from app.core.db import get_extraction_database_url
 from app.services.document_extraction import extract_document
 from app.services.extraction_worker import _extract, _text, saved_text_result, AnyAPIRequestError
+from app.services.remote_images import fetch_remote_image
 
 LOG = logging.getLogger(__name__)
 MAX_ASSIGNMENT_BYTES = 1024
@@ -157,7 +158,7 @@ def process(dsn, assignment, *, anyapi_key, broker_url=None):
             progress(stage="extracting_text")
             row = query(dsn,"select extraction_lease.get_saved_text(%s,%s,%s)",params)
             result = saved_text_result(row[0] if row else {})
-        elif kind in {"document", "image"} and broker_url:
+        elif kind in {"document", "image"} and manifest_id and broker_url:
             progress(stage="downloading_file")
             failure_code = "storage_download_failed"
             try:
@@ -172,6 +173,14 @@ def process(dsn, assignment, *, anyapi_key, broker_url=None):
                 "content_version_id":str(version_id),"manifest_id":str(manifest_id),
                 "sha256":manifest["sha256"],"byte_size":manifest["byte_size"],
             }
+        elif kind == "image" and manifest_id is None and source_url:
+            # Browser-captured images have a lease-bound public URL rather than
+            # an uploaded object manifest. No storage attestation is claimed.
+            progress(stage="downloading_file")
+            failure_code = "storage_download_failed"
+            raw, mime, filename = fetch_remote_image(source_url)
+            failure_code = "scoped_extraction_failed"
+            result = extract_document(raw, filename=filename, mime_type=mime, progress=progress)
         elif kind in {"webpage", "social_post", "social_profile"} and source_url and anyapi_key:
             failure_code = "provider_request_failed"
             if kind == "webpage":

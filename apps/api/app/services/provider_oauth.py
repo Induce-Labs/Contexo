@@ -13,6 +13,7 @@ import jwt
 from jwt import PyJWKClient
 
 from app.core.config import get_settings
+from app.core.db import bind_provider_callback_subject
 from app.core.errors import AppError, ConflictError, NotFoundError
 from app.services import connections as connections_service
 
@@ -120,6 +121,7 @@ def finish_google_onepick(conn, *, state: str, code: str, picked_file_ids: str) 
         "scope": tokens.get("scope", "https://www.googleapis.com/auth/drive.file"),
         "token_type": tokens.get("token_type", "Bearer"),
     }
+    bind_provider_callback_subject(conn, user_id)
     connections_service.store_provider_credentials_for_user(conn, connection_id=connection_id, user_id=user_id, credentials=credentials)
     existing = connections_service.list_sync_selections_for_user(conn, connection_id=connection_id, user_id=user_id)
     selected = {
@@ -149,11 +151,15 @@ def _consume_state(conn, *, provider: str, state: str) -> tuple[str, dict]:
     from app.core.provider_secrets import decrypt_provider_credentials
     hashed = hashlib.sha256(state.encode()).hexdigest()
     with conn.cursor() as cur:
-        cur.execute("DELETE FROM provider_oauth_states WHERE state_hash=%s AND provider=%s AND expires_at > now() RETURNING user_id, encrypted_payload",
-                    (hashed, provider))
+        if get_settings().rls_enabled:
+            cur.execute("SELECT * FROM public.consume_provider_oauth_state(%s,%s)", (hashed, provider))
+        else:
+            cur.execute("DELETE FROM provider_oauth_states WHERE state_hash=%s AND provider=%s AND expires_at > now() RETURNING user_id, encrypted_payload",
+                        (hashed, provider))
         row = cur.fetchone()
     if not row:
         raise AppError("This connection attempt expired or was already used. Please try again.", code="invalid_oauth_state", status_code=400)
+    bind_provider_callback_subject(conn, row["user_id"])
     return row["user_id"], decrypt_provider_credentials(row["encrypted_payload"])
 
 
@@ -180,6 +186,7 @@ def finish_oauth(conn, *, provider: str, state: str, code: str) -> str:
     except (httpx.HTTPError, KeyError, ValueError, jwt.PyJWTError) as exc:
         raise AppError("The provider could not complete authorization. Please try again.", code="oauth_exchange_failed", status_code=400) from exc
 
+    bind_provider_callback_subject(conn, user_id)
     with conn.cursor() as cur:
         # Serialize first-time callbacks too; SELECT FOR UPDATE cannot lock a missing row.
         cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"oauth:{user_id}:{provider}",))

@@ -39,8 +39,9 @@ class Database:
 @pytest.fixture(autouse=True)
 def configure(monkeypatch):
     settings = SimpleNamespace(notion_oauth_client_id="client", notion_oauth_client_secret="secret",
-        notion_oauth_redirect_uri="https://example.test/callback", provider_token_encryption_key="configured")
+        notion_oauth_redirect_uri="https://example.test/callback", provider_token_encryption_key="configured", rls_enabled=False)
     monkeypatch.setattr(notion_oauth, "get_settings", lambda: settings)
+    monkeypatch.setattr(notion_oauth, "bind_provider_callback_subject", lambda *args: None)
 
 
 def test_start_stores_only_state_hash_and_binds_user():

@@ -13,7 +13,8 @@ from typing import Any
 from uuid import UUID
 
 from app.core.auth import AuthenticatedUser
-from app.core.db import get_connection
+from app.core.config import get_settings
+from app.core.db import get_connection, reset_auth_subject, set_auth_subject
 from app.core.errors import AppError
 from app.core.logging import get_logger
 
@@ -394,9 +395,21 @@ _last_run: dict[tuple[str, str], float] = {}  # in memory only: when this proces
 
 
 def _tick() -> None:
-    with get_connection() as conn, conn.cursor() as cur:
-        cur.execute("SELECT DISTINCT user_id, provider FROM connected_accounts WHERE status='connected' AND provider IN ('notion','google_drive')")
-        accounts = cur.fetchall()
+    settings = get_settings()
+    if settings.rls_enabled and settings.is_staging:
+        accounts = []
+        for subject in settings.staging_subjects:
+            token = set_auth_subject(subject)
+            try:
+                with get_connection() as conn, conn.cursor() as cur:
+                    cur.execute("SELECT DISTINCT user_id, provider FROM connected_accounts WHERE status='connected' AND provider IN ('notion','google_drive')")
+                    accounts.extend(cur.fetchall())
+            finally:
+                reset_auth_subject(token)
+    else:
+        with get_connection() as conn, conn.cursor() as cur:
+            cur.execute("SELECT DISTINCT user_id, provider FROM connected_accounts WHERE status='connected' AND provider IN ('notion','google_drive')")
+            accounts = cur.fetchall()
     now = time.monotonic()
     for account in accounts:
         key = (account["user_id"], account["provider"])
@@ -404,6 +417,7 @@ def _tick() -> None:
         if now - _last_run.get(key, -every) < every:
             continue
         _last_run[key] = now
+        token = set_auth_subject(account["user_id"])
         try:
             if account["provider"] == "notion":
                 check(account["user_id"])  # databases only; page trees are checked when opened
@@ -411,6 +425,8 @@ def _tick() -> None:
                 check_drive(account["user_id"])
         except Exception:
             logger.exception("sync_background_check_failed", provider=account["provider"])
+        finally:
+            reset_auth_subject(token)
 
 
 def start_background_sync() -> threading.Event:

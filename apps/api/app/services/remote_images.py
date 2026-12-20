@@ -13,7 +13,7 @@ from app.services.upload_formats import MAX_UPLOAD_BYTES, detect_upload_format
 MIME_EXT = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
 
 
-def validate_public_image_url(url: str) -> None:
+def validate_public_image_url(url: str) -> list[str]:
     parsed = urlsplit(url)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
         raise ExtractionError("Image URL must be a public HTTP(S) URL.")
@@ -25,13 +25,19 @@ def validate_public_image_url(url: str) -> None:
         raise ExtractionError("Image host could not be resolved.") from exc
     if not addresses or any(not address.is_global for address in addresses):
         raise ExtractionError("Image URL must resolve to a public address.")
+    return [str(address) for address in sorted(addresses, key=lambda address: (address.version, int(address)))]
 
 
 def fetch_remote_image(url: str) -> tuple[bytes, str, str]:
-    validate_public_image_url(url)
+    addresses = validate_public_image_url(url)
+    original = httpx.URL(url)
+    # Connect directly to the validated address while retaining the original
+    # HTTP host and TLS certificate identity. Do not resolve the host twice.
+    target = original.copy_with(host=addresses[0])
     try:
         with httpx.Client(timeout=httpx.Timeout(20, connect=5), follow_redirects=False, trust_env=False) as client:
-            with client.stream("GET", url, headers={"Accept": "image/jpeg,image/png,image/webp,image/gif"}) as response:
+            with client.stream("GET", target, headers={"Host": original.netloc.decode("ascii"), "Accept": "image/jpeg,image/png,image/webp,image/gif"},
+                               extensions={"sni_hostname": original.raw_host.decode("ascii")}) as response:
                 if response.is_redirect:
                     raise ExtractionError("Redirected image URLs are not accepted; save the final image URL.")
                 response.raise_for_status()

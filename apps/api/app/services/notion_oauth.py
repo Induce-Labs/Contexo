@@ -11,6 +11,7 @@ from uuid import UUID
 import httpx
 
 from app.core.config import get_settings
+from app.core.db import bind_provider_callback_subject
 from app.core.errors import AppError, ConflictError, ForbiddenError
 from app.services import connections
 
@@ -61,12 +62,16 @@ def _exchange(body: dict) -> dict:
 def finish(conn, *, state: str, code: str) -> str:
     _, _, redirect_uri = _config()
     with conn.cursor() as cur:
-        cur.execute("DELETE FROM notion_oauth_states WHERE state_hash=%s AND expires_at > now() RETURNING user_id",
-                    (hashlib.sha256(state.encode()).hexdigest(),))
+        hashed = hashlib.sha256(state.encode()).hexdigest()
+        if get_settings().rls_enabled:
+            cur.execute("SELECT * FROM public.consume_notion_oauth_state(%s)", (hashed,))
+        else:
+            cur.execute("DELETE FROM notion_oauth_states WHERE state_hash=%s AND expires_at > now() RETURNING user_id", (hashed,))
         state_row = cur.fetchone()
     if not state_row:
         raise AppError("This connection attempt expired or was already used.", code="invalid_oauth_state", status_code=400)
     user_id = state_row["user_id"]
+    bind_provider_callback_subject(conn, user_id)
     conn.commit()
     tokens = _exchange({"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri})
     workspace_id, bot_id = tokens.get("workspace_id"), tokens.get("bot_id")
@@ -74,6 +79,7 @@ def finish(conn, *, state: str, code: str) -> str:
     if (not isinstance(workspace_id, str) or not workspace_id or not isinstance(bot_id, str) or not bot_id
             or not isinstance(refresh_token, str) or not refresh_token):
         raise AppError("Notion returned an incomplete authorization.", code="oauth_exchange_failed", status_code=502)
+    bind_provider_callback_subject(conn, user_id)
     with conn.cursor() as cur:
         cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"oauth:{user_id}:notion",))
         cur.execute("SELECT id FROM connected_accounts WHERE user_id=%s AND provider='notion' AND status <> 'disconnected' AND provider_account_id IS DISTINCT FROM %s LIMIT 1 FOR UPDATE", (user_id, workspace_id))

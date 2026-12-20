@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     staging_test_subjects: str = Field(default="", alias="STAGING_TEST_SUBJECTS", repr=False)
     staging_existing_owner_subjects: str = Field(default="", alias="STAGING_EXISTING_OWNER_SUBJECTS", repr=False)
     staging_owner_created_after: datetime | None = Field(default=None, alias="STAGING_OWNER_CREATED_AFTER")
+    hosted_development_providers: bool = Field(default=False, alias="HOSTED_DEVELOPMENT_PROVIDERS")
     api_prefix: str = "/api/v1"
 
     # Comma-separated origins for the web app and extension local origins.
@@ -97,6 +98,10 @@ class Settings(BaseSettings):
     @property
     def is_staging(self) -> bool:
         return self.environment.strip().lower() == "staging"
+
+    @property
+    def provider_integrations_enabled(self) -> bool:
+        return not self.is_staging or self.hosted_development_providers
 
     @property
     def staging_subjects(self) -> set[str]:

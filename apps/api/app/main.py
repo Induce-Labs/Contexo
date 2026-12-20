@@ -112,9 +112,10 @@ def create_app() -> FastAPI:
         worker_stop = None
         sync_stop = None
         worker = None
-        if not settings.is_staging:
+        if settings.provider_integrations_enabled:
             worker_stop = start_worker()
             sync_stop = start_background_sync()
+        if not settings.is_staging:
             worker = asyncio.create_task(_extraction_loop())
         event_listener_stop = None
         if settings.extraction_events_database_url:
@@ -172,7 +173,7 @@ def create_app() -> FastAPI:
     app.add_middleware(ApiResponseMetrics)
 
     register_exception_handlers(app)
-    app.include_router(staging_router if settings.is_staging else api_router, prefix=settings.api_prefix)
+    app.include_router(api_router if settings.provider_integrations_enabled else staging_router, prefix=settings.api_prefix)
     if mcp_app is not None:
         if settings.mcp_oauth_enabled:
             @app.get("/.well-known/oauth-protected-resource/knowledge/mcp", include_in_schema=False)
