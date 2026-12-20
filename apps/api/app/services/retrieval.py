@@ -222,6 +222,34 @@ def search_granted_spaces(conn,user_id,space_ids,request,settings,config):
     return _search(conn,_scope(conn,user_id,space_ids,allow_all=True),request,settings,config)
 
 
+def list_space_sources(conn,user_id,space_ids,limit=50,offset=0):
+    """List saved Space membership independently of extraction or relevance."""
+    params=_scope(conn,user_id,space_ids,allow_all=True)
+    params.update(limit=limit+1,offset=offset)
+    rows=conn.execute("""WITH authorized_spaces AS (
+      SELECT id,owner_id FROM spaces WHERE user_id=%(user)s AND id=ANY(%(spaces)s::uuid[])
+    ), memberships AS (
+      SELECT m.owner_id,m.item_id,array_agg(DISTINCT m.space_id ORDER BY m.space_id) AS space_ids
+      FROM space_saved_items m JOIN authorized_spaces s ON (s.owner_id,s.id)=(m.owner_id,m.space_id)
+      GROUP BY m.owner_id,m.item_id
+    ), indexed AS (
+      SELECT DISTINCT s.owner_id,c.item_id FROM authorized_spaces s
+      CROSS JOIN LATERAL public.space_indexed_children(s.owner_id,s.id) c
+    )
+    SELECT i.id,i.title,i.content_type,i.source_url,m.space_ids,
+      EXISTS(SELECT 1 FROM indexed x WHERE (x.owner_id,x.item_id)=(i.owner_id,i.id)) AS searchable
+    FROM memberships m JOIN saved_items i ON (i.owner_id,i.id)=(m.owner_id,m.item_id)
+    WHERE i.user_id=%(user)s ORDER BY i.created_at DESC,i.id
+    LIMIT %(limit)s OFFSET %(offset)s""",params).fetchall()
+    result={"status":"ok","sources":[{"item_id":row["id"],"title":(row["title"] or "Untitled")[:350],
+        "content_type":row["content_type"],"url":_safe_url(row["source_url"]),
+        "space_ids":row["space_ids"],"searchable":row["searchable"]} for row in rows[:limit]],
+        "spaces":[{"space_id":space_id,"name":name} for space_id,name in params["spaces_by_id"].items()]}
+    if len(rows)>limit:
+        result["next_offset"]=offset+limit
+    return result
+
+
 def _related_chunks(conn,scoped,params,anchor,missing_spaces):
     # Look for a second Space using a lexical hit as context. A candidate
     # must still resemble the original query and share two additional terms.

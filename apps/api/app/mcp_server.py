@@ -118,6 +118,8 @@ def create_mcp_app(settings):
         instructions=("For general questions about saved content, call search_space_knowledge directly with the query. "
                       "Omit space_ids to search all authorized Spaces automatically. No Space selection or confirmation is needed. "
                       "Use list_spaces only to enumerate Spaces or resolve an explicitly named Space; clarify only an ambiguous explicit name. "
+                      "For requests to list, show, count, or inventory the saved items or sources in one or more Spaces, use list_space_sources. "
+                      "It enumerates saved membership including sources that have no searchable text; continue through every next_offset before calling an inventory complete. "
                       "Search for the content being requested. Leave out formatting and citation instructions. "
                       "If a conversational query returns no_evidence, retry once with likely source terms "
                       "(for example, use 'registration deadline' for 'last day to sign up'). "
@@ -149,10 +151,29 @@ def create_mcp_app(settings):
                 "default_search_scope":"all_authorized_spaces",
                 "search_guidance":"For general questions, call search_space_knowledge with the query and omit space_ids. "
                     "No Space selection is needed. Space names are labels and do not limit which topics their content covers. "
+                    "For a complete list of saved items, use list_space_sources. "
                     "Ask for clarification only if the user explicitly names an ambiguous Space."}
             if len(rows) > 50:
                 result["next_offset"] = offset + 50
             return result
+
+    @server.tool(**tool_options)
+    def list_space_sources(
+        space_ids: Annotated[list[UUID] | None,Field(min_length=1,max_length=10,
+            description="Optional Space IDs; omit to list sources in all authorized Spaces.")]=None,
+        limit: Annotated[int,Field(ge=1,le=50)]=50,
+        offset: Annotated[int,Field(ge=0,le=2147483647)]=0,
+    ) -> dict:
+        """List saved items, files, links, images and documents in authorized Spaces.
+
+        Use this for inventory or when asked what a user has saved in a Space,
+        including sources with no searchable extraction. The response lists
+        item IDs, titles, content types, Space IDs and searchable status.
+        Omit space_ids to list all authorized Spaces. Follow next_offset to
+        complete the inventory. Use search_space_knowledge for factual queries.
+        """
+        with _request("list_space_sources",space_ids) as (conn,user,allowed):
+            return retrieval.list_space_sources(conn,user,allowed if space_ids is None else space_ids,limit,offset)
 
     @server.tool(**tool_options)
     def search_space_knowledge(
@@ -175,7 +196,8 @@ def create_mcp_app(settings):
         questions; the connected account already authorized the search scope.
         Use exact IDs only when a user explicitly asks to narrow the search.
         Supports keyword and semantic search, exact lookups, and comparisons
-        across sources. For more text around a known evidence ID, use
+        across sources. For a complete inventory of saved items or files, use
+        list_space_sources instead. For more text around a known evidence ID, use
         get_evidence_context instead.
         Each hit includes the passage, Space IDs, citation metadata, item ID and
         evidence ID. Coverage lists the Spaces searched and how many sources
