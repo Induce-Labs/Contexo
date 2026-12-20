@@ -121,7 +121,9 @@ def create_mcp_app(settings):
                       "If a conversational query returns no_evidence, retry once with likely source terms "
                       "(for example, use 'registration deadline' for 'last day to sign up'). "
                       "For a multi-part question, search missing facts with focused queries. "
-                      "Semantic fallback passages may be weak matches. Cite only passages that support the answer. "
+                      "When asked for each source or Space, use coverage.by_space and each passage's space_ids "
+                      "to account for all relevant results. Space names are labels; authorization was already checked. "
+                      "Review semantic_fallback and related_source passages for relevance before citing. "
                       "Report unsupported facts."),
         auth=auth_provider)
     tool_options={"auth":require_scopes(mcp_tokens.SCOPE),
@@ -162,7 +164,9 @@ def create_mcp_app(settings):
         more text around a known evidence ID, use get_evidence_context instead.
         Omit space_ids when the user doesn't specify a Space. It searches all
         authorized Spaces. Supply exact IDs to narrow the search.
-        Each hit includes the passage, citation metadata, item ID and evidence ID.
+        Each hit includes the passage, Space IDs, citation metadata, item ID and
+        evidence ID. Coverage lists the Spaces searched and how many sources
+        were returned from each.
         A search can return zero or more relevant hits, regardless of how many
         Spaces were searched. For missing parts of a multi-part question, search
         for those facts separately. Preserve conflicting claims.
