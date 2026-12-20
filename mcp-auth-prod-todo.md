@@ -1054,6 +1054,38 @@ A successful test follows this user journey:
 - [x] Repeat the OAuth connection, cited lookup, and unapproved Space checks
   with the other MCP client.
 
+## Development promotion
+
+- [x] Freeze the disposable Neon and `contexo-staging` infrastructure.
+    Commit and push the verified staging source and checklist to
+    `codex/ingestion-phase-0-1` (`ee701ec`) before switching.
+- [x] Create local Git branch `development` from the current `origin/main`
+    (`54bb6a6`) and merge the verified staging history (`42946bf`). The
+    source working tree was clean before switching.
+- [x] Rehearse and apply migrations 039–066 in an atomic batch on Neon
+    `development` (`br-long-sun-bijxozpt`) only. The rollback-only rehearsal
+    passed first. A fresh database read verified all 28 versions through
+    `066_legacy_social_derivation`, OAuth grant RLS and 33 lease functions.
+- [x] Run the development checks available without deploying services.
+    The web build passed using the development issuer. API regression with
+    rollback-only development PostgreSQL queue tests passed 203 tests with
+    9 skipped. The local API and MCP readiness endpoints returned 200 against
+    the restricted development API login, unauthenticated MCP returned 401,
+    and the development legacy worker role was denied scoped-schema access.
+- [x] Create a separate Railway project `contexo-development` with a
+    `development` environment. Project ID `c688095b-62be-4dfa-afd6-a3f5a2182ebe`,
+    environment ID `bf015f85-9843-438f-b2b7-76616d4c8d72`.
+- [ ] Provision the development API and four private services. Railway
+    rejected service creation because the workspace reached its free-plan
+    resource limit. The development project is empty. Provision distinct
+    development credentials and storage before starting the services.
+- [ ] Publish the development ref and deploy a branch-scoped Preview in
+    the existing Vercel `contexo` project after a development API is ready.
+    The project currently has only production Auth variables. Configure
+    Preview variables for `development` only, then configure development
+    OAuth and verify the hosted frontend, API, workers and MCP together.
+    Staging infrastructure and production settings were left in place.
+
 ## 12. Production promotion checklist
 
 Do not promote solely because local or disposable-branch tests pass.
