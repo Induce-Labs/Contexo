@@ -1,6 +1,8 @@
 """Space-scoped search and evidence expansion shared by API and MCP adapters."""
 from dataclasses import dataclass
 from datetime import date
+import math
+from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -11,12 +13,16 @@ from app.core.errors import NotFoundError
 from app.services.embeddings import EmbeddingConfig, request_embeddings
 
 _MCP_SEMANTIC_FALLBACK_THRESHOLD = 0.32
-_MCP_RELATED_SOURCE_THRESHOLD = 0.20
+_MCP_RELATED_SOURCE_THRESHOLD = 0.32
+_MCP_RERANK_RELATED_SOURCE_THRESHOLD = 0.20
+_MCP_WEAK_SEMANTIC_LIMIT = 2
+_RERANK_CANDIDATE_LIMIT = 40
 
 
 class SearchQuery(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True,extra="forbid")
     query: str = Field(min_length=1,max_length=2000)
+    search_mode: Literal["hybrid", "semantic"] = "hybrid"
     limit: int = Field(default=6,ge=1,le=20)
     source_type: str | None = Field(default=None,max_length=40)
     content_type: str | None = Field(default=None,max_length=40)
@@ -175,6 +181,39 @@ def _rank(lexical,semantic,config):
     return order,signals
 
 
+def _rerank(query,order,rows,settings):
+    candidates=[chunk for chunk in order if chunk in rows][:_RERANK_CANDIDATE_LIMIT]
+    if not candidates:
+        return {}
+    if not settings.openrouter_api_key:
+        return None
+    try:
+        with httpx.Client(timeout=12,trust_env=False) as client:
+            response=client.post("https://openrouter.ai/api/v1/rerank",
+                headers={"Authorization":f"Bearer {settings.openrouter_api_key}"},
+                json={"model":settings.retrieval_rerank_model,"query":query,
+                      "documents":[rows[chunk]["passage"] for chunk in candidates],
+                      "top_n":len(candidates)})
+            response.raise_for_status()
+            payload=response.json()
+        results=payload.get("results") if isinstance(payload,dict) else None
+        if not isinstance(results,list):
+            return None
+        scores={}
+        for hit in results:
+            if not isinstance(hit,dict):
+                return None
+            index,score=hit.get("index"),hit.get("relevance_score")
+            if type(index) is not int or not 0<=index<len(candidates) or type(score) not in (int,float):
+                return None
+            if not math.isfinite(score) or not 0<=score<=1 or candidates[index] in scores:
+                return None
+            scores[candidates[index]]=score
+        return scores if len(scores)==len(candidates) else None
+    except (httpx.HTTPError,ValueError):
+        return None
+
+
 def search(conn,user_id,request,settings,config):
     return _search(conn,_scope(conn,user_id,request.space_ids),request,settings,config)
 
@@ -210,19 +249,20 @@ def _related_chunks(conn,scoped,params,anchor,missing_spaces):
     )
     SELECT chunk_id FROM best ORDER BY shared_terms DESC,distance,chunk_id LIMIT %(candidates)s
     """,{**params,"anchor":anchor,"missing_spaces":missing_spaces,
-         "related_threshold":_MCP_RELATED_SOURCE_THRESHOLD}).fetchall()
+         "related_threshold":params.get("related_threshold",_MCP_RELATED_SOURCE_THRESHOLD)}).fetchall()
 
 
 def _search(conn,params,request,settings,config):
     spaces_by_id=params.get("spaces_by_id")
     response={"status":"no_evidence","evidence":[],"coverage":{"sources":0,"spaces_requested":len(params["spaces"])},
-              "retrieval_mode":"lexical"}
+              "retrieval_mode":"semantic" if request.search_mode=="semantic" else "lexical"}
     if spaces_by_id is not None:
         response["coverage"]["by_space"]=[
             {"space_id":space_id,"name":name,"sources":0} for space_id,name in spaces_by_id.items()
         ]
     if not params["spaces"]:
         return response
+    rerank_enabled=settings is not None and settings.retrieval_rerank_enabled
     # Check for candidates before sending the user's query to the provider.
     params.update(query=request.query,kind=request.source_type,content_type=request.content_type,
                   item=request.item_id,url=request.source_url,date_from=request.date_from,date_to=request.date_to,
@@ -247,28 +287,42 @@ def _search(conn,params,request,settings,config):
     ), filtered AS (SELECT DISTINCT chunk_id,owner_id FROM matches)"""
     candidates=conn.execute(scoped+""", terms AS (
        SELECT websearch_to_tsquery('simple',%(query)s) exact,
-              to_tsquery('simple',string_agg(quote_literal(term),' | ')) broad
+              to_tsquery('simple',string_agg(quote_literal(term),' | ')) broad,
+              array_agg(term) AS keywords
        FROM unnest(tsvector_to_array(to_tsvector('english',%(query)s))) AS t(term)
        WHERE term NOT IN ('compar','differ','explain','discuss','summar','tell','evid','sourc','report','relat')
     ), lexical_candidates AS (
-    SELECT f.chunk_id,coalesce(ts_rank_cd(to_tsvector('simple',c.content),t.exact),0)*3
+    SELECT f.chunk_id,to_tsvector('simple',c.content) @@ t.exact AS exact_match,
+        coalesce(ts_rank_cd(to_tsvector('simple',c.content),t.exact),0)*3
         +coalesce(ts_rank_cd(to_tsvector('english',c.content),t.broad),0) AS score
     FROM filtered f JOIN content_chunks c ON (c.owner_id,c.id)=(f.owner_id,f.chunk_id)
-    CROSS JOIN terms t WHERE c.kind='child' AND (to_tsvector('simple',c.content) @@ t.exact
-      OR to_tsvector('english',c.content) @@ t.broad)
+    CROSS JOIN terms t
+    CROSS JOIN LATERAL (SELECT count(*) AS matched FROM unnest(t.keywords) AS k(term)
+      WHERE k.term=ANY(tsvector_to_array(to_tsvector('english',c.content)))) overlap
+    WHERE c.kind='child' AND (to_tsvector('simple',c.content) @@ t.exact
+      OR (to_tsvector('english',c.content) @@ t.broad
+          AND overlap.matched >= greatest(least(2,cardinality(t.keywords)),
+              ceil(cardinality(t.keywords)*0.6))))
     ORDER BY score DESC,f.chunk_id
     LIMIT %(candidates)s)
     SELECT EXISTS(SELECT 1 FROM filtered) AS has_candidates,
-        ARRAY(SELECT chunk_id FROM lexical_candidates ORDER BY score DESC,chunk_id) AS lexical_ids""",params).fetchone()
+        ARRAY(SELECT chunk_id FROM lexical_candidates ORDER BY score DESC,chunk_id) AS lexical_ids,
+        ARRAY(SELECT chunk_id FROM lexical_candidates WHERE exact_match) AS lexical_exact_ids""",params).fetchone()
     if not candidates["has_candidates"]:
         return response
-    lexical=[{"chunk_id":chunk_id} for chunk_id in candidates["lexical_ids"]]
+    lexical=[{"chunk_id":chunk_id} for chunk_id in candidates["lexical_ids"]] if request.search_mode=="hybrid" else []
     embedding=EmbeddingConfig.from_settings(settings)
     vector=_query_vector(request.query,settings,embedding)
+    if request.search_mode=="semantic":
+        response["retrieval_mode"]="semantic"
+        if vector is None:
+            response["status"]="unavailable"
+            return response
     semantic=[]
     weaker_semantic=[]
     if vector is not None:
-        response["retrieval_mode"]="hybrid"
+        if request.search_mode=="hybrid":
+            response["retrieval_mode"]="hybrid"
         minimum_similarity = config.semantic_threshold
         if spaces_by_id is not None and not lexical:
             minimum_similarity = min(minimum_similarity,_MCP_SEMANTIC_FALLBACK_THRESHOLD)
@@ -276,19 +330,30 @@ def _search(conn,params,request,settings,config):
                       version=embedding.version,vector=_format_vector(vector),threshold=config.semantic_threshold,
                       minimum_similarity=minimum_similarity)
         matches=conn.execute(scoped+""", compatible AS MATERIALIZED (
-           SELECT f.chunk_id,e.embedding FROM filtered f
+           SELECT f.chunk_id,e.embedding,c.content FROM filtered f
            JOIN chunk_embeddings e ON (e.owner_id,e.chunk_id)=(f.owner_id,f.chunk_id)
+           JOIN content_chunks c ON (c.owner_id,c.id)=(f.owner_id,f.chunk_id)
            WHERE (e.provider,e.model,e.dimensions,e.embedding_version)=
                  (%(provider)s,%(model)s,%(dimensions)s,%(version)s)
         ), ranked AS (
-           SELECT chunk_id,embedding OPERATOR(public.<=>) %(vector)s::vector AS distance FROM compatible
+           SELECT chunk_id,embedding OPERATOR(public.<=>) %(vector)s::vector AS distance,
+              (SELECT count(*) FROM unnest(tsvector_to_array(to_tsvector('english',%(query)s))) AS t(term)
+               WHERE term=ANY(tsvector_to_array(to_tsvector('english',content)))) AS shared_terms
+           FROM compatible
         )
-        SELECT chunk_id,distance<=1-%(threshold)s AS meets_threshold
+        SELECT chunk_id,distance<=1-%(threshold)s AS meets_threshold,distance,shared_terms
         FROM ranked WHERE distance<=1-%(minimum_similarity)s ORDER BY distance,chunk_id
         LIMIT %(candidates)s""",params).fetchall()
         semantic=[row for row in matches if row["meets_threshold"]]
         if not lexical and not semantic and minimum_similarity < config.semantic_threshold:
-            weaker_semantic=matches
+            # Below the normal confidence threshold, only return a small
+            # set of leads. A modest overlap bonus helps distinguish near-tied
+            # semantic matches without requiring keyword overlap.
+            weaker_semantic=sorted(matches,key=lambda row:(
+                row["distance"]-0.02*min(row["shared_terms"],2),str(row["chunk_id"])
+            )) if request.search_mode=="hybrid" else matches
+            if not rerank_enabled:
+                weaker_semantic=weaker_semantic[:_MCP_WEAK_SEMANTIC_LIMIT]
             if weaker_semantic:
                 response["retrieval_mode"]="semantic_fallback"
     order,signals=_rank(lexical,semantic or weaker_semantic,config)
@@ -306,6 +371,8 @@ def _search(conn,params,request,settings,config):
         covered={space_id for row in rows for space_id in row["space_ids"]}
         missing_spaces=[space_id for space_id in spaces_by_id if space_id not in covered]
         if covered and missing_spaces:
+            if rerank_enabled:
+                params["related_threshold"]=_MCP_RERANK_RELATED_SOURCE_THRESHOLD
             related=_related_chunks(conn,scoped,params,lexical[0]["chunk_id"],missing_spaces)
             new_chunks=list(dict.fromkeys(row["chunk_id"] for row in related if row["chunk_id"] not in signals))
             if new_chunks:
@@ -313,6 +380,18 @@ def _search(conn,params,request,settings,config):
                 order.extend(new_chunks)
                 signals.update({chunk:["related_source"] for chunk in new_chunks})
     by_id={row["chunk_id"]:row for row in rows}
+    rerank_scores=None
+    if rerank_enabled:
+        rerank_scores=_rerank(request.query,order,by_id,settings)
+        response["reranker"]={"model":settings.retrieval_rerank_model,
+                              "status":"unavailable" if rerank_scores is None else "completed"}
+        if rerank_scores is not None:
+            exact_ids=set(candidates.get("lexical_exact_ids",[])) if request.search_mode=="hybrid" else set()
+            order=sorted((chunk for chunk,score in rerank_scores.items()
+                          if score>=settings.retrieval_rerank_threshold or chunk in exact_ids),
+                         key=lambda chunk:(-rerank_scores[chunk],str(chunk)))
+        elif weaker_semantic:
+            order=order[:_MCP_WEAK_SEMANTIC_LIMIT]
     seen_hashes,seen_sources,primary,overflow=set(),set(),[],[]
     for chunk in order:
         row=by_id.get(chunk)
@@ -339,6 +418,8 @@ def _search(conn,params,request,settings,config):
         evidence["passage_truncated"] |= len(evidence["passage"])>budget
         evidence["passage"]=evidence["passage"][:budget]
         evidence["match_signals"]=signals[row["chunk_id"]]
+        if rerank_scores is not None:
+            evidence["rerank_score"]=rerank_scores[row["chunk_id"]]
         if spaces_by_id is not None:
             evidence["space_ids"]=row["space_ids"]
             for space_id in row["space_ids"]:

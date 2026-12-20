@@ -190,15 +190,15 @@ separate from Contexo's customer-facing MCP server.
 - [x] Inspect the connected Railway account, workspaces, projects, and services before making changes.
 - [x] Create or select a dedicated Contexo staging project/environment; reuse existing staging resources where appropriate.
 - [ ] Connect the intended GitHub repository and deployment branch.
-- [ ] Create/configure the FastAPI API service using repository-verified root directory, build command, start command, port, and health-check path.
-- [ ] Verify the actual dispatcher, scoped extraction processor, storage broker, derivation worker, and legacy worker entry points; create/configure separate private services according to the approved topology. Include the legacy worker only if required.
-- [ ] Configure service-specific environment variables and secrets through Railway MCP, using staging-only credentials and a disposable Neon branch.
-- [ ] Expose only the API/MCP service publicly; keep workers and internal services private unless a verified requirement says otherwise.
+- [x] Create/configure the FastAPI API service using repository-verified root directory, build command, start command, port, and health-check path.
+- [x] Verify the actual dispatcher, scoped extraction processor, storage broker, derivation worker, and legacy worker entry points; create/configure separate private services according to the approved topology. Include the legacy worker only if required.
+- [x] Configure service-specific environment variables and secrets through Railway MCP, using staging-only credentials and a disposable Neon branch.
+- [x] Expose only the API/MCP service publicly; keep workers and internal services private unless a verified requirement says otherwise.
 - [ ] Deploy the staging services through Railway MCP.
-- [ ] Inspect deployment status, build/runtime logs, health checks, and service metrics through Railway MCP.
+- [x] Inspect deployment status, build/runtime logs, health checks, and service metrics through Railway MCP.
 - [ ] Resolve deployment failures and redeploy through Railway MCP.
-- [ ] Verify API health/readiness, public HTTPS MCP endpoint, and worker operation against staging resources.
-- [ ] Record project, environment, service names, deployment commands, URLs, and health checks without recording secret values.
+- [x] Verify API health/readiness, public HTTPS MCP endpoint, and worker operation against staging resources.
+- [x] Record project, environment, service names, deployment commands, URLs, and health checks without recording secret values.
 - [ ] Before each consequential action, identify the exact project, environment, service, and intended change. Never target production without explicit approval.
 - [ ] Do not create duplicate services if suitable staging services already exist.
 
@@ -206,7 +206,7 @@ separate from Contexo's customer-facing MCP server.
 
 -   [x] Review deployment requirements, process entry points, ports,
     health checks, and environment variables.
--   [ ] Audit FastAPI lifespan/startup handlers and every worker entry
+-   [x] Audit FastAPI lifespan/startup handlers and every worker entry
     point. Verify how API-hosted background loops are disabled or separated
     when independent services run, and test that deployment does not
     duplicate worker execution.
@@ -220,12 +220,12 @@ separate from Contexo's customer-facing MCP server.
 -   [x] Create separate private Railway service shells for dispatcher, scoped
     extraction processor, storage broker, and derivation worker. No legacy
     service was provisioned. Configuration and deployment are tracked separately.
--   [ ] Configure FastAPI to bind to the hosting provider's assigned
+-   [x] Configure FastAPI to bind to the hosting provider's assigned
     port and public interface.
--   [ ] Configure the proxy to preserve the MCP path, Host header,
+-   [x] Configure the proxy to preserve the MCP path, Host header,
     authorization headers, and streaming behavior.
--   [ ] Confirm Streamable HTTP works through the public proxy.
--   [ ] Configure health and readiness checks.
+-   [x] Confirm Streamable HTTP works through the public proxy.
+-   [x] Configure health and readiness checks.
 -   [ ] Configure logs without recording tokens, secrets, authorization
     headers, or sensitive retrieved content.
 -   [ ] Configure restart behavior and conservative worker concurrency.
@@ -233,31 +233,62 @@ separate from Contexo's customer-facing MCP server.
     belongs in Neon or object storage.
 -   [ ] Confirm worker runtime limits support the existing ingestion
     workloads.
--   [ ] Document service names, commands, ports, health checks, and
+-   [x] Document service names, commands, ports, health checks, and
     deployment URLs.
 
 ### Database and environment isolation
 
 -   [x] Select the existing disposable Neon branch derived from the intended
     development baseline. Do not create a new Neon branch.
--   [ ] Use the branch's restricted API database credential for FastAPI.
--   [ ] Use restricted dispatcher and processor credentials for their
+-   [x] Use the branch's restricted API database credential for FastAPI.
+-   [x] Use restricted dispatcher and processor credentials for their
     respective services.
 -   [ ] Never use Neon owner/admin credentials as application or worker
     credentials.
--   [ ] Keep RLS enabled.
+-   [x] Keep RLS enabled.
 -   [ ] Configure frontend and backend to use the same intended staging
     Neon Auth issuer/project.
 -   [ ] Resolve any mismatch between local auth configuration and the
     disposable branch.
--   [ ] Configure staging-only object-storage credentials.
--   [ ] Configure extraction and embedding provider credentials in the
+-   [x] Configure staging-only object-storage credentials.
+-   [x] Configure extraction and embedding provider credentials in the
     hosting secret manager.
 -   [ ] Ensure no staging service can connect to production.
 -   [ ] Keep staging tokens, signing keys, cookies, and credentials
     separate from production.
 
 ## 3. Public MCP endpoint verification
+
+- [x] Backfilled indexing for the explicitly approved existing staging account.
+  The account retains 119 Collection items and three Spaces containing 17
+  distinct items. Sixteen completed indexing, including legacy social
+  snapshots via migration 066 on disposable Neon. One image has no readable
+  OCR or alternate text. A temporary read-only MCP credential listed all
+  three Spaces and retrieved cited evidence from each, then was revoked.
+- [x] Verify retrieval from the existing account in ChatGPT after the user
+  completes Google sign-in and approves the account's MCP grant.
+  The tester's ChatGPT transcript showed three owned Spaces searched and
+  cited evidence from two Spaces, corroborating the existing-account flow.
+
+- [x] Deployed all-owned-Space OAuth consent from `f22a05d` on staging.
+  Migration 065 was applied on the existing disposable Neon branch, with
+  existing grants retaining their selected Spaces. Railway API deployment
+  `292379ac-7294-4208-8bc5-f96489da9b4d` reached SUCCESS and Vercel deployment
+  `dpl_7DGSrsLoqSD4GcLpj7ZFNB5ENvjd` reached READY on the staging domain.
+  The deployed consent bundle offers a single read-access approval. API
+  and MCP readiness returned 200, and unauthenticated grant access returned 401.
+- [x] A rollback-only test against disposable Neon used the restricted
+  staging API role and two synthetic owners. It verified that all-Space
+  grants include later-created Spaces, exclude the other owner's Spaces,
+  and stop resolving after revocation.
+- [x] Verify all-owned-Space access through the staging clients. The tester
+  reported Claude working with the all-Space grant. ChatGPT kept its
+  one-Space grant on reconnect, so staging web commit `3798013` added a
+  ChatGPT-only approval action on Connected MCP clients. After the tester
+  approved it, ChatGPT listed both owned Spaces. A read-only check on
+  disposable Neon confirmed active all-Space grants for both clients and
+  two visible owned Spaces for each. Earlier per-Space tests below apply
+  to the previous consent flow.
 
 - [x] Approved staging HTTPS ingress on Railway API only. Public URL:
   `https://api-staging-248f20d0.up.railway.app/knowledge/mcp`.
@@ -267,11 +298,15 @@ separate from Contexo's customer-facing MCP server.
   signed Neon session and temporary Contexo bearer verified MCP initialization,
   discovery of four tools, authorized Space listing and unexpected-origin
   rejection over the public proxy. The temporary token was revoked.
-- OAuth implementation in the local checkout adds migration 064 for durable
+- OAuth implementation on Git branch `codex/ingestion-phase-0-1`, commit
+  `6f75f7c`, adds migration 064 for durable
   owner/client-specific Space grants, an OAuth JWT verifier, protected-resource
   metadata, and frontend login, consent and grant-management pages. The
-  OAuth flag remains disabled in staging pending the actual Neon provider
-  token and deployed consent transaction verification. Local TypeScript
+  Railway API deployment `be797e1c-307d-4de8-a828-6fca865ca383` reached
+  `SUCCESS` with the new code. The disposable branch OAuth provider was
+  enabled, and `MCP_OAUTH_ENABLED=true` was deployed on staging API only
+  (deployment `062d0481-ec56-454d-b3d1-8ffdb4686461`, `SUCCESS`).
+  Local TypeScript
   compilation and the FastMCP discovery challenge passed.
 - [x] Applied migration 064 on the existing disposable branch only. The
   restricted-role, rollback-only test verified owner-scoped grant creation,
@@ -280,6 +315,52 @@ separate from Contexo's customer-facing MCP server.
   issuer/audience, missing or conflicting client identity, expiry, subject
   allowlist, and immediate denial when the grant resolver returns no Spaces.
   This does not yet verify the live Neon OAuth token contract.
+- Vercel connector project access still returns 404. The current staging
+  frontend returned 404 for the three new OAuth pages. The user must deploy
+  the above Git revision to the dedicated Vercel staging project and set
+  `NEXT_PUBLIC_API_BASE_URL=https://api-staging-248f20d0.up.railway.app/api/v1`.
+  The first Preview build failed because the Auth environment variables were
+  assigned only to the Vercel project's Production environment. Browser
+  consent remains pending. Production infrastructure remains untouched.
+- [x] Live Neon OAuth provider metadata confirmed exact branch issuer,
+  public JWKS, S256 PKCE, CIMD enabled, and dynamic registration disabled.
+  The four supported identity scopes are `openid`, `profile`, `email`, and
+  `offline_access`. A temporary public client and synthetic owner completed
+  a real authorization and signed consent request with PKCE. The issued JWT
+  included `sub`, matching `client_id` and `azp`, `exp`, `iss`, `sid`, `jti`,
+  `scope`, and an audience array containing both the exact staging MCP
+  resource and issuer's userinfo endpoint. A refresh token was issued.
+- [x] Public staging protected-resource metadata and 401 challenge advertise
+  the exact MCP resource and issuer. The real OAuth access token discovered
+  four tools and listed only the approved Space. An unapproved Space request
+  failed. Refresh via a separate cookie-free token request succeeded and
+  retained the subject, issuer, client identity and resource. Removing a Space
+  from the grant denied it immediately to both original and refreshed tokens,
+  and revoking the grant caused both tokens to receive HTTP 401. The provider
+  rejected an invalid refresh token. Browser consent and external client
+  verification remain open.
+- [x] After explicit approval, the staging API referenced the staging
+  derivation worker's OpenRouter key. A hosted OAuth test exercised all four
+  MCP tools, including exact, hybrid semantic and multi-source search,
+  evidence expansion, and source citations using two synthetic saved items.
+- [x] The dedicated Vercel staging domain now serves the MCP sign-in, consent
+  and grant-management pages. The sign-in and consent pages prevent framing.
+  ChatGPT discovered the correct issuer, authorization and token endpoints,
+  and selected CIMD. The browser reached Contexo's OAuth sign-in page, but
+  the test account's initial password submission was rejected.
+- [x] Reproduced the staging browser sign-in endpoint with a fresh request
+  using ChatGPT's published CIMD and a synthetic credential account. Authorization
+  redirected to Contexo sign-in, and the Next.js Auth proxy returned HTTP 200
+  with the consent redirect after a valid signed request. This verifies the
+  provider handoff through sign-in.
+- [x] The staging ChatGPT plugin completed OAuth consent after the callback
+  fix in `b4c7698`. In a real ChatGPT conversation, the plugin returned the
+  expected synthetic codeword from MCP Test Space, cited the sample source,
+  and included an evidence ID. The follow-up listed only MCP Test Space and
+  returned no content from Unapproved Test Space.
+- [x] The live issuer rejected an invalid PKCE verifier and a replayed
+  authorization code. The correct verifier completed the exchange.
+- [x] Full API regression against the disposable Neon branch passed 194 tests.
 
 ### Staging provisioning and local verification evidence
 
@@ -402,6 +483,88 @@ Railway project `a9edd29b-5b9f-48fa-aa2b-0053cfbd1718`, staging environment
 | `storage-broker` | `f68a450a-1a1f-4295-b904-2e72e211fc2f` |
 | `derivation-worker` | `ad0ab3ef-f069-475d-9598-c9fa0fa73c2a` |
 
+### Final staging recheck
+
+- The five Railway services reported `SUCCESS`, one replica each in AMS,
+  and no pending changes. Only the API had a public domain. Its start command
+  binds to Railway's assigned `PORT`; deploy readiness uses `/api/v1/ready`.
+  The four private service commands use the entry points in the topology
+  table above. Hosted worker reliability evidence remains in this section.
+- Public API/MCP health and readiness returned HTTP 200. The scheduler/import
+  probes returned 404. Public MCP requests with absent or malformed credentials
+  returned 401 with the exact protected-resource metadata URL. The proxy
+  rejected an unknown Host with 404 and MCP rejected an unexpected Origin
+  with 403. REST preflight allowed the staging web origin and denied an
+  unknown origin without an allow-origin header.
+- From outside Railway, MCP discovery resolved the exact disposable Neon
+  issuer `https://ep-frosty-river-bix72k6g.neonauth.c-5.ap-southeast-1.aws.neon.tech/neondb/auth`.
+  The issuer's discovery document published matching authorize, token and
+  JWKS URLs and S256 PKCE. MCP protected-resource metadata is at
+  `https://api-staging-248f20d0.up.railway.app/.well-known/oauth-protected-resource/knowledge/mcp`.
+- Full local API regression: **201 passed, 11 skipped**. A separate local JWT
+  check passed eight denial cases and valid-token acceptance, including
+  wrong issuer using the same signing key, wrong audience, expiry, future
+  not-before, wrong signing key, conflicting client identity, disallowed
+  subject and a missing active grant. This does not mint a token on any
+  other Neon branch.
+- A one-hour staging API sample covered 150 runtime and 27 build log lines.
+  It contained no JWT, Contexo bearer or OpenRouter key pattern matches.
+  Peak API memory in that window was approximately 205 MiB. The sample
+  does not establish log safety for private passages or every service.
+- The staging OpenAPI document returned HTTP 200 and listed no internal
+  worker or administration routes. The interactive docs returned 404.
+
+### Staging closeout
+
+- [x] Rehearse disabling and restoring MCP through the staging API feature
+  flag. Railway deployment `9abc630f-7c8f-42dc-9b6b-8201d6bc7341` reported
+  success with MCP disabled. Public API readiness stayed at HTTP 200 and
+  MCP readiness returned 404. Restoring the flag brought both readiness
+  endpoints back to HTTP 200 on deployment
+  `a93e22cb-e691-4802-9029-dd6cbfca9a46`. Post-restore discovery returned
+  HTTP 200, and unauthenticated MCP `tools/list` returned HTTP 401 with
+  the protected-resource challenge. No database rollback was required.
+- [x] Record the staging database recovery window and a connection baseline.
+  Neon reported a six-hour history retention setting and 22 client connections
+  against a server maximum of 901 at the moment sampled. Before a risky change,
+  record the pre-change timestamp, schema versions and last healthy deploys.
+  For database recovery, first validate an isolated point-in-time restore
+  against its own credentials. Confirm owner isolation and migration state
+  before considering any cutover. Object recovery must be verified using the
+  storage provider's own restore or backup process.
+- [x] Review staging alert configuration and sample the runtime logs.
+  Railway returned no staging monitors and no project webhooks. The sampled
+  150 staging API runtime rows contained no JWT, Contexo bearer, OpenRouter
+  key or credential-bearing PostgreSQL URI patterns. The worker queries
+  returned no runtime rows in that interval, so this sample cannot close
+  worker-log or private-content logging checks.
+- [x] Verify API/MCP readiness and dispatcher, extraction processor and
+  derivation worker failure logs without sending external notifications.
+  Isolated failure injection produced three HTTP 503s and three safe
+  warnings per readiness endpoint, and three safe warnings per worker
+  path. Extraction recorded the expected storage-integrity failure and
+  derivation recorded failed attempts. The injected secret marker did
+  not appear in these logs. The 24-hour Railway warning sample found 33
+  API warnings and zero worker warnings, with no credential-pattern
+  matches. These results verify local failure signals and a bounded
+  staging sample, not an end-to-end platform alert.
+- [ ] Verify Railway alert rule evaluation and delivery once a destination is
+  approved. Delivery is deferred at the user's direction. No destination,
+  webhook, or delivery rule was created. Broker request rejection is
+  represented by an HTTP error and downstream worker warning; a dedicated
+  broker warning and a live repeated-failure threshold were not verified.
+- [x] Exercise live staging OAuth refresh after grant revocation, browser
+  logout and reauthorization, and explicit browser-session revocation.
+  The existing public PKCE test client used two synthetic email/password
+  test identities on disposable Neon. The tests used genuine staging
+  provider tokens and the local Contexo verifier with the restricted
+  staging API role. Only the test process allowlisted its own fixture.
+  Both fixture grants were revoked afterward. No real account sessions
+  or hosted allowlists were changed.
+- [x] Verify exact issuer enforcement with a wrong-issuer token signed with
+  the same test key. The user accepted this signed-token test for promotion.
+  No separate live issuer was used.
+
 ### Configuration
 
 Review the repository's actual environment variable names. The following
@@ -426,8 +589,8 @@ DATABASE_API_URL=<restricted-disposable-branch-connection>
 -   [ ] Confirm the proxy does not buffer, rewrite, or break streaming
     requests.
 -   [x] Confirm authorization headers reach FastMCP unchanged.
--   [ ] Handle unexpected Host headers and origins safely.
--   [ ] Configure CORS and origin checks for actual clients and the web
+-   [x] Handle unexpected Host headers and origins safely.
+-   [x] Configure CORS and origin checks for actual clients and the web
     app; avoid unnecessary permissive wildcards.
 
 ### Public endpoint checks
@@ -438,11 +601,11 @@ DATABASE_API_URL=<restricted-disposable-branch-connection>
 -   [x] MCP initialization succeeds using an MCP-compatible client.
 -   [x] Unauthenticated protected MCP requests are rejected.
 -   [x] Authenticated MCP requests can list authorized Spaces.
--   [ ] All four MCP tools are discoverable and executable.
+-   [x] All four MCP tools are discoverable and executable.
 -   [ ] Proxy and hosting logs contain no leaked credentials or private
     retrieved content.
 -   [ ] API restarts do not corrupt unrelated database state.
--   [ ] No database administration or internal worker endpoints are
+-   [x] No database administration or internal worker endpoints are
     publicly exposed.
 
 ## 4. OAuth authorization architecture
@@ -473,90 +636,111 @@ permission to read knowledge.
 -   [x] Read current official Neon Auth OAuth Provider documentation.
 -   [x] Confirm plugin support for the current Neon Auth configuration
     and plan.
--   [ ] Enable/configure the plugin on staging only.
--   [ ] Evaluate Client ID Metadata Documents (CIMD) support for ChatGPT
+-   [x] Enable/configure the plugin on staging only.
+-   [x] Evaluate Client ID Metadata Documents (CIMD) support for ChatGPT
     and Claude.
--   [ ] Keep dynamic client registration disabled initially unless a
+-   [x] Keep dynamic client registration disabled initially unless a
     tested client requires it.
 -   [x] Confirm the exact Neon Auth URL for the selected staging branch.
--   [ ] Confirm the provider's supported scopes for the exact Managed
+-   [x] Confirm the provider's supported scopes for the exact Managed
     Better Auth configuration and document how Contexo applies its own
     `knowledge:read` permission and client-specific grants.
--   [ ] Confirm authorization-server metadata and JWKS URLs.
--   [ ] Confirm the actual access-token format and claims.
--   [ ] Configure the MCP protected resource identifier/audience to
+-   [x] Confirm authorization-server metadata and JWKS URLs.
+-   [x] Confirm the actual access-token format and claims.
+-   [x] Configure the MCP protected resource identifier/audience to
     match the exact public MCP resource.
 -   [x] Implement FastMCP OAuth integration using APIs supported by the
     pinned FastMCP version.
--   [ ] Reuse existing identity mapping to `app_users`.
--   [ ] Never accept model/client-supplied owner IDs or authorization
+-   [x] Reuse existing identity mapping to `app_users`.
+-   [x] Never accept model/client-supplied owner IDs or authorization
     claims as proof of identity.
--   [ ] Preserve existing bearer-token compatibility only where
+-   [x] Preserve existing bearer-token compatibility only where
     intentionally required.
--   [ ] Do not weaken Space authorization or RLS.
+-   [x] Do not weaken Space authorization or RLS.
 
 ### Token validation
 
 Validate the actual token contract issued by the configured
 authorization server.
 
--   [ ] Validate signature using the issuer's published JWKS.
--   [ ] Validate exact issuer.
--   [ ] Pin the issuer to the verified staging branch's Auth URL; do not
+-   [x] Validate signature using the issuer's published JWKS.
+-   [x] Validate exact issuer.
+-   [x] Pin the issuer to the verified staging branch's Auth URL; do not
     rely on signing-key separation between Neon branches.
--   [ ] Validate expected MCP resource audience.
--   [ ] Validate expiration and not-before claims where present.
--   [ ] Validate required subject and client identity claims.
--   [ ] Map verified subject to the correct `app_users` identity.
--   [ ] Reject tokens from other Neon projects/branches.
--   [ ] Reject incorrect audience/resource.
--   [ ] Reject expired, malformed, revoked, or invalid tokens.
--   [ ] Do not assume a signing algorithm or claim exists until
+-   [x] Validate expected MCP resource audience.
+-   [x] Validate expiration and not-before claims where present.
+-   [x] Validate required subject and client identity claims.
+-   [x] Map verified subject to the correct `app_users` identity.
+-   [x] Reject a wrong issuer even when signed with the same key. Verified
+    locally with synthetic claims and staging issuer pinning.
+-   [x] Reject incorrect audience/resource.
+-   [x] Reject expired, malformed, or invalid tokens and deny access when
+    the Contexo grant is revoked.
+-   [x] Do not assume a signing algorithm or claim exists until
     verified.
 -   [ ] Cache signing keys safely and handle key rotation.
--   [ ] Ensure OAuth tokens cannot bypass Contexo Space grants.
+-   [x] Ensure OAuth tokens cannot bypass Contexo Space grants.
 
 ## 5. OAuth discovery and protected-resource metadata
 
 External MCP clients must discover the authorization server from the
 protected MCP resource.
 
--   [ ] Implement OAuth protected-resource metadata at the correct path
+-   [x] Implement OAuth protected-resource metadata at the correct path
     for the mounted MCP resource.
--   [ ] Verify the exact metadata path required by the MCP authorization
+-   [x] Verify the exact metadata path required by the MCP authorization
     specification and pinned FastMCP version.
--   [ ] Ensure the MCP authentication challenge advertises the correct
+-   [x] Ensure the MCP authentication challenge advertises the correct
     metadata URL.
--   [ ] Publish the correct resource identifier and authorization-server
+-   [x] Publish the correct resource identifier and authorization-server
     URL.
--   [ ] Ensure the authorization server's discovery document is publicly
+-   [x] Ensure the authorization server's discovery document is publicly
     accessible.
--   [ ] Ensure JWKS is publicly accessible where required.
--   [ ] Verify metadata uses exact public staging URLs.
--   [ ] Test discovery through the deployed proxy, not only in-process.
--   [ ] Verify the unauthenticated MCP response contains the appropriate
+-   [x] Ensure JWKS is publicly accessible where required.
+-   [x] Verify metadata uses exact public staging URLs.
+-   [x] Test discovery through the deployed proxy, not only in-process.
+-   [x] Verify the unauthenticated MCP response contains the appropriate
     OAuth challenge.
--   [ ] Resolve 404s, incorrect path prefixes, internal-host redirects,
+-   [x] Resolve 404s, incorrect path prefixes, internal-host redirects,
     or issuer/resource mismatches.
 
 ## 6. Sign-in, consent, and Space authorization grants
 
 ### Sign-in and consent
 
+-   [x] Implement and locally verify Contexo-side disconnect. The Connected
+    MCP clients page revokes the selected client's Space grant, then clears
+    the signed-in owner's saved Neon consent for that client and MCP resource.
+    Failed consent cleanup is retryable. Five local checks covered both
+    clients, resource isolation, deletion failure and idempotent cleanup.
+-   [x] Deploy the disconnect change to `contexo-staging`. The tester deployed
+    `d0b8f51`. The public `/auth/mcp-grants` route returned HTTP 200 and its
+    deployed bundle contained the new disconnect and consent cleanup controls.
+-   [x] Verify that both ChatGPT and Claude show fresh consent after each is
+    disconnected in Contexo and reconnected from the client. The staging tester
+    confirmed that both clients displayed **Allow read access**. In the later
+    revoke-and-reconnect retest, a read-only check on disposable Neon
+    corroborated fresh OAuth consent and active Contexo grants for both clients.
+-   [ ] Require fresh consent after a disconnect initiated only in ChatGPT or
+    Claude. Managed Neon Auth exposes no always-prompt setting. The current
+    integration receives no external disconnect notification, and a new
+    client authorization can reuse previously stored Neon consent.
+
 Reuse the existing Contexo sign-in experience. Do not create a second
 user account system.
 
 -   [ ] Preserve and validate the OAuth authorization transaction
     through sign-in.
--   [ ] Return the user to the pending authorization after successful
+-   [x] Return the user to the pending authorization after successful
     sign-in.
--   [ ] Build a consent screen identifying the requesting
+-   [x] Build a consent screen identifying the requesting
     application/client.
--   [ ] Display requested permissions clearly.
--   [ ] Display the user's available Spaces.
--   [ ] Allow selection of the Spaces the client may access.
--   [ ] Provide explicit Allow and Deny actions.
--   [ ] Do not grant all Spaces by default.
+-   [x] Display requested permissions clearly.
+-   The current approved flow replaces the per-Space selector with one explicit
+    read approval for all current and future owned Spaces. Earlier limited
+    grants keep their stored scope until the user changes them.
+-   [x] Provide explicit Allow and Deny actions.
+-   [x] Require explicit approval before granting all owned Spaces.
 -   [ ] Validate the authorization request and authenticated user before
     saving consent.
 -   [ ] Prevent forged, replayed, or cross-user authorization
@@ -575,38 +759,48 @@ timestamp or equivalent state.
 
 Tasks:
 
--   [ ] Audit existing MCP token and authorization tables.
+-   [x] Audit existing MCP token and authorization tables.
 -   [x] Propose the minimal schema change for durable OAuth-to-Space
     grants.
 -   [x] Ensure grants are owner-scoped and protected by RLS or
     equivalent trusted server-side controls.
--   [ ] Prevent clients from modifying their own approved Space list
+-   [x] Prevent clients from modifying their own approved Space list
     through tool arguments.
--   [ ] Prevent one client's grant from authorizing another client.
--   [ ] Do not silently add new Spaces to an existing grant.
--   [ ] Ensure removing a Space from a grant immediately blocks access.
+-   [x] Prevent one client's grant from authorizing another client.
+-   [x] Keep existing limited grants fixed. Explicit all-owned-Space grants
+    include later-created owned Spaces under the disclosed consent.
+-   [x] Ensure removing a Space from a grant immediately blocks access.
 -   [ ] Ensure removing user ownership/membership also blocks access.
--   [ ] Check grant revocation on every MCP request, not only at token
+-   [x] Check grant revocation on every MCP request, not only at token
     issuance.
--   [ ] Test grant persistence across token refresh.
+-   [x] Test grant persistence across token refresh.
 
 ## 7. OAuth refresh and revocation
 
--   [ ] Verify how Neon Auth issues and refreshes tokens.
--   [ ] Use the authorization server's supported refresh flow.
--   [ ] Do not implement a second refresh-token issuer unnecessarily.
--   [ ] Ensure refreshed tokens retain identity and client association.
--   [ ] Ensure refresh does not silently expand Space permissions.
--   [ ] Enforce Contexo grant revocation on authenticated requests.
--   [ ] Ensure revocation blocks requests immediately, including
+-   [x] Verify how Neon Auth issues and refreshes tokens.
+-   [x] Use the authorization server's supported refresh flow.
+-   [x] Reuse Neon Auth as the only OAuth refresh-token issuer.
+-   [x] Ensure refreshed tokens retain identity and client association.
+-   [x] Ensure refresh does not silently expand Space permissions.
+-   [x] Enforce Contexo grant revocation on authenticated requests.
+-   [x] Ensure revocation blocks requests immediately, including
     requests with unexpired access tokens.
--   [ ] Test revoked client grants.
--   [ ] Test revoked user sessions where supported.
--   [ ] Test expired access tokens.
--   [ ] Test invalid refresh tokens.
--   [ ] Test replayed/invalid authorization codes.
--   [ ] Test PKCE validation using the supported flow.
--   [ ] Test logout and reauthorization behavior.
+-   [x] Test revoked client grants.
+-   [x] Test explicit browser-session revocation. Revoking other sessions
+    invalidated the target browser session and kept the caller's browser
+    session available. Its separate OAuth refresh still returned HTTP
+    200, and the resulting MCP token was accepted while its Contexo grant
+    remained active. Disconnecting the client in Contexo revokes MCP access.
+-   [x] Test expired access tokens with a synthetic signed JWT locally.
+-   [x] Test invalid refresh tokens.
+-   [x] Test replayed/invalid authorization codes.
+-   [x] Test PKCE validation using the supported flow.
+-   [x] Test logout and reauthorization behavior. Logout ended the browser
+    session, while a separate OAuth refresh and an unexpired MCP token
+    remained usable when the Contexo grant was active. Signing back in
+    and approving fresh consent issued a working token. The user confirmed
+    that browser logout should leave ChatGPT and Claude connected. Use
+    **Disconnect client** in Contexo to end MCP access.
 
 ## 8. External MCP client setup
 
@@ -616,44 +810,155 @@ the current client UI and documentation.
 
 ### ChatGPT
 
--   [ ] Confirm the account/workspace supports remote MCP
+-   [x] Confirm the account/workspace supports remote MCP
     apps/connectors with the required capabilities.
--   [ ] Enable developer/connector features if required by the current
-    product.
--   [ ] Add the public staging MCP endpoint.
--   [ ] Select OAuth if offered.
--   [ ] Use the exact redirect URI supplied by ChatGPT if registration
-    requires it.
--   [ ] Complete Contexo sign-in.
--   [ ] Approve a limited set of test Spaces.
--   [ ] Confirm all four tools are discoverable and callable.
--   [ ] Test exact lookup, semantic query, multi-source question,
-    context expansion, source details, and no-evidence behavior.
--   [ ] Confirm unapproved Spaces cannot be accessed.
+-   [x] Confirm the custom connector feature is available in the test workspace.
+-   [x] Add the public staging MCP endpoint.
+-   [x] Select OAuth with ChatGPT's published client metadata.
+-   [x] Verify the exact ChatGPT callback against the published client metadata
+    and complete authorization using that callback.
+-   [x] Complete Contexo sign-in.
+-   [x] Approve a limited set of test Spaces.
+-   [x] Confirm all four tools are callable in ChatGPT staging, based on the
+    tester-provided conversation transcript. `list_spaces` returned only
+    MCP Test Space. `search_space_knowledge` returned the expected codeword,
+    sample citation, and evidence and item IDs. `get_evidence_context` reused
+    the search evidence ID in parent mode and reported `truncated: false`.
+    `get_source_details` reused the search item ID and reported the sample
+    title, `legacy_unverified` provenance, and missing author and date fields.
+-   [x] Test exact lookup and verify the returned source citation.
+-   [x] Test context expansion and source details using the IDs from search.
+-   [x] Test multi-source retrieval across Spaces with mixed file types.
+    All four Harbor fixtures (PDF, TXT, PPTX, and PNG with OCR) completed
+    scoped extraction and indexing on staging. A direct MCP test returned
+    all four expected facts with distinct source citations across Harbor
+    Planning - Staging and Harbor Operations - Staging. The tester reported
+    that ChatGPT returned the same four answers and cited each file in its
+    respective Space.
+-   [x] Verify semantic-only search in a real ChatGPT conversation. The
+    tester reported that the paraphrased headcount question returned 18
+    participants, cited Harbor Capacity, and reported `semantic_fallback`,
+    matching the direct staging MCP result.
+-   [x] Verify no-evidence behavior in a real ChatGPT conversation. The
+    tester reported that the future-dated Harbor catering budget query
+    returned `no_evidence` with zero passages across both Harbor Spaces,
+    matching the direct staging MCP result.
+-   [x] Confirm the unapproved Space is absent from the ChatGPT connector's
+    available Space list and the attempted lookup returns no content from it.
 -   [ ] Record tool calls, arguments, outputs, citations, and failures
     without recording secrets.
 
 ### Claude
 
--   [ ] Add Contexo as a remote MCP connector using the public staging
+The Claude staging consent screen returned “The client's redirect URL is
+unavailable.” Both published Claude client IDs list the same exact callback
+(`https://claude.ai/api/mcp/auth_callback`), and live staging authorization
+requests for both reached Contexo sign-in. Commit `f72b54b` adds both exact
+pairs to the consent fallback. Thirteen local callback cases, lint, and type
+checking passed. The tester reported deploying `f72b54b` to Vercel staging
+and connecting Claude through OAuth. Claude returned the expected synthetic
+codeword from MCP Test Space with a source citation. In that run, the tester
+reported that a lookup in Unapproved Test Space returned no content. A later
+transcript showed Claude listing only Unapproved Test Space and retrieving
+its synthetic sample through all four tools. The tester believes that Space
+was selected for the later grant. The saved grant was not independently
+inspected. After the grant changed again, the tester shared a fresh Claude
+result listing only MCP Test Space. The tester then shared a direct search
+against the previously visible Unapproved Test Space ID. The tool returned
+“One or more Spaces are unavailable” and returned no results.
+
+-   [x] Add Contexo as a remote MCP connector using the public staging
     endpoint.
--   [ ] Select OAuth if offered.
--   [ ] Use the exact redirect URI supplied by Claude if registration
-    requires it.
--   [ ] Complete Contexo sign-in.
--   [ ] Approve a limited set of test Spaces.
--   [ ] Confirm all four tools are discoverable and callable.
--   [ ] Test exact lookup, semantic query, multi-source question,
-    context expansion, source details, and no-evidence behavior.
--   [ ] Confirm unapproved Spaces cannot be accessed.
+-   [x] Connect using OAuth.
+-   [x] Verify Claude's published callback and complete authorization after
+    deploying the exact callback fix.
+-   [x] Complete Contexo sign-in.
+-   [x] Approve a limited set of test Spaces.
+-   [x] Confirm all four tools are callable in Claude staging, based on the
+    tester-provided transcript. The search returned a cited passage with
+    evidence and item IDs. Parent context reused the evidence ID and reported
+    no truncation. Source details reused the item ID and returned provenance
+    and missing metadata.
+-   [x] Test exact lookup and verify the returned source citation.
+-   [x] Test context expansion and source details using the IDs from search.
+-   [x] Verify Claude's all-Space OAuth connection and tool availability for
+    the approved existing staging account. The disposable Neon branch
+    showed an active Claude grant covering all three owned Spaces and a
+    fresh, unrevoked refresh token. Public MCP readiness and metadata
+    returned HTTP 200. After Claude initially reported no available tools,
+    the tester confirmed that the connector was working again.
+-   [x] Test multi-source retrieval across all three owned Spaces in Claude.
+    The tester reported that Claude retrieved content from each of the three
+    Spaces in the approved existing staging account and supplied citations.
+-   [x] Test semantic-only retrieval in a real Claude conversation. The
+    tester confirmed both Claude and ChatGPT returned `semantic_fallback`
+    with exclusively semantic match signals and cited relevant evidence
+    when searching the three existing Spaces with a paraphrased query.
+    The initial six passages included weak matches, which prompted reranking.
+-   [x] Test no-evidence behavior after improving lexical relevance filtering.
+    The original existing-account Mars colony budget search in 2045 returned
+    six irrelevant lexical passages. On the updated staging API, the tester
+    reported `no_evidence` with an empty evidence array across all three
+    Spaces. Independent read-only staging verification reproduced the result.
+-   [x] Implement and stage-verify Cohere Rerank 5 Pro via OpenRouter.
+    Only the staging API enables it. Candidate passages are bounded and
+    already owner/Space-authorized before provider submission. The live
+    reranker returned two passages for the paraphrased awareness query across
+    two Spaces, with scores 0.56493473 and 0.35194096. The Mars budget query
+    returned zero passages, and the local-customer query returned one source
+    with score 0.74547786. Exact codeword search retained both synthetic
+    Spaces. Railway deployment `d72672c3-d764-4f40-bf6e-16850f0cd871` reached
+    SUCCESS and public MCP readiness returned 200. Final local API regression
+    suite: 200 passed, 11 skipped.
+-   [x] Repeat semantic retrieval through real ChatGPT and Claude after
+    the Cohere reranker deployment. ChatGPT returned `semantic_fallback`,
+    two relevant cited sources across two of three searched Spaces, and
+    Cohere Rerank 5 Pro status `completed`. Claude returned one relevant cited
+    source across three searched Spaces, with `semantic_fallback`, completed
+    reranking and a score of approximately 0.585. Both responses acknowledged
+    missing author metadata and unverified provenance. The current clients
+    still reported the optional `search_mode` argument unavailable, although
+    the server-generated tool schema exposes both `hybrid` and `semantic`.
+-   [x] Repeat the unsupported Mars budget query in both real clients after
+    the Cohere reranker deployment. The staging tester confirmed that ChatGPT
+    and Claude each returned `no_evidence` with zero passages.
+-   [x] Verify natural conversational retrieval in Claude without naming a
+    tool or selecting a Space. The tester's screenshots show a general
+    business-growth question retrieving two relevant sources, and a second
+    question about organic marketing, relationships and growth combining four
+    saved items from the authorized Spaces. The answers distinguished saved
+    evidence from additional synthesis and noted the juice shop outcome was
+    still pending.
+-   [x] Verify natural conversational retrieval in ChatGPT without requiring
+    the user to choose a Space. The tester's screenshots show ChatGPT listing
+    three Spaces and requesting a choice instead of searching authorized
+    content. Updated MCP instructions, search scope parameter descriptions,
+    and the `list_spaces` response explicitly direct the client to search all
+    currently authorized Spaces when no Space was named. The local MCP and
+    retrieval tests passed (28 passed), including query-only invocation and
+    explicit narrowing. Railway staging deployment
+    `a22478f8-a7aa-413a-811f-e64d20e04cad` reached SUCCESS and MCP readiness
+    returned 200. In the follow-up tester transcript, ChatGPT answered the
+    same general business-growth question directly, searched all three
+    authorized Spaces, and returned three cited passages from two Spaces.
+    The response reported `semantic_fallback` and Cohere Rerank 5 Pro.
+    No Space-selection prompt appeared.
+-   [x] Verify natural conversational follow-up context and unsupported
+    questions in both external clients. The staging tester confirmed these
+    conversation checks were complete. Per-client post-reranker raw
+    no-evidence status and passage counts are tracked separately above.
+-   [x] Confirm Claude's current Space list includes only MCP Test Space.
+-   [x] Confirm a direct lookup by the previously visible Unapproved Test
+    Space ID returns an access error and no results under the current Claude
+    grant.
 -   [ ] Record tool calls, arguments, outputs, citations, and failures
     without recording secrets.
 
 ### Client registration strategy
 
--   [ ] Prefer CIMD only after verifying support in the current client
+-   [x] Prefer CIMD only after verifying support in the current client
     and authorization-server implementations.
--   [ ] Keep dynamic client registration disabled initially unless
+-   [x] Keep dynamic client registration disabled initially unless
     required.
 -   [ ] If a client requires pre-registered OAuth credentials, register
     only verified official client details and callback URIs.
@@ -661,31 +966,41 @@ the current client UI and documentation.
     manager.
 -   [ ] Never place confidential client secrets in frontend
     configuration.
--   [ ] Document the supported registration method separately for
-    ChatGPT and Claude.
+-   [x] Document the supported registration method separately for
+    ChatGPT and Claude. Configure each as a remote OAuth MCP connector with
+    the staging MCP URL. ChatGPT uses its published CIMD at
+    `https://chatgpt.com/oauth/client.json`; Claude uses its published CIMD at
+    `https://claude.ai/oauth/mcp-oauth-client-metadata` or its supported
+    confidential variant. The verified callback pairs are recorded in §8
+    and in the consent page. No manually supplied bearer token is required.
 
 ## 9. Security and isolation acceptance tests
 
 Run against staging with restricted credentials and synthetic test
 users/Spaces.
 
--   [ ] Unauthenticated MCP access is rejected.
--   [ ] Invalid token is rejected.
--   [ ] Expired token is rejected.
--   [ ] Wrong issuer is rejected.
--   [ ] Wrong audience/resource is rejected.
--   [ ] Token from another Neon branch/project is rejected.
--   [ ] User A can access only Spaces approved for the relevant client.
--   [ ] User A cannot access User B's Spaces.
--   [ ] Client cannot add arbitrary Space IDs to its grant.
--   [ ] Client cannot access a Space removed from its grant.
--   [ ] Revoking a grant blocks access immediately.
+-   [x] Unauthenticated MCP access is rejected.
+-   [x] Invalid token is rejected. Public staging returned 401.
+-   [x] Expired token is rejected in the local signed-token test.
+-   [x] Wrong issuer is rejected in the local signed-token test.
+-   [x] Wrong audience/resource is rejected in the local signed-token test.
+-   [x] Reject the wrong issuer with a valid signature from the same test
+    key. This signed-token check is the agreed cross-issuer acceptance test.
+-   [x] User A can access only Spaces approved for the relevant client.
+-   [x] User A cannot access User B's Spaces.
+-   [x] Client cannot add arbitrary Space IDs to its grant.
+-   [x] Client cannot access a Space removed from its grant.
+-   [x] Revoking a grant blocks access immediately.
 -   [ ] Removing user Space membership blocks access.
--   [ ] Search, evidence expansion, and source details enforce identical
+-   [x] Search, evidence expansion, and source details enforce identical
     authorization.
--   [ ] Refresh does not restore revoked access.
--   [ ] Existing application authentication still works.
--   [ ] Existing RLS and restricted worker tests still pass.
+-   [x] An access token obtained by refresh loses access immediately when
+    the Contexo grant is revoked. The hosted test denied both tokens.
+-   [x] Attempt a new provider refresh after Contexo grant revocation.
+    Neon issued a fresh token with HTTP 200. The Contexo verifier denied
+    that fresh token and the original token against the revoked staging grant.
+-   [x] Existing application authentication still works.
+-   [x] Existing RLS and restricted worker tests still pass.
 -   [ ] No secrets, tokens, authorization codes, refresh tokens, or
     private content appear in logs.
 
@@ -693,78 +1008,110 @@ users/Spaces.
 
 -   [ ] Confirm Railway service sizing and current plan limits for API
     and workers.
--   [ ] Confirm worker processes remain running as required.
--   [ ] Verify API and independent worker startup configuration prevents
+-   [x] Confirm worker processes remain running as required.
+-   [x] Verify API and independent worker startup configuration prevents
     duplicate processing across dispatcher, extraction, storage broker,
     derivation, and legacy services.
--   [ ] Confirm deployments restart safely.
+-   [x] Verify hosted recovery after terminating a leased processor attempt
+    and confirm the dispatcher reassigns the work without duplicate results.
 -   [ ] Avoid duplicating provider credentials and database connections
     unnecessarily.
 -   [ ] Set reasonable resource limits and worker concurrency.
 -   [ ] Monitor API/MCP latency, error rates, restarts, and memory.
 -   [ ] Monitor Neon connection usage and database traffic.
 -   [ ] Monitor object storage and extraction/embedding provider usage.
--   [ ] Configure alerts for repeated worker failures and API
-    unavailability.
--   [ ] Document backup and recovery expectations before production.
+-   [ ] Configure and verify platform alerts for repeated worker failures and
+    API unavailability. The underlying failure logs passed local checks.
+    External delivery is deferred at the user's direction.
+-   [x] Document backup and recovery expectations before production.
+    The staging retention and restoration boundaries are recorded in §3.
 -   [ ] Document secret rotation and compromised-credential revocation.
 
 ## 11. Final end-to-end acceptance test
 
 A successful test follows this user journey:
 
-- [ ] Open ChatGPT or Claude.
-- [ ] Add Contexo using its public HTTPS MCP endpoint.
-- [ ] Complete OAuth sign-in using an existing Contexo account.
-- [ ] Select only the intended test Spaces on the Contexo consent screen.
-- [ ] Complete the connection.
-- [ ] Ask a question whose answer exists in a saved source.
-- [ ] Confirm the model calls `search_space_knowledge`.
-- [ ] Confirm returned evidence includes the correct source reference.
-- [ ] Ask a follow-up requiring more context.
-- [ ] Confirm the model calls `get_evidence_context` with the returned
-    evidence reference.
-- [ ] Ask for source metadata and confirm `get_source_details` works.
-- [ ] Ask about an unapproved Space and confirm access is denied.
-- [ ] Revoke the client's Contexo grant.
-- [ ] Retry and confirm access is denied immediately.
-- [ ] Repeat the successful flow with the other MCP client.
+- [x] Open ChatGPT or Claude. Verified with both staging clients.
+- [x] Add Contexo using its public HTTPS MCP endpoint.
+- [x] Complete OAuth sign-in using an existing Contexo account.
+- [x] Select only the intended test Spaces on the Contexo consent screen.
+- [x] Complete the connection.
+- [x] Ask a question whose answer exists in a saved source.
+- [x] Confirm the model calls `search_space_knowledge`. Verified from the
+  tester-provided ChatGPT conversation transcript.
+- [x] Confirm returned evidence includes the correct source reference.
+- [x] Ask a follow-up requiring more context in ChatGPT.
+- [x] Confirm ChatGPT calls `get_evidence_context` with the returned evidence
+  reference.
+- [x] Ask for source metadata and confirm `get_source_details` works in ChatGPT.
+- [x] Ask about an unapproved Space and confirm the connector only lists the
+  approved Space and returns no content from the unapproved Space.
+- [x] Revoke the Contexo grant for each staging client using **Disconnect client**.
+- [x] Retry and confirm access is denied immediately. The staging tester
+  confirmed that retrieval was blocked in ChatGPT and Claude after disconnect
+  and worked again after reconnection. A read-only check confirmed active grants
+  and newly created Neon OAuth consent records for both clients.
+- [x] Repeat the OAuth connection, cited lookup, and unapproved Space checks
+  with the other MCP client.
 
 ## 12. Production promotion checklist
 
 Do not promote solely because local or disposable-branch tests pass.
 
--   [ ] Public staging hosting works over trusted HTTPS.
--   [ ] OAuth discovery works from outside the hosting network.
--   [ ] ChatGPT OAuth connection passes.
--   [ ] Claude OAuth connection passes.
--   [ ] All four tools pass with both clients.
--   [ ] Space consent and grant enforcement pass.
+-   [x] Public staging hosting works over trusted HTTPS.
+-   [x] OAuth discovery works from outside the hosting network.
+-   [x] ChatGPT OAuth connection passes in staging.
+-   [x] Claude OAuth connection passes in staging.
+-   [x] All four tools are callable in both staging clients, based on the
+    tester-provided conversations. Additional retrieval scenarios remain open.
+-   [x] Space consent and grant enforcement pass for the tested staging flows.
 -   [ ] Token expiry, refresh, and revocation pass.
--   [ ] Cross-owner and wrong-Space tests pass.
--   [ ] Existing API regression suite passes.
--   [ ] Existing worker security and reliability tests pass.
+-   [x] Cross-owner and wrong-Space tests pass.
+-   [x] Existing API regression suite passes. Latest local run: 201 passed,
+    11 skipped. Earlier restricted disposable-branch runs are recorded in §3.
+-   [x] Existing worker security and reliability tests pass on staging.
 -   [ ] Staging logs and monitoring show no credential leakage.
--   [ ] Migration and rollback plan reviewed.
+-   [x] Review the migration and rollback plan and rehearse the staging MCP
+    feature-flag rollback. Database restore rehearsal is a separate operation.
 -   [ ] Production secrets and database credentials provisioned
     separately.
 -   [ ] Production deployment explicitly approved.
 -   [ ] Production smoke test completed after deployment.
 
+### Promotion and rollback preparation
+
+Finish the open OAuth and operations checks before requesting production
+approval. Publish the exact tested API and web revisions from source, verify
+production-specific issuer/resource settings and credentials separately, and
+record the previously healthy deployment for each service before promotion.
+Migrations 064 and 065 add the grant table and all-Space scope. Rolling back the
+application can leave those schema changes in place. Reinstating the old
+nonempty array constraint while all-Space grants exist would fail.
+
+If MCP must be taken offline, disable the MCP mount with `MCP_ENABLED=false`
+on the affected API environment and verify that MCP is unavailable while
+the ordinary API stays healthy. Restore the recorded compatible API and web
+deployments if necessary. Keep existing grant records for investigation and
+recovery. The staging MCP disable-and-restore rehearsal passed as recorded
+in §3. Schema restore and deployment-version rollback have separate recovery
+procedures and were not exercised by this feature-flag rehearsal.
+
 ## 13. Required deliverables
 
 At completion, update this TODO and provide:
 
-- [ ] Hosting topology and actual staging URLs.
-- [ ] Railway service inventory, commands, ports, and health checks.
+- [x] Hosting topology and actual staging URLs.
+- [x] Railway service inventory, commands, ports, and health checks.
 - [ ] Vercel project and environment configuration summary.
-- [ ] Neon Auth OAuth configuration and issuer/discovery details.
-- [ ] MCP protected-resource metadata URL.
-- [ ] OAuth consent and Space-grant implementation summary.
-- [ ] Supported ChatGPT and Claude connection instructions.
+- [x] Neon Auth OAuth configuration and issuer/discovery details.
+- [x] MCP protected-resource metadata URL.
+- [x] OAuth consent and Space-grant implementation summary.
+- [x] Supported ChatGPT and Claude connection instructions.
 - [ ] Test report for security, OAuth lifecycle, and MCP tool scenarios.
-- [ ] Known limitations and unresolved failures.
-- [ ] Production promotion and rollback plan.
+- [x] Record known limitations and unresolved staging verification in §3,
+  §6–9, and the production promotion checklist.
+- [x] Document the production promotion and rollback steps. Staging rehearsal
+  and approval remain open in the promotion checklist.
 
 ## 14. Codex execution instructions
 
@@ -786,7 +1133,8 @@ At completion, update this TODO and provide:
 - [ ] Implement and test public hosting before OAuth client integration.
 - [ ] Implement OAuth discovery, sign-in, consent, token verification,
     grant enforcement, refresh, and revocation incrementally.
-- [ ] Test with real ChatGPT and Claude external connections.
+- [x] Test real ChatGPT and Claude external connections with a cited lookup
+  and an unapproved Space check.
 - [ ] Preserve the existing static bearer-token flow where needed for
     compatibility, but do not treat it as proof that OAuth works.
 - [ ] Do not modify production or promote migrations without explicit
@@ -854,8 +1202,8 @@ to access the Contexo knowledge base.
 - [x] Codex can inspect Railway resources through Railway MCP.
 - [ ] Contexo staging API and required worker services are deployed through Railway MCP.
 - [ ] API health/readiness checks pass.
-- [ ] Public staging MCP endpoint is reachable over HTTPS.
-- [ ] Worker services are healthy and use staging-only credentials.
+- [x] Public staging MCP endpoint is reachable over HTTPS.
+- [x] Worker services are healthy and use staging-only credentials.
 - [ ] No production resources or data were changed.
 - [ ] Deployment details and unresolved issues are documented.
 

@@ -54,6 +54,93 @@ def test_grant_search_without_spaces_returns_no_evidence_without_querying():
     conn.execute.assert_not_called()
 
 
+def test_semantic_search_excludes_lexical_candidates(monkeypatch):
+    space, lexical, semantic = uuid4(), uuid4(), uuid4()
+    conn = Mock()
+    conn.execute.side_effect = [
+        Mock(**{"fetchall.return_value": [{"id": space, "name": "Test"}]}),
+        Mock(**{"fetchone.return_value": {"has_candidates": True, "lexical_ids": [lexical]}}),
+        Mock(**{"fetchall.return_value": [{"chunk_id": semantic, "meets_threshold": True}]}),
+        Mock(**{"fetchall.return_value": [{"chunk_id": semantic, "item_id": semantic,
+            "content_sha256": "semantic", "space_ids": [space]}]}),
+    ]
+    monkeypatch.setattr(retrieval,"EmbeddingConfig",Mock(**{"from_settings.return_value":
+        Mock(provider="test",model="test",dimensions=1,version="test")}))
+    monkeypatch.setattr(retrieval,"_query_vector",lambda *args: [1.0])
+    monkeypatch.setattr(retrieval,"_evidence",lambda row: {"item_id": row["item_id"],
+        "passage": "test", "passage_truncated": False})
+    result = search_granted_spaces(conn,"owner",[space],SearchQuery(query="test",search_mode="semantic"),None,RetrievalConfig())
+    assert result["retrieval_mode"] == "semantic"
+    assert [entry["item_id"] for entry in result["evidence"]] == [semantic]
+    assert result["evidence"][0]["match_signals"] == ["semantic"]
+
+
+def test_semantic_search_reports_unavailable_without_embeddings(monkeypatch):
+    space = uuid4()
+    conn = Mock()
+    conn.execute.side_effect = [
+        Mock(**{"fetchall.return_value": [{"id": space, "name": "Test"}]}),
+        Mock(**{"fetchone.return_value": {"has_candidates": True, "lexical_ids": [uuid4()]}}),
+    ]
+    monkeypatch.setattr(retrieval,"EmbeddingConfig",Mock())
+    monkeypatch.setattr(retrieval,"_query_vector",lambda *args: None)
+    result = search_granted_spaces(conn,"owner",[space],SearchQuery(query="test",search_mode="semantic"),None,RetrievalConfig())
+    assert result["status"] == "unavailable"
+    assert result["evidence"] == []
+
+
+@pytest.mark.parametrize("results,valid",[
+    ([{"index":1,"relevance_score":0.8},{"index":0,"relevance_score":0.1}],True),
+    ([{"index":1,"relevance_score":0.8},{"index":1,"relevance_score":0.1}],False),
+    ([{"index":2,"relevance_score":0.8},{"index":0,"relevance_score":0.1}],False),
+    ([{"index":1,"relevance_score":float("nan")},{"index":0,"relevance_score":0.1}],False),
+])
+def test_reranker_validates_response_indices_and_scores(monkeypatch,results,valid):
+    first,second=uuid4(),uuid4()
+    client=Mock()
+    client.__enter__=Mock(return_value=client)
+    client.__exit__=Mock(return_value=None)
+    client.post.return_value.json.return_value={"results":results}
+    monkeypatch.setattr(retrieval.httpx,"Client",Mock(return_value=client))
+    settings=Mock(openrouter_api_key="test",retrieval_rerank_model="cohere/rerank-5-pro")
+    scores=retrieval._rerank("question",[first,second],{
+        first:{"passage":"one"},second:{"passage":"two"}},settings)
+    assert scores==({first:0.1,second:0.8} if valid else None)
+    assert client.post.call_args.kwargs["json"]["documents"]==["one","two"]
+
+
+@pytest.mark.parametrize("scores,include_exact,expected,status",[
+    ((0.01,0.85),False,["relevant"],"ok"),
+    ((0.01,0.1),False,[],"no_evidence"),
+    ((0.01,0.1),True,["relevant"],"ok"),
+])
+def test_rerank_filters_unrelated_keyword_results(monkeypatch,scores,include_exact,expected,status):
+    space, relevant, irrelevant=uuid4(),uuid4(),uuid4()
+    conn=Mock()
+    conn.execute.side_effect=[
+        Mock(**{"fetchall.return_value":[{"id":space,"name":"Test"}]}),
+        Mock(**{"fetchone.return_value":{"has_candidates":True,"lexical_ids":[irrelevant,relevant],
+            "lexical_exact_ids":[relevant] if include_exact else []}}),
+        Mock(**{"fetchall.return_value":[
+            {"chunk_id":irrelevant,"item_id":irrelevant,"content_sha256":"irrelevant","space_ids":[space]},
+            {"chunk_id":relevant,"item_id":relevant,"content_sha256":"relevant","space_ids":[space]},
+        ]}),
+    ]
+    monkeypatch.setattr(retrieval,"EmbeddingConfig",Mock())
+    monkeypatch.setattr(retrieval,"_query_vector",lambda *args:None)
+    monkeypatch.setattr(retrieval,"_rerank",lambda *args:{irrelevant:scores[0],relevant:scores[1]})
+    monkeypatch.setattr(retrieval,"_evidence",lambda row:{"item_id":row["item_id"],
+        "passage":"test","passage_truncated":False})
+    settings=Mock(retrieval_rerank_enabled=True,retrieval_rerank_threshold=0.35,
+                  retrieval_rerank_model="cohere/rerank-5-pro")
+    result=search_granted_spaces(conn,"owner",[space],SearchQuery(query="test"),settings,RetrievalConfig())
+    assert result["reranker"]["status"]=="completed"
+    assert result["status"]==status
+    assert [entry["item_id"] for entry in result["evidence"]]==[relevant for _ in expected]
+    if expected:
+        assert result["evidence"][0]["rerank_score"]==scores[1]
+
+
 def test_grant_search_prioritizes_a_related_passage_from_a_missing_space(monkeypatch):
     first, second = uuid4(), uuid4()
     anchor, same_space, related = uuid4(), uuid4(), uuid4()

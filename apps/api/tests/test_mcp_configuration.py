@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -11,6 +12,8 @@ from pydantic import ValidationError
 from app.api.routes.mcp_oauth_grants import GrantRequest
 from app.mcp_server import create_mcp_app, _verify_oauth_token
 from app.services import mcp_tokens
+from app import mcp_server
+from fastmcp import FastMCP
 
 
 def test_mcp_cannot_enable_with_broad_database_connection():
@@ -76,3 +79,42 @@ def test_oauth_grant_requires_explicit_scope():
     for invalid in ({}, {"space_ids": []}, {"all_spaces": True, "space_ids": [space]}):
         with pytest.raises(ValidationError):
             GrantRequest(client_id=client_id, **invalid)
+
+
+def test_conversational_search_defaults_to_every_authorized_space(monkeypatch):
+    functions={}
+    register=FastMCP.tool
+
+    def capture(server,**kwargs):
+        decorator=register(server,**kwargs)
+
+        def tool(function):
+            functions[function.__name__]=function
+            return decorator(function)
+
+        return tool
+
+    monkeypatch.setattr(FastMCP,"tool",capture)
+    monkeypatch.setattr(FastMCP,"http_app",lambda server,**kwargs:server)
+    settings=SimpleNamespace(rls_enabled=True,database_api_url="restricted",
+                             mcp_public_url="https://api.example.com/knowledge/mcp")
+    server=create_mcp_app(settings)
+    schema=server._get_tool_input_schema("search_space_knowledge")
+    assert schema["required"]==["query"]
+    assert schema["properties"]["space_ids"]["default"] is None
+    assert "every authorized Space" in schema["properties"]["space_ids"]["description"]
+    first,second=uuid4(),uuid4()
+    conn=Mock()
+    conn.execute.return_value.fetchall.return_value=[{"id":first,"name":"Research"},
+                                                     {"id":second,"name":"Other"}]
+    monkeypatch.setattr(mcp_server,"_request",lambda *args:nullcontext((conn,"owner",[first,second])))
+    monkeypatch.setattr(mcp_server.retrieval.RetrievalConfig,"from_settings",lambda settings:None)
+    search=Mock(return_value={"status":"ok"})
+    monkeypatch.setattr(mcp_server.retrieval,"search_granted_spaces",search)
+    listed=functions["list_spaces"]()
+    assert listed["default_search_scope"]=="all_authorized_spaces"
+    assert "No Space selection is needed" in listed["search_guidance"]
+    functions["search_space_knowledge"]("Why do products struggle to attract customers?")
+    assert search.call_args.args[2]==[first,second]
+    functions["search_space_knowledge"]("What did I save?",space_ids=[second])
+    assert search.call_args.args[2]==[second]

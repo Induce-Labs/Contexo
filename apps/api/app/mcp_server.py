@@ -115,8 +115,9 @@ def create_mcp_app(settings):
             scopes_supported=["openid","profile","email","offline_access"],challenge_scopes=["openid"],
             required_scopes=[mcp_tokens.SCOPE],resource_name="Contexo Knowledge")
     server=FastMCP("Contexo Knowledge",mask_error_details=True,strict_input_validation=True,
-        instructions=("When the user names no Space, search all authorized Spaces by omitting space_ids. "
-                      "When they name a Space, use list_spaces to find its ID; ask if the name is ambiguous. "
+        instructions=("For general questions about saved content, call search_space_knowledge directly with the query. "
+                      "Omit space_ids to search all authorized Spaces automatically. No Space selection or confirmation is needed. "
+                      "Use list_spaces only to enumerate Spaces or resolve an explicitly named Space; clarify only an ambiguous explicit name. "
                       "Search for the content being requested. Leave out formatting and citation instructions. "
                       "If a conversational query returns no_evidence, retry once with likely source terms "
                       "(for example, use 'registration deadline' for 'last day to sign up'). "
@@ -131,17 +132,24 @@ def create_mcp_app(settings):
 
     @server.tool(**tool_options)
     def list_spaces(offset: Annotated[int,Field(ge=0,le=2147483647)]=0) -> dict:
-        """Discover authorized Space IDs by name before searching when IDs are unknown.
+        """List authorized Spaces or resolve a Space the user explicitly named.
 
-        Use this for discovery, never as evidence for a factual answer. If the
-        user's Space name matches more than one result, ask which Space to use.
+        General questions about saved content should go directly to
+        search_space_knowledge without space_ids, which searches all authorized
+        Spaces. Space names need not match the question topic. Use this list
+        for discovery, never as evidence for a factual answer. Clarify a Space
+        only if the user explicitly named it and its identity is ambiguous.
         Returns up to 50 IDs and names. Continue with next_offset if present.
         """
         with _request("list_spaces") as (conn,user,allowed):
             rows=conn.execute("""SELECT id,name FROM spaces
                 WHERE user_id=%s AND id=ANY(%s::uuid[]) ORDER BY lower(name),id LIMIT 51 OFFSET %s""",
                 (user,allowed,offset)).fetchall()
-            result = {"status":"ok","spaces":[{"space_id":row["id"],"name":row["name"][:200]} for row in rows[:50]]}
+            result = {"status":"ok","spaces":[{"space_id":row["id"],"name":row["name"][:200]} for row in rows[:50]],
+                "default_search_scope":"all_authorized_spaces",
+                "search_guidance":"For general questions, call search_space_knowledge with the query and omit space_ids. "
+                    "No Space selection is needed. Space names are labels and do not limit which topics their content covers. "
+                    "Ask for clarification only if the user explicitly names an ambiguous Space."}
             if len(rows) > 50:
                 result["next_offset"] = offset + 50
             return result
@@ -149,7 +157,8 @@ def create_mcp_app(settings):
     @server.tool(**tool_options)
     def search_space_knowledge(
         query: Annotated[str,Field(min_length=1,max_length=2000,description="Natural-language question or an exact identifier.")],
-        space_ids: _SPACE_IDS | None=None,
+        space_ids: Annotated[list[UUID] | None,Field(min_length=1,max_length=10,
+            description="Optional narrowing filter. Omit or pass null to automatically search every authorized Space. Use only for a Space the user explicitly chose.")]=None,
         limit: Annotated[int,Field(ge=1,le=20,description="Maximum passages. Use a small limit unless breadth is needed.")]=6,
         source_type: Literal["webpage","document","image","text","social_post","social_profile"] | None=None,
         content_type: Literal["link","pdf","file","image","text"] | None=None,
@@ -157,13 +166,17 @@ def create_mcp_app(settings):
         source_url: Annotated[str,Field(max_length=2048)] | None=None,
         date_from: date | None=None,
         date_to: date | None=None,
+        search_mode: Literal["hybrid","semantic"]="hybrid",
     ) -> dict:
-        """Find cited evidence with keyword and semantic search.
+        """Answer questions about saved content by searching all authorized Spaces by default.
 
-        Use for a new question, exact lookup, or comparison across sources. For
-        more text around a known evidence ID, use get_evidence_context instead.
-        Omit space_ids when the user doesn't specify a Space. It searches all
-        authorized Spaces. Supply exact IDs to narrow the search.
+        Call directly with a natural-language question. No prior list_spaces
+        call or Space selection is necessary. Omit space_ids for general
+        questions; the connected account already authorized the search scope.
+        Use exact IDs only when a user explicitly asks to narrow the search.
+        Supports keyword and semantic search, exact lookups, and comparisons
+        across sources. For more text around a known evidence ID, use
+        get_evidence_context instead.
         Each hit includes the passage, Space IDs, citation metadata, item ID and
         evidence ID. Coverage lists the Spaces searched and how many sources
         were returned from each.
@@ -171,11 +184,14 @@ def create_mcp_app(settings):
         Spaces were searched. For missing parts of a multi-part question, search
         for those facts separately. Preserve conflicting claims.
         Date bounds are inclusive. Optional filters narrow the candidate set.
+        Set search_mode to semantic when the user explicitly wants a
+        meaning-only search. Hybrid search is the default.
         """
         with _request("search_space_knowledge",space_ids) as (conn,user,allowed):
             try:
                 request=retrieval.SearchQuery(query=query,limit=limit,source_type=source_type,
-                    content_type=content_type,item_id=item_id,source_url=source_url,date_from=date_from,date_to=date_to)
+                    content_type=content_type,item_id=item_id,source_url=source_url,date_from=date_from,date_to=date_to,
+                    search_mode=search_mode)
             except ValueError:
                 raise ToolError("Provide a non-empty query and an ordered date range") from None
             config=retrieval.RetrievalConfig.from_settings(settings)
