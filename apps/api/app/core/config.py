@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     staging_existing_owner_subjects: str = Field(default="", alias="STAGING_EXISTING_OWNER_SUBJECTS", repr=False)
     staging_owner_created_after: datetime | None = Field(default=None, alias="STAGING_OWNER_CREATED_AFTER")
     hosted_development_providers: bool = Field(default=False, alias="HOSTED_DEVELOPMENT_PROVIDERS")
+    hosted_new_accounts: bool = Field(default=False, alias="HOSTED_NEW_ACCOUNTS")
     api_prefix: str = "/api/v1"
 
     # Comma-separated origins for the web app and extension local origins.

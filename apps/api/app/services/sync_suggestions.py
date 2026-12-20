@@ -14,7 +14,7 @@ from uuid import UUID
 
 from app.core.auth import AuthenticatedUser
 from app.core.config import get_settings
-from app.core.db import get_connection, reset_auth_subject, set_auth_subject
+from app.core.db import get_connection, get_worker_connection, reset_auth_subject, set_auth_subject
 from app.core.errors import AppError
 from app.core.logging import get_logger
 
@@ -396,7 +396,11 @@ _last_run: dict[tuple[str, str], float] = {}  # in memory only: when this proces
 
 def _tick() -> None:
     settings = get_settings()
-    if settings.rls_enabled and settings.is_staging:
+    if settings.rls_enabled and settings.is_staging and settings.hosted_new_accounts:
+        with get_worker_connection() as conn, conn.cursor() as cur:
+            cur.execute("SELECT DISTINCT user_id, provider FROM connected_accounts WHERE status='connected' AND provider IN ('notion','google_drive')")
+            accounts = cur.fetchall()
+    elif settings.rls_enabled and settings.is_staging:
         accounts = []
         for subject in settings.staging_subjects:
             token = set_auth_subject(subject)

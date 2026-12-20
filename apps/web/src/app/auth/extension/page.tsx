@@ -69,6 +69,7 @@ export default function ExtensionAuthPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const rawId = params.get("extension_id");
+    const requestId = params.get("request_id");
     const isSilent = params.get("silent") === "1";
     setSilent(isSilent);
 
@@ -92,6 +93,7 @@ export default function ExtensionAuthPage() {
             try {
               await sendExtensionMessage(id, {
                 type: "EXTENSION_AUTH_FAILED",
+                requestId,
                 error: "No Contexo web session available for silent refresh.",
               });
             } catch {
@@ -104,7 +106,7 @@ export default function ExtensionAuthPage() {
           }
 
           setPhase("signing_in");
-          const next = `/auth/extension?extension_id=${encodeURIComponent(id)}`;
+          const next = `/auth/extension?extension_id=${encodeURIComponent(id)}${requestId ? `&request_id=${encodeURIComponent(requestId)}` : ""}`;
           router.replace(`/auth/sign-in?next=${encodeURIComponent(next)}`);
           return;
         }
@@ -115,6 +117,7 @@ export default function ExtensionAuthPage() {
 
         const payload = await sendExtensionMessage(id, {
           type: "EXTENSION_AUTH",
+          requestId,
           accessToken,
         });
         if (!payload.ok) {
@@ -133,6 +136,7 @@ export default function ExtensionAuthPage() {
             try {
               await sendExtensionMessage(id, {
                 type: "EXTENSION_AUTH_FAILED",
+                requestId,
                 error: err instanceof Error ? err.message : "Extension sign-in failed.",
               });
             } catch {

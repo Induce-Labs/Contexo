@@ -86,17 +86,27 @@ def bind_provider_callback_subject(conn: psycopg.Connection, subject: str) -> No
     settings = get_settings()
     if not settings.rls_enabled:
         return
-    if settings.is_staging and subject not in settings.staging_subjects:
-        raise ForbiddenError()
     with conn.cursor() as cur:
         cur.execute("SELECT set_config('app.auth_subject', %s, true)", (subject,))
         if settings.is_staging:
-            cur.execute("""SELECT 1 FROM public.app_users WHERE auth_subject=%s
-                           AND deleted_at IS NULL AND (created_at>%s OR %s)""",
-                        (subject, settings.staging_owner_created_after, subject in settings.staging_existing_owners))
-            if not cur.fetchone():
-                raise ForbiddenError()
-            cur.execute("SELECT set_config('contexo.extraction_mode', 'scoped', true)")
+            _authorize_hosted_subject(cur,subject,settings)
+
+
+def _authorize_hosted_subject(cur,subject,settings) -> None:
+    if subject not in settings.staging_subjects:
+        if not settings.hosted_new_accounts:
+            raise ForbiddenError()
+        cur.execute("SELECT public.authorize_verified_hosted_account(%s) AS owner_id",
+                    (settings.staging_owner_created_after,))
+        if not cur.fetchone()["owner_id"]:
+            raise ForbiddenError()
+    else:
+        cur.execute("""SELECT 1 FROM public.app_users WHERE auth_subject=%s
+                       AND deleted_at IS NULL AND (created_at>%s OR %s)""",
+                    (subject, settings.staging_owner_created_after, subject in settings.staging_existing_owners))
+        if not cur.fetchone():
+            raise ForbiddenError()
+    cur.execute("SELECT set_config('contexo.extraction_mode', 'scoped', true)")
 
 
 def _connect() -> psycopg.Connection:
@@ -163,18 +173,13 @@ def get_connection() -> Iterator[psycopg.Connection]:
                 raise DatabaseNotConfiguredError()
             with conn.cursor() as cur:
                 if subject:
-                    if settings.is_staging and subject not in settings.staging_subjects:
-                        raise ForbiddenError()
                     cur.execute("SELECT set_config('app.auth_subject', %s, true)", (subject,))
-                    cur.execute("SELECT register_current_app_user()")
                     if settings.is_staging:
-                        cur.execute("""SELECT 1 FROM public.app_users WHERE auth_subject=%s
-                                       AND (created_at>%s OR (%s AND deleted_at IS NULL))""",
-                                    (subject, settings.staging_owner_created_after,
-                                     subject in settings.staging_existing_owners))
-                        if not cur.fetchone():
-                            raise ForbiddenError()
-                        cur.execute("SELECT set_config('contexo.extraction_mode', 'scoped', true)")
+                        if subject in settings.staging_subjects:
+                            cur.execute("SELECT register_current_app_user()")
+                        _authorize_hosted_subject(cur,subject,settings)
+                    else:
+                        cur.execute("SELECT register_current_app_user()")
         yield conn
         if not conn.closed:
             conn.commit()

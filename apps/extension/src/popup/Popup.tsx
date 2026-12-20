@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 
 import {
-  TOKEN_STORAGE_KEY,
   USER_STORAGE_KEY,
   type ConnectedUser,
   type ExtensionRequest,
@@ -32,59 +31,30 @@ export function Popup() {
   const [busy, setBusy] = useState(false);
   const [showReconnect, setShowReconnect] = useState(false);
 
-  async function refreshAuthState(options?: { quiet?: boolean }): Promise<void> {
+  function showAccount(user: ConnectedUser | null): void {
+    setConnectedUser(user);
+    setShowReconnect(false);
+    setStatus(user ? { kind: "ok", message: `Signed in as ${user.email ?? user.user_id}` } : { kind: "idle", message: "" });
+  }
+
+  async function refreshAuthState(): Promise<void> {
     setBusy(true);
     try {
-      const stored = await chrome.storage.local.get([TOKEN_STORAGE_KEY, USER_STORAGE_KEY]);
-      const storedUser = isConnectedUser(stored[USER_STORAGE_KEY])
-        ? stored[USER_STORAGE_KEY]
-        : null;
-      const hasToken =
-        typeof stored[TOKEN_STORAGE_KEY] === "string" && stored[TOKEN_STORAGE_KEY].length > 0;
-      if (storedUser) {
-        setConnectedUser(storedUser);
-      } else if (hasToken) {
-        setConnectedUser({ user_id: "signed-in", email: null, name: null });
-      }
-
       const response = await sendWorkerMessage({ type: "GET_AUTH_STATE" });
       if (!response.ok) {
-        if (!options?.quiet) {
-          setStatus({ kind: "error", message: response.error });
-        }
-        return;
-      }
-      if (!("user" in response)) {
-        return;
-      }
-      if (response.user) {
-        setConnectedUser(response.user);
-        setShowReconnect(false);
-        setStatus({
-          kind: "ok",
-          message: `Signed in as ${response.user.email ?? response.user.user_id}`,
-        });
-      } else if (!storedUser && !hasToken) {
-        setConnectedUser(null);
-        setShowReconnect(false);
-        if (!options?.quiet) {
-          setStatus({ kind: "idle", message: "" });
-        }
+        setStatus({ kind: "error", message: response.error });
+      } else if ("user" in response) {
+        showAccount(response.user);
       }
     } catch (error) {
-      if (!options?.quiet) {
-        setStatus({
-          kind: "error",
-          message: error instanceof Error ? error.message : "Could not load account state",
-        });
-      }
+      setStatus({ kind: "error", message: error instanceof Error ? error.message : "Could not load account state" });
     } finally {
       setBusy(false);
     }
   }
 
   useEffect(() => {
-    void refreshAuthState({ quiet: true });
+    void refreshAuthState();
     // Install selection cache on the active tab so Save selection works even
     // after an extension reload (when content scripts are not yet injected).
     void sendWorkerMessage({ type: "ENSURE_CAPTURE" }).catch(() => {
@@ -95,10 +65,11 @@ export function Popup() {
       changes,
       area,
     ) => {
-      if (area !== "local" || (!changes[TOKEN_STORAGE_KEY] && !changes[USER_STORAGE_KEY])) {
+      if (area !== "local" || !changes[USER_STORAGE_KEY]) {
         return;
       }
-      void refreshAuthState({ quiet: true });
+      const user = changes[USER_STORAGE_KEY].newValue;
+      showAccount(isConnectedUser(user) ? user : null);
     };
     chrome.storage.onChanged.addListener(onStorageChanged);
     return () => {
@@ -205,7 +176,7 @@ export function Popup() {
       <div className="panel">
         <h1 className="brand">
           <img src={chrome.runtime.getURL("icons/icon-48.png")} alt="" width={20} height={20} />
-          Contexo
+          {chrome.runtime.getManifest().name}
         </h1>
         <p className="lead">
           {connectedUser

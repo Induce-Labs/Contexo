@@ -1,5 +1,6 @@
 export const TOKEN_STORAGE_KEY = "contexo_access_token";
 export const USER_STORAGE_KEY = "contexo_connected_user";
+export const AUTH_REQUEST_STORAGE_KEY = "contexo_auth_request";
 
 export type PageCapturePayload = {
   title: string;
@@ -24,8 +25,8 @@ export type ConnectedUser = {
 };
 
 export type ExtensionAuthMessage =
-  | { type: "EXTENSION_AUTH"; accessToken: string }
-  | { type: "EXTENSION_AUTH_FAILED"; error: string };
+  | { type: "EXTENSION_AUTH"; accessToken: string; requestId: string }
+  | { type: "EXTENSION_AUTH_FAILED"; error: string; requestId: string };
 
 export type InstagramTargetPayload = {
   mediaUrl: string | null;

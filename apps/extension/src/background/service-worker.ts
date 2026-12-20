@@ -9,6 +9,7 @@ import { saveImageFromSrcUrlItem, saveInstagramPostItem } from "../save/save-ima
 import { saveLinkUrlItem } from "../save/save-link";
 import { saveSelectionTextItem, saveTweetTextItem } from "../save/save-text";
 import {
+  AUTH_REQUEST_STORAGE_KEY,
   TOKEN_STORAGE_KEY,
   USER_STORAGE_KEY,
   type ConnectedUser,
@@ -70,8 +71,7 @@ function isAllowedWebOrigin(origin: string | undefined): boolean {
   if (!origin) {
     return false;
   }
-  const allowed = new Set([getWebAppOrigin(), "https://contexo-seven.vercel.app"]);
-  return allowed.has(origin);
+  return getWebAppOrigin() === origin;
 }
 
 async function readStoredAuth(): Promise<{
@@ -85,16 +85,43 @@ async function readStoredAuth(): Promise<{
   return { token, user };
 }
 
-async function storeAccessToken(token: string): Promise<ConnectedUser> {
+let authWrite: Promise<unknown> = Promise.resolve();
+
+function updateAuthStorage<T>(write: () => Promise<T>): Promise<T> {
+  const pending = authWrite.then(write);
+  authWrite = pending.catch(() => undefined);
+  return pending;
+}
+
+function newAuthRequest(silent: boolean): Promise<string> {
+  return updateAuthStorage(async () => {
+    const id = crypto.randomUUID();
+    await chrome.storage.local.set({ [AUTH_REQUEST_STORAGE_KEY]: {
+      id, expiresAt: Date.now() + (silent ? SILENT_REFRESH_TIMEOUT_MS : 600_000),
+    } });
+    return id;
+  });
+}
+
+async function isCurrentAuthRequest(id: string): Promise<boolean> {
+  const stored = await chrome.storage.local.get(AUTH_REQUEST_STORAGE_KEY);
+  const request = stored[AUTH_REQUEST_STORAGE_KEY] as { id?: string; expiresAt?: number } | undefined;
+  return request?.id === id && typeof request.expiresAt === "number" && request.expiresAt > Date.now();
+}
+
+async function storeAccessToken(token: string, requestId: string): Promise<ConnectedUser> {
   if (!isJwtAccessToken(token)) {
     throw new Error("Sign-in did not return a JWT access token.");
   }
   const me = await fetchMe(token);
-  await chrome.storage.local.set({
-    [TOKEN_STORAGE_KEY]: token,
-    [USER_STORAGE_KEY]: me,
+  return updateAuthStorage(async () => {
+    if (!await isCurrentAuthRequest(requestId)) {
+      throw new Error("This sign-in request has expired. Open the extension and try again.");
+    }
+    await chrome.storage.local.set({ [TOKEN_STORAGE_KEY]: token, [USER_STORAGE_KEY]: me });
+    await chrome.storage.local.remove(AUTH_REQUEST_STORAGE_KEY);
+    return me;
   });
-  return me;
 }
 
 async function getAccessToken(): Promise<string> {
@@ -129,19 +156,25 @@ async function refreshAccessToken(): Promise<boolean> {
   }
 
   refreshInFlight = (async () => {
+    const requestId = await newAuthRequest(true);
     const authUrl = new URL("/auth/extension", getWebAppOrigin());
     authUrl.searchParams.set("extension_id", chrome.runtime.id);
     authUrl.searchParams.set("silent", "1");
-
-    const tab = await chrome.tabs.create({ url: authUrl.toString(), active: false });
-    const tabId = tab.id;
-
-    const ok = await new Promise<boolean>((resolve) => {
+    authUrl.searchParams.set("request_id", requestId);
+    const result = new Promise<boolean>((resolve) => {
       const timeoutId = setTimeout(() => {
         settleRefreshWaiter(false);
       }, SILENT_REFRESH_TIMEOUT_MS);
       refreshWaiter = { resolve, timeoutId };
     });
+
+    let tabId: number | undefined;
+    try {
+      tabId = (await chrome.tabs.create({ url: authUrl.toString(), active: false })).id;
+    } catch {
+      settleRefreshWaiter(false);
+    }
+    const ok = await result;
 
     if (tabId !== undefined) {
       try {
@@ -160,14 +193,18 @@ async function refreshAccessToken(): Promise<boolean> {
 }
 
 async function beginSignIn(): Promise<string> {
+  settleRefreshWaiter(false);
+  const requestId = await newAuthRequest(false);
   const authUrl = new URL("/auth/extension", getWebAppOrigin());
   authUrl.searchParams.set("extension_id", chrome.runtime.id);
+  authUrl.searchParams.set("request_id", requestId);
   await chrome.tabs.create({ url: authUrl.toString(), active: true });
   return "Finish signing in in the browser tab, then reopen this popup.";
 }
 
 async function signOut(): Promise<void> {
-  await chrome.storage.local.remove([TOKEN_STORAGE_KEY, USER_STORAGE_KEY]);
+  settleRefreshWaiter(false);
+  await updateAuthStorage(() => chrome.storage.local.remove([TOKEN_STORAGE_KEY, USER_STORAGE_KEY, AUTH_REQUEST_STORAGE_KEY]));
 }
 
 async function openDashboard(): Promise<void> {
@@ -183,33 +220,11 @@ async function getAuthState(): Promise<ConnectedUser | null> {
     return null;
   }
 
-  if (token && isJwtAccessToken(token)) {
-    try {
-      const me = await fetchMe(token);
-      await chrome.storage.local.set({ [USER_STORAGE_KEY]: me });
-      return me;
-    } catch (error) {
-      if (isUnauthorizedError(error)) {
-        try {
-          const refreshed = await refreshAccessToken();
-          if (refreshed) {
-            const freshToken = await getAccessToken();
-            const me = await fetchMe(freshToken);
-            await chrome.storage.local.set({ [USER_STORAGE_KEY]: me });
-            return me;
-          }
-        } catch {
-          // Stay signed in with the cached user.
-        }
-      }
-    }
+  if (await refreshAccessToken()) {
+    return (await readStoredAuth()).user;
   }
-
-  if (cached) {
-    return cached;
-  }
-
-  return { user_id: "signed-in", email: null, name: null };
+  await chrome.storage.local.remove([TOKEN_STORAGE_KEY, USER_STORAGE_KEY]);
+  return null;
 }
 
 async function withFreshAccessToken<T>(run: (token: string) => Promise<T>): Promise<T> {
@@ -220,11 +235,19 @@ async function withFreshAccessToken<T>(run: (token: string) => Promise<T>): Prom
     if (!isUnauthorizedError(error)) {
       throw error;
     }
+    const beforeRefresh = await readStoredAuth();
+    if (beforeRefresh.token !== token || !beforeRefresh.user) {
+      throw new Error("Your Contexo account changed. Try saving again.");
+    }
     const refreshed = await refreshAccessToken();
     if (!refreshed) {
       throw new Error(REFRESH_SESSION_ERROR);
     }
-    return run(await getAccessToken());
+    const renewed = await readStoredAuth();
+    if (!renewed.token || renewed.user?.user_id !== beforeRefresh.user.user_id) {
+      throw new Error("Your Contexo account changed. Try saving again.");
+    }
+    return run(renewed.token);
   }
 }
 
@@ -402,7 +425,10 @@ async function flashBadge(text: string, clearAfterMs = 2500): Promise<void> {
 
 async function ensureSignedInOrPrompt(): Promise<string> {
   try {
-    return await getAccessToken();
+    await getAccessToken();
+    if (await refreshAccessToken()) return await getAccessToken();
+    await chrome.storage.local.remove([TOKEN_STORAGE_KEY, USER_STORAGE_KEY]);
+    throw new Error(REFRESH_SESSION_ERROR);
   } catch {
     await beginSignIn();
     throw new Error("Sign in to Contexo before saving.");
@@ -1147,27 +1173,25 @@ chrome.runtime.onMessageExternal.addListener(
       return false;
     }
 
-    if (message.type === "EXTENSION_AUTH_FAILED") {
-      settleRefreshWaiter(false);
-      sendResponse({
-        ok: false,
-        error: typeof message.error === "string" ? message.error : "Silent auth refresh failed.",
-      });
-      return false;
-    }
-
-    if (message.type !== "EXTENSION_AUTH" || typeof message.accessToken !== "string") {
+    if (typeof message.requestId !== "string" || (message.type !== "EXTENSION_AUTH" && message.type !== "EXTENSION_AUTH_FAILED")) {
       sendResponse({ ok: false, error: "Invalid extension auth message." });
       return false;
     }
-
-    void storeAccessToken(message.accessToken)
+    void (async () => {
+      if (!await isCurrentAuthRequest(message.requestId)) {
+        throw new Error("This extension sign-in request has expired.");
+      }
+      if (message.type === "EXTENSION_AUTH_FAILED") {
+        throw new Error(message.error || "Extension sign-in failed.");
+      }
+      return storeAccessToken(message.accessToken,message.requestId);
+    })()
       .then((user) => {
         settleRefreshWaiter(true);
         sendResponse({ ok: true, user });
       })
-      .catch((error: unknown) => {
-        settleRefreshWaiter(false);
+      .catch(async (error: unknown) => {
+        if (await isCurrentAuthRequest(message.requestId)) settleRefreshWaiter(false);
         sendResponse({
           ok: false,
           error: error instanceof Error ? error.message : "Extension auth failed",

@@ -10,6 +10,7 @@ const NAV_ITEMS = [
   { href: "/categories", label: "Collection", Icon: GridIcon },
   { href: "/spaces", label: "Spaces", Icon: GridIcon },
   { href: "/connections", label: "Connections", Icon: LinkIcon },
+  { href: "/mcp", label: "MCP", Icon: LinkIcon },
 ] as const;
 
 function isActive(pathname: string, href: string): boolean {

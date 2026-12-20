@@ -41,7 +41,7 @@ class ContexoTokenVerifier(TokenVerifier):
             return None
         if not record:
             return None
-        if settings.is_staging and record["subject"] not in settings.staging_subjects:
+        if settings.is_staging and record["subject"] not in settings.staging_subjects and not settings.hosted_new_accounts:
             return None
         return AccessToken(token=token,client_id=str(record["token_id"]),subject=record["subject"],
                            scopes=[mcp_tokens.SCOPE],expires_at=int(record["expires_at"].timestamp()),
@@ -59,7 +59,7 @@ def _verify_oauth_token(token: str, settings) -> AccessToken | None:
             return None
         if claims.get("client_id") and claims.get("azp") and claims["client_id"] != claims["azp"]:
             return None
-        if settings.is_staging and subject not in settings.staging_subjects:
+        if settings.is_staging and subject not in settings.staging_subjects and not getattr(settings,"hosted_new_accounts",False):
             return None
         allowed = mcp_oauth_grants.resolve(subject,client_id)
         if allowed is None:
