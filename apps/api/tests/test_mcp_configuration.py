@@ -125,3 +125,9 @@ def test_conversational_search_defaults_to_every_authorized_space(monkeypatch):
     assert inventory.call_args.args==(conn,"owner",[first,second],50,0)
     functions["list_space_sources"](space_ids=[second],limit=2,offset=3)
     assert inventory.call_args.args==(conn,"owner",[second],2,3)
+
+    read=Mock(return_value={"status":"ok","text":"saved content"})
+    monkeypatch.setattr(mcp_server.retrieval,"read_space_source",read)
+    item=uuid4()
+    functions["read_space_source"](second,item,offset=10)
+    assert read.call_args.args==(conn,"owner",second,item,10,None)

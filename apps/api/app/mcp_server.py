@@ -120,6 +120,8 @@ def create_mcp_app(settings):
                       "Use list_spaces only to enumerate Spaces or resolve an explicitly named Space; clarify only an ambiguous explicit name. "
                       "For requests to list, show, count, or inventory the saved items or sources in one or more Spaces, use list_space_sources. "
                       "It enumerates saved membership including sources that have no searchable text; continue through every next_offset before calling an inventory complete. "
+                      "When asked to read, summarize or explain one named saved item, find its item ID with list_space_sources and call read_space_source directly. "
+                      "Read further pages using next_offset as needed. Do not use topic relevance search as a substitute for reading the selected item. "
                       "Search for the content being requested. Leave out formatting and citation instructions. "
                       "If a conversational query returns no_evidence, retry once with likely source terms "
                       "(for example, use 'registration deadline' for 'last day to sign up'). "
@@ -174,6 +176,23 @@ def create_mcp_app(settings):
         """
         with _request("list_space_sources",space_ids) as (conn,user,allowed):
             return retrieval.list_space_sources(conn,user,allowed if space_ids is None else space_ids,limit,offset)
+
+    @server.tool(**tool_options)
+    def read_space_source(
+        space_id: Annotated[UUID,Field(description="Authorized Space containing the saved item.")],
+        item_id: Annotated[UUID,Field(description="Saved item ID obtained from list_space_sources or search_space_knowledge.")],
+        offset: Annotated[int,Field(ge=0,le=2147483647)]=0,
+    ) -> dict:
+        """Read or summarize the extracted text of a specific saved item.
+
+        Use after locating the item by its title in list_space_sources.
+        Reads ordered indexed content directly without a search query or
+        relevance cutoff. Continue with next_offset for remaining content.
+        Includes source metadata and provenance. Images expose OCR text only.
+        """
+        with _request("read_space_source",[space_id]) as (conn,user,_):
+            return retrieval.read_space_source(conn,user,space_id,item_id,offset,
+                                               retrieval.RetrievalConfig.from_settings(settings))
 
     @server.tool(**tool_options)
     def search_space_knowledge(

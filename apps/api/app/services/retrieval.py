@@ -502,3 +502,32 @@ def source_details(conn,user_id,space_ids,item_id):
         raise NotFoundError("Source is unavailable in the selected Spaces")
     details=_evidence(row)
     return {key:details[key] for key in ("item_id","content_version_id","extracted_item_id","source","provenance","missing_metadata")}
+
+
+def read_space_source(conn,user_id,space_id,item_id,offset,config):
+    """Read the indexed content of a known source without relevance filtering."""
+    params=_scope(conn,user_id,[space_id])
+    params.update(item=item_id,offset=offset,budget=config.response_chars)
+    if not conn.execute("""SELECT 1 FROM spaces s JOIN space_saved_items m
+      ON (m.owner_id,m.space_id)=(s.owner_id,s.id) JOIN saved_items i ON (i.owner_id,i.id)=(m.owner_id,m.item_id)
+      WHERE s.id=ANY(%(spaces)s::uuid[]) AND s.user_id=%(user)s
+        AND i.id=%(item)s AND i.user_id=%(user)s""",params).fetchone():
+        raise NotFoundError("Source is unavailable in the selected Space")
+    row=conn.execute(f"""WITH scope AS ({_SCOPE}), blocks AS (
+      SELECT DISTINCT p.id,p.ordinal,p.content,p.chunk_set_id
+      FROM scope s JOIN content_chunks c ON (c.owner_id,c.id)=(s.owner_id,s.chunk_id)
+      JOIN content_chunks p ON (p.owner_id,p.chunk_set_id,p.id)=
+        (c.owner_id,c.chunk_set_id,coalesce(c.parent_chunk_id,c.id))
+      WHERE s.item_id=%(item)s
+    ), body AS (
+      SELECT string_agg(content,E'\\n\\n' ORDER BY ordinal,id) AS content FROM blocks
+    ) SELECT substring(content FROM %(offset)s+1 FOR %(budget)s) AS text,
+      char_length(content) AS total_chars FROM body""",params).fetchone()
+    if not row or row["total_chars"] is None:
+        return {"status":"no_evidence","item_id":item_id,"space_id":space_id,"text":"","total_chars":0}
+    details=source_details(conn,user_id,[space_id],item_id)
+    response={"status":"ok","space_id":space_id,**details,"text":row["text"],"total_chars":row["total_chars"],"offset":offset}
+    end=offset+len(row["text"])
+    if end<row["total_chars"]:
+        response["next_offset"]=end
+    return response
