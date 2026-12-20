@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     environment: str = Field(default="development", alias="ENVIRONMENT")
     debug: bool = Field(default=False, alias="DEBUG")
     staging_test_subjects: str = Field(default="", alias="STAGING_TEST_SUBJECTS", repr=False)
+    staging_existing_owner_subjects: str = Field(default="", alias="STAGING_EXISTING_OWNER_SUBJECTS", repr=False)
     staging_owner_created_after: datetime | None = Field(default=None, alias="STAGING_OWNER_CREATED_AFTER")
     api_prefix: str = "/api/v1"
 
@@ -66,6 +67,9 @@ class Settings(BaseSettings):
     retrieval_passage_chars: int = Field(default=1200, ge=100, le=3000, alias="RETRIEVAL_PASSAGE_CHARS")
     retrieval_response_chars: int = Field(default=6000, ge=500, le=20000, alias="RETRIEVAL_RESPONSE_CHARS")
     retrieval_expansion_chars: int = Field(default=3500, ge=500, le=10000, alias="RETRIEVAL_EXPANSION_CHARS")
+    retrieval_rerank_enabled: bool = Field(default=False, alias="RETRIEVAL_RERANK_ENABLED")
+    retrieval_rerank_model: str = Field(default="cohere/rerank-5-pro", alias="RETRIEVAL_RERANK_MODEL")
+    retrieval_rerank_threshold: float = Field(default=0.35, ge=0, le=1, alias="RETRIEVAL_RERANK_THRESHOLD")
     mcp_enabled: bool = Field(default=False, alias="MCP_ENABLED")
     mcp_oauth_enabled: bool = Field(default=False, alias="MCP_OAUTH_ENABLED")
     mcp_public_url: str | None = Field(default=None, alias="MCP_PUBLIC_URL")
@@ -96,7 +100,14 @@ class Settings(BaseSettings):
 
     @property
     def staging_subjects(self) -> set[str]:
-        return {value.strip() for value in self.staging_test_subjects.split(",") if value.strip()}
+        synthetic = {value.strip() for value in self.staging_test_subjects.split(",") if value.strip()}
+        return synthetic | self.staging_existing_owners
+
+    @property
+    def staging_existing_owners(self) -> set[str]:
+        if not self.is_staging:
+            return set()
+        return {value.strip() for value in self.staging_existing_owner_subjects.split(",") if value.strip()}
 
 
 @lru_cache

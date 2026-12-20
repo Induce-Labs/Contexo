@@ -150,8 +150,10 @@ def get_connection() -> Iterator[psycopg.Connection]:
                     cur.execute("SELECT set_config('app.auth_subject', %s, true)", (subject,))
                     cur.execute("SELECT register_current_app_user()")
                     if settings.is_staging:
-                        cur.execute("SELECT 1 FROM public.app_users WHERE auth_subject=%s AND created_at>%s",
-                                    (subject, settings.staging_owner_created_after))
+                        cur.execute("""SELECT 1 FROM public.app_users WHERE auth_subject=%s
+                                       AND (created_at>%s OR (%s AND deleted_at IS NULL))""",
+                                    (subject, settings.staging_owner_created_after,
+                                     subject in settings.staging_existing_owners))
                         if not cur.fetchone():
                             raise ForbiddenError()
                         cur.execute("SELECT set_config('contexo.extraction_mode', 'scoped', true)")
