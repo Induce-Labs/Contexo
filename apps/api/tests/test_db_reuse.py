@@ -1,9 +1,12 @@
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import psycopg
 import pytest
 
 from app.core import db
+from app.core.config import Settings
+from app.core.errors import ForbiddenError
 
 
 class FakeConn:
@@ -32,3 +35,37 @@ def test_connections_are_reused_and_errors_roll_back(monkeypatch):
     db._idle[0][0].broken = True
     with db.get_connection() as fresh: pass
     assert fresh is not first and len(made) == 2  # broken connections are discarded
+
+
+@pytest.mark.parametrize("subject,allowed,exception",[
+    ("approved-existing",True,True),
+    ("synthetic",False,False),
+    ("another-existing",False,None),
+])
+def test_staging_owner_cutoff_allows_only_explicit_existing_owner(monkeypatch,subject,allowed,exception):
+    settings = Settings(_env_file=None,ENVIRONMENT="staging",RLS_ENABLED=True,DATABASE_API_URL="restricted",
+                        STAGING_TEST_SUBJECTS="synthetic",STAGING_EXISTING_OWNER_SUBJECTS="approved-existing",
+                        STAGING_OWNER_CREATED_AFTER="2026-12-01T00:00:00Z")
+    conn = FakeConn()
+    conn.execute = Mock()
+    conn.fetchone = Mock(return_value=(1,) if allowed else None)
+    monkeypatch.setattr(db,"get_settings",lambda:settings)
+    monkeypatch.setattr(db,"_checkout",lambda:conn)
+    monkeypatch.setattr(db,"_idle",[])
+    context = db.set_auth_subject(subject)
+    try:
+        if allowed:
+            with db.get_connection() as checked:
+                assert checked is conn
+        else:
+            with pytest.raises(ForbiddenError), db.get_connection():
+                pytest.fail("An unapproved existing owner passed staging authorization")
+        owner_checks = [call.args[1] for call in conn.execute.call_args_list if "created_at" in call.args[0]]
+        assert owner_checks == ([] if exception is None else [(subject,settings.staging_owner_created_after,exception)])
+    finally:
+        db.reset_auth_subject(context)
+
+
+def test_staging_existing_owner_setting_is_ignored_outside_staging():
+    settings = Settings(_env_file=None,ENVIRONMENT="production",STAGING_EXISTING_OWNER_SUBJECTS="approved-existing")
+    assert settings.staging_existing_owners == set()
