@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from contextlib import nullcontext
 from unittest.mock import Mock
 
 import psycopg
@@ -17,6 +18,7 @@ class FakeConn:
     def rollback(self): self.rollbacks += 1
     def close(self): self.closed = True
     def cursor(self): return self
+    def pipeline(self): return nullcontext()
     def __enter__(self): return self
     def __exit__(self, *args): return False
     def execute(self, *args): pass

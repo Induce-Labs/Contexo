@@ -14,7 +14,7 @@ export function ChooseSpacesDialog({ itemId, folderId, onClose, onAdded }: { ite
   const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
-    void getAccessJwt().then(fetchSpaces).then(result => { if (active) setSpaces(result.items); }).catch(e => { if (active) setError(e instanceof Error ? e.message : "Could not load Spaces."); }).finally(() => { if (active) setLoading(false); });
+    void getAccessJwt().then(token => fetchSpaces(token, { reuse: true })).then(result => { if (active) setSpaces(result.items); }).catch(e => { if (active) setError(e instanceof Error ? e.message : "Could not load Spaces."); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
   useEffect(() => { function key(event: KeyboardEvent) { if (event.key === "Escape" && !busy) onClose(); } window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key); }, [onClose, busy]);
