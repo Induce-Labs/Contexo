@@ -5,6 +5,7 @@ import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { oauthProviderAuthServerMetadata } from "@better-auth/oauth-provider";
 import { prototypeOptions, prototypeBasePath, stagingMcpResource } from "../src/lib/auth/prototype-options.ts";
+import { signedOAuthQuery } from "../src/lib/auth/signed-oauth-query.ts";
 
 const live = process.argv.includes("--live-config");
 const baseURL = live ? "https://contexo-seven.vercel.app" : "https://contexo-staging.vercel.app";
@@ -145,6 +146,15 @@ try {
   const fresh = await send("/oauth2/authorize?" + freshQuery, undefined, cookie);
   const freshUrl = new URL(fresh.headers.get("location"), baseURL);
   assert.equal(freshUrl.pathname, "/auth/mcp-sign-in");
+  const googleStart = await send("/sign-in/social", {
+    provider: "google", disableRedirect: true, oauth_query: signedOAuthQuery(freshUrl.search),
+    callbackURL: freshUrl.href, errorCallbackURL: freshUrl.href,
+  });
+  assert.equal(googleStart.status, 200);
+  assert.equal(new URL((await googleStart.json()).url).origin, "https://accounts.google.com");
+  const expired = new URLSearchParams(freshUrl.search);
+  expired.set("exp", "1");
+  assert.throws(() => signedOAuthQuery(expired.toString()), /expired/);
   const freshLogin = await send("/sign-in/email", { email: existingEmail, password: existingPassword, oauth_query: freshUrl.search.slice(1) });
   assert.equal(freshLogin.status, 200);
   const freshData = await freshLogin.json();

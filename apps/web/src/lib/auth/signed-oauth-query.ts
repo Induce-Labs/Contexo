@@ -2,7 +2,8 @@
 export function signedOAuthQuery(search: string): string {
   const query = new URLSearchParams(search);
   const names = new Set(query.getAll("ba_param"));
-  if (!query.has("sig") || !names.size) {
+  const expiresAt = Number(query.get("exp")) * 1000;
+  if (query.getAll("sig").length !== 1 || !names.size || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
     throw new Error("The authorization request expired. Restart the connection.");
   }
   const signed = new URLSearchParams();
