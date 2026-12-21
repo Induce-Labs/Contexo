@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 
-import { safeInternalPath } from "@/lib/auth/redirects";
+import { safeInternalPath, verifyEmailPath } from "@/lib/auth/redirects";
 import { auth } from "@/lib/auth/server";
 
 export async function signInWithEmail(
@@ -17,10 +17,10 @@ export async function signInWithEmail(
     return { error: "Email and password are required." };
   }
 
-  const { error } = await auth.signIn.email({ email, password });
+  const { data, error } = await auth.signIn.email({ email, password });
   if (error) {
     return { error: error.message || "Failed to sign in. Try again." };
   }
 
-  redirect(next);
+  redirect(data?.user.emailVerified === false ? verifyEmailPath(next) : next);
 }
