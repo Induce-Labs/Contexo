@@ -119,9 +119,11 @@ function newAuthRequest(silent: boolean): Promise<string | null> {
   });
 }
 
-async function isCurrentAuthRequest(id: string): Promise<boolean> {
+async function readCurrentAuthRequest(id: string): Promise<AuthRequest | undefined> {
   const request = await readAuthRequest();
-  return request?.id === id && typeof request.expiresAt === "number" && request.expiresAt > Date.now();
+  if (request?.id === id && typeof request.expiresAt === "number" && request.expiresAt > Date.now()) {
+    return request;
+  }
 }
 
 async function storeAccessToken(token: string, requestId: string): Promise<ConnectedUser> {
@@ -130,8 +132,15 @@ async function storeAccessToken(token: string, requestId: string): Promise<Conne
   }
   const me = await fetchMe(token);
   return updateAuthStorage(async () => {
-    if (!await isCurrentAuthRequest(requestId)) {
+    const request = await readCurrentAuthRequest(requestId);
+    if (!request) {
       throw new Error("This sign-in request has expired. Open the extension and try again.");
+    }
+    if (request.silent) {
+      const { user } = await readStoredAuth();
+      if (user?.user_id !== me.user_id) {
+        throw new Error("The dashboard is signed into a different Contexo account. Reconnect in the extension popup.");
+      }
     }
     await chrome.storage.local.set({ [TOKEN_STORAGE_KEY]: token, [USER_STORAGE_KEY]: me });
     await chrome.storage.local.remove(AUTH_REQUEST_STORAGE_KEY);
@@ -1173,7 +1182,7 @@ chrome.runtime.onMessageExternal.addListener(
       return false;
     }
     void (async () => {
-      if (!await isCurrentAuthRequest(message.requestId)) {
+      if (!await readCurrentAuthRequest(message.requestId)) {
         throw new Error("This extension sign-in request has expired.");
       }
       if (message.type === "EXTENSION_AUTH_FAILED") {
@@ -1186,7 +1195,7 @@ chrome.runtime.onMessageExternal.addListener(
         sendResponse({ ok: true, user });
       })
       .catch(async (error: unknown) => {
-        if (await isCurrentAuthRequest(message.requestId)) settleRefreshWaiter(false);
+        if (await readCurrentAuthRequest(message.requestId)) settleRefreshWaiter(false);
         sendResponse({
           ok: false,
           error: error instanceof Error ? error.message : "Extension auth failed",

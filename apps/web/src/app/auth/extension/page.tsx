@@ -8,7 +8,15 @@ import { getAccessJwt } from "@/lib/auth/access-token";
 import { authClient } from "@/lib/auth/client";
 import { verifyEmailPath } from "@/lib/auth/redirects";
 
-type Phase = "loading" | "signing_in" | "handing_off" | "done" | "error";
+type Phase = "loading" | "choosing_account" | "signing_in" | "handing_off" | "done" | "error";
+
+type AccountChoice = {
+  id: string;
+  email: string;
+  extensionId: string;
+  requestId: string | null;
+  next: string;
+};
 
 type ChromeRuntimeLike = {
   sendMessage: (
@@ -65,12 +73,35 @@ function isExpiredRequest(error: string): boolean {
     error === "This sign-in request has expired. Open the extension and try again.";
 }
 
+async function handOffSession(
+  extensionId: string,
+  requestId: string | null,
+  accountId: string | undefined,
+  isCancelled: () => boolean,
+): Promise<void> {
+  const accessToken = await getAccessJwt();
+  if (isCancelled()) return;
+
+  if (accountId) {
+    const payload = JSON.parse(atob(accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))) as { sub?: unknown };
+    if (payload.sub !== accountId) {
+      throw new Error("Your Contexo account changed. Try again to choose an account.");
+    }
+  }
+
+  const result = await sendExtensionMessage(extensionId, { type: "EXTENSION_AUTH", requestId, accessToken });
+  if (!result.ok) {
+    throw new Error(result.error || "Extension rejected the sign-in handoff.");
+  }
+}
+
 export default function ExtensionAuthPage() {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>("loading");
   const [error, setError] = useState<string | null>(null);
   const [extensionId, setExtensionId] = useState<string | null>(null);
   const [silent, setSilent] = useState(false);
+  const [accountChoice, setAccountChoice] = useState<AccountChoice | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -123,18 +154,14 @@ export default function ExtensionAuthPage() {
           return;
         }
 
-        setPhase("handing_off");
-        const accessToken = await getAccessJwt();
-        if (cancelled) return;
-
-        const payload = await sendExtensionMessage(id, {
-          type: "EXTENSION_AUTH",
-          requestId,
-          accessToken,
-        });
-        if (!payload.ok) {
-          throw new Error(payload.error || "Extension rejected the sign-in handoff.");
+        if (!isSilent) {
+          setAccountChoice({ id: data.user.id, email: data.user.email, extensionId: id, requestId, next });
+          setPhase("choosing_account");
+          return;
         }
+
+        setPhase("handing_off");
+        await handOffSession(id, requestId, undefined, () => cancelled);
 
         if (!cancelled) {
           setPhase("done");
@@ -168,6 +195,17 @@ export default function ExtensionAuthPage() {
     };
   }, [router]);
 
+  async function continueAs(account: AccountChoice): Promise<void> {
+    setPhase("handing_off");
+    try {
+      await handOffSession(account.extensionId, account.requestId, account.id, () => false);
+      setPhase("done");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Extension sign-in failed.");
+      setPhase("error");
+    }
+  }
+
   if (silent && (phase === "loading" || phase === "handing_off" || phase === "done")) {
     return (
       <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-center px-6 py-12">
@@ -179,6 +217,25 @@ export default function ExtensionAuthPage() {
   return (
     <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-center px-6 py-12">
       <h1 className="text-2xl font-semibold tracking-tight text-foreground">Extension sign-in</h1>
+
+      {phase === "choosing_account" && accountChoice ? (
+        <div className="mt-4 flex flex-col gap-3">
+          <p className="text-sm text-muted">Choose which Contexo account the extension will save to.</p>
+          <button
+            type="button"
+            className="rounded-full bg-ink px-4 py-2.5 text-sm font-semibold text-on-ink transition hover:opacity-90"
+            onClick={() => void continueAs(accountChoice)}
+          >
+            Continue as {accountChoice.email}
+          </button>
+          <Link
+            className="rounded-full border border-border bg-surface px-4 py-2.5 text-center text-sm font-semibold text-foreground transition hover:bg-accent-soft"
+            href={`/auth/sign-in?choose_account=1&next=${encodeURIComponent(accountChoice.next)}`}
+          >
+            Use another account
+          </Link>
+        </div>
+      ) : null}
 
       {phase === "loading" || phase === "signing_in" || phase === "handing_off" ? (
         <p className="mt-4 text-sm text-muted">

@@ -16,11 +16,14 @@ export default function SignInPage() {
   const [googlePending, setGooglePending] = useState(false);
   const [oauthErrorMessage, setOauthErrorMessage] = useState<string | null>(null);
   const [nextPath, setNextPath] = useState("/recents");
+  const [chooseAccount, setChooseAccount] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const next = safeInternalPath(params.get("next"));
     setNextPath(next);
+    const switchingExtensionAccount = params.get("choose_account") === "1" && next.startsWith("/auth/extension?");
+    setChooseAccount(switchingExtensionAccount);
 
     const oauthError = params.get("error");
     const oauthErrorDescription = params.get("error_description");
@@ -29,6 +32,7 @@ export default function SignInPage() {
         ? "Google sign-in was cancelled."
         : oauthErrorDescription || (oauthError ? "Google sign-in failed." : null);
     setOauthErrorMessage(message);
+    if (switchingExtensionAccount) return;
 
     // If a session already exists (e.g. successful OAuth landing), leave the sign-in page.
     void (async () => {
@@ -47,11 +51,12 @@ export default function SignInPage() {
     setGooglePending(true);
     setGoogleError(null);
     try {
-      const errorCallback = `/auth/sign-in?next=${encodeURIComponent(nextPath)}`;
+      const errorCallback = `/auth/sign-in?${chooseAccount ? "choose_account=1&" : ""}next=${encodeURIComponent(nextPath)}`;
       const { error } = await authClient.signIn.social({
         provider: "google",
         callbackURL: nextPath,
         errorCallbackURL: errorCallback,
+        ...(chooseAccount ? { additionalParams: { prompt: "select_account" } } : {}),
       });
       if (error) {
         setGoogleError(error.message || "Google sign-in failed.");
