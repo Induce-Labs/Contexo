@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 
 import { SignOutButton } from "@/components/sign-out-button";
+import { clearAccessJwt } from "@/lib/auth/access-token";
 import { authClient } from "@/lib/auth/client";
+import { dashboardSignOutEvent } from "@/lib/auth/sign-out";
 
 type Account = {
   name: string | null;
@@ -24,6 +26,12 @@ export function AccountMenu() {
 
   useEffect(() => {
     let cancelled = false;
+    function onStorage(event: StorageEvent) {
+      if (event.key !== dashboardSignOutEvent) return;
+      clearAccessJwt();
+      window.location.replace("/auth/sign-in");
+    }
+    window.addEventListener("storage", onStorage);
     authClient
       .getSession()
       .then(({ data, error }) => {
@@ -48,6 +56,7 @@ export function AccountMenu() {
       });
     return () => {
       cancelled = true;
+      window.removeEventListener("storage", onStorage);
     };
   }, []);
 

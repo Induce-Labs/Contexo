@@ -1,4 +1,5 @@
 import type { ExtensionRequest, ExtensionResponse, PageCapturePayload } from "../shared/messages";
+import { getWebAppOrigin } from "../lib/config";
 import {
   canonicalInstagramProfileUrl,
   detectInstagramPageKind,
@@ -1211,3 +1212,10 @@ function boot(): void {
 }
 
 boot();
+
+if (window.location.origin === getWebAppOrigin() && window === window.top) {
+  window.addEventListener("contexo-dashboard-signed-out", () => {
+    if (!isExtensionContextValid()) return;
+    void chrome.runtime.sendMessage({ type: "DASHBOARD_SIGNED_OUT" } satisfies ExtensionRequest).catch(() => undefined);
+  });
+}

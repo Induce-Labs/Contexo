@@ -25,6 +25,7 @@ export type ConnectedUser = {
 };
 
 export type ExtensionAuthMessage =
+  | { type: "EXTENSION_CONFIRM_SIGN_OUT"; requestId: string }
   | { type: "EXTENSION_AUTH"; accessToken: string; requestId: string }
   | { type: "EXTENSION_AUTH_FAILED"; error: string; requestId: string };
 
@@ -35,6 +36,7 @@ export type InstagramTargetPayload = {
 };
 
 export type ExtensionRequest =
+  | { type: "DASHBOARD_SIGNED_OUT" }
   | { type: "GET_PAGE_CAPTURE" }
   | { type: "GET_LAST_CONTEXT_IMAGE" }
   | { type: "GET_LAST_YOUTUBE_URL" }

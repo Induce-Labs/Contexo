@@ -94,7 +94,7 @@ function updateAuthStorage<T>(write: () => Promise<T>): Promise<T> {
   return pending;
 }
 
-type AuthRequest = { id: string; expiresAt: number; silent?: boolean };
+type AuthRequest = { id: string; expiresAt: number; silent?: boolean; signOut?: boolean };
 
 async function readAuthRequest(): Promise<AuthRequest | undefined> {
   const stored = await chrome.storage.local.get(AUTH_REQUEST_STORAGE_KEY);
@@ -133,7 +133,7 @@ async function storeAccessToken(token: string, requestId: string): Promise<Conne
   const me = await fetchMe(token);
   return updateAuthStorage(async () => {
     const request = await readCurrentAuthRequest(requestId);
-    if (!request) {
+    if (!request || request.signOut) {
       throw new Error("This sign-in request has expired. Open the extension and try again.");
     }
     if (request.silent) {
@@ -222,6 +222,22 @@ async function beginSignIn(): Promise<string> {
 async function signOut(): Promise<void> {
   settleRefreshWaiter(false);
   await updateAuthStorage(() => chrome.storage.local.remove([TOKEN_STORAGE_KEY, USER_STORAGE_KEY, AUTH_REQUEST_STORAGE_KEY]));
+}
+
+async function beginSignOut(): Promise<void> {
+  settleRefreshWaiter(false);
+  const requestId = crypto.randomUUID();
+  await updateAuthStorage(async () => {
+    await chrome.storage.local.remove([TOKEN_STORAGE_KEY, USER_STORAGE_KEY, AUTH_REQUEST_STORAGE_KEY]);
+    await chrome.storage.local.set({ [AUTH_REQUEST_STORAGE_KEY]: {
+      id: requestId, signOut: true, expiresAt: Date.now() + 60_000,
+    } });
+  });
+  const url = new URL("/auth/extension", getWebAppOrigin());
+  url.searchParams.set("extension_id", chrome.runtime.id);
+  url.searchParams.set("request_id", requestId);
+  url.searchParams.set("sign_out", "1");
+  await chrome.tabs.create({ url: url.href, active: true });
 }
 
 async function openDashboard(): Promise<void> {
@@ -1177,9 +1193,19 @@ chrome.runtime.onMessageExternal.addListener(
       return false;
     }
 
-    if (typeof message.requestId !== "string" || (message.type !== "EXTENSION_AUTH" && message.type !== "EXTENSION_AUTH_FAILED")) {
+    if (typeof message.requestId !== "string" || (message.type !== "EXTENSION_AUTH" && message.type !== "EXTENSION_AUTH_FAILED" && message.type !== "EXTENSION_CONFIRM_SIGN_OUT")) {
       sendResponse({ ok: false, error: "Invalid extension auth message." });
       return false;
+    }
+    if (message.type === "EXTENSION_CONFIRM_SIGN_OUT") {
+      void updateAuthStorage(async () => {
+        const request = await readCurrentAuthRequest(message.requestId);
+        if (!request?.signOut) throw new Error("This extension sign-out request has expired.");
+        await chrome.storage.local.remove(AUTH_REQUEST_STORAGE_KEY);
+      }).then(() => sendResponse({ ok: true, message: "Sign-out confirmed." }), () => {
+        sendResponse({ ok: false, error: "This extension sign-out request has expired." });
+      });
+      return true;
     }
     void (async () => {
       if (!await readCurrentAuthRequest(message.requestId)) {
@@ -1208,7 +1234,7 @@ chrome.runtime.onMessageExternal.addListener(
 chrome.runtime.onMessage.addListener(
   (
     message: ExtensionRequest,
-    _sender: chrome.runtime.MessageSender,
+    sender: chrome.runtime.MessageSender,
     sendResponse: (response: ExtensionResponse) => void,
   ) => {
     if (message.type === "SET_INSTAGRAM_MENU") {
@@ -1242,8 +1268,16 @@ chrome.runtime.onMessage.addListener(
       return true;
     }
 
+    if (message.type === "DASHBOARD_SIGNED_OUT") {
+      if (!isAllowedWebOrigin(sender.origin)) return false;
+      void signOut().then(() => sendResponse({ ok: true, message: "Signed out." }), () => {
+        sendResponse({ ok: false, error: "Extension sign-out failed." });
+      });
+      return true;
+    }
+
     if (message.type === "SIGN_OUT") {
-      void signOut()
+      void beginSignOut()
         .then(() => {
           sendResponse({ ok: true, message: "Signed out." });
         })
@@ -1333,7 +1367,7 @@ chrome.runtime.onMessage.addListener(
     }
 
     if (message.type === "SAVE_IMAGE") {
-      const tabId = _sender.tab?.id;
+      const tabId = sender.tab?.id;
       if (tabId === undefined) {
         sendResponse({ ok: false, error: "No tab available to save this image." });
         return false;

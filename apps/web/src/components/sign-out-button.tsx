@@ -1,28 +1,29 @@
 "use client";
 
-import { useFormStatus } from "react-dom";
+import { useActionState } from "react";
 
-import { signOutAction } from "@/components/sign-out-action";
-import { clearAccessJwt } from "@/lib/auth/access-token";
-
-function SignOutSubmitButton() {
-  const { pending } = useFormStatus();
-
-  return (
-    <button
-      type="submit"
-      disabled={pending}
-      className="w-full rounded-xl px-3 py-2 text-left text-sm font-medium text-muted-strong hover:bg-accent-soft hover:text-foreground disabled:opacity-60"
-    >
-      {pending ? "Signing out…" : "Sign out"}
-    </button>
-  );
-}
+import { signOutDashboard } from "@/lib/auth/sign-out";
 
 export function SignOutButton() {
+  const [error, action, pending] = useActionState(async () => {
+    try {
+      await signOutDashboard();
+      window.location.replace("/auth/sign-in");
+      return null;
+    } catch {
+      return "Could not sign out. Please try again.";
+    }
+  }, null as string | null);
   return (
-    <form action={signOutAction} onSubmit={clearAccessJwt}>
-      <SignOutSubmitButton />
+    <form action={action}>
+      <button
+        type="submit"
+        disabled={pending}
+        className="w-full rounded-xl px-3 py-2 text-left text-sm font-medium text-muted-strong hover:bg-accent-soft hover:text-foreground disabled:opacity-60"
+      >
+        {pending ? "Signing out…" : "Sign out"}
+      </button>
+      {error ? <p role="alert" className="px-3 text-xs text-[var(--danger)]">{error}</p> : null}
     </form>
   );
 }

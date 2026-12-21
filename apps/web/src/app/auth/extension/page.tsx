@@ -7,8 +7,9 @@ import { useEffect, useState } from "react";
 import { getAccessJwt } from "@/lib/auth/access-token";
 import { authClient } from "@/lib/auth/client";
 import { verifyEmailPath } from "@/lib/auth/redirects";
+import { signOutDashboard } from "@/lib/auth/sign-out";
 
-type Phase = "loading" | "choosing_account" | "signing_in" | "handing_off" | "done" | "error";
+type Phase = "loading" | "choosing_account" | "signing_in" | "signing_out" | "handing_off" | "done" | "error";
 
 type AccountChoice = {
   id: string;
@@ -108,6 +109,7 @@ export default function ExtensionAuthPage() {
     const rawId = params.get("extension_id");
     const requestId = params.get("request_id");
     const isSilent = params.get("silent") === "1";
+    const signingOut = params.get("sign_out") === "1";
     setSilent(isSilent);
 
     if (!isExtensionId(rawId)) {
@@ -122,6 +124,16 @@ export default function ExtensionAuthPage() {
 
     async function run(): Promise<void> {
       try {
+        if (signingOut) {
+          await Promise.resolve();
+          if (cancelled) return;
+          setPhase("signing_out");
+          const result = await sendExtensionMessage(id, { type: "EXTENSION_CONFIRM_SIGN_OUT", requestId });
+          if (!result.ok) throw new Error(result.error || "Could not confirm extension sign-out.");
+          await signOutDashboard();
+          window.location.replace("/auth/sign-in");
+          return;
+        }
         const { data } = await authClient.getSession();
         if (cancelled) return;
 
@@ -216,7 +228,9 @@ export default function ExtensionAuthPage() {
 
   return (
     <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-center px-6 py-12">
-      <h1 className="text-2xl font-semibold tracking-tight text-foreground">Extension sign-in</h1>
+      <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+        {phase === "signing_out" ? "Signing out of Contexo…" : "Extension sign-in"}
+      </h1>
 
       {phase === "choosing_account" && accountChoice ? (
         <div className="mt-4 flex flex-col gap-3">
