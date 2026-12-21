@@ -152,7 +152,7 @@ def verify_access_token(token: str) -> AuthenticatedUser:
     except AuthMisconfiguredError:
         raise
     except jwt.PyJWTError as exc:
-        logger.info("jwt_verification_failed", error_type=type(exc).__name__)
+        logger.warning("jwt_verification_failed", error_type=type(exc).__name__)
         raise UnauthorizedError("Invalid or expired access token") from exc
 
     user_id = claims.get("sub") or claims.get("id")

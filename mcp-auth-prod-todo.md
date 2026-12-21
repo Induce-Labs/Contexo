@@ -102,9 +102,18 @@ The staging web and API targets use the prototype.
   confidential client redirect to the Vercel-hosted login route.
 - [x] Run the live-configuration synthetic OAuth/password rehearsal and
   19 focused API tests, including signed wrong-issuer and wrong-audience rejection.
-- [ ] Verify live issuer cutover and browser sign-in on `contexo-seven.vercel.app`.
-- [ ] Verify existing Google and password users, extension save, and OAuth consent
-  and retrieval in both ChatGPT and Claude using the live endpoint.
+- [x] Verify live issuer cutover and browser sign-in on `contexo-seven.vercel.app`.
+  Vercel was promoted after the API issuer switch. A subsequent API rebuild
+  resolved the initial HTTP 401. A synthetic self-hosted credential returned
+  HTTP 200 from the live current-user endpoint and zero inherited Spaces.
+  The user confirmed Google sign-in, original content and production extension
+  sign-in worked with the same account. The synthetic credential was disabled
+  and its sessions expired after verification.
+- [x] Build the production extension with the verified auth request timeout and
+  confirm its manifest and API target use the live deployment.
+- [ ] Confirm existing email/password user sign-in in a browser.
+- [ ] Verify a new save via the live production extension.
+- [ ] Verify live OAuth consent and retrieval in both ChatGPT and Claude.
 - [ ] Configure email delivery and enable verified new email/password signup.
 
 ------------------------------------------------------------------------
