@@ -124,14 +124,6 @@ async function storeAccessToken(token: string, requestId: string): Promise<Conne
   });
 }
 
-async function getAccessToken(): Promise<string> {
-  const { token } = await readStoredAuth();
-  if (!token) {
-    throw new Error("Sign in to Contexo before saving.");
-  }
-  return token;
-}
-
 type RefreshWaiter = {
   resolve: (ok: boolean) => void;
   timeoutId: ReturnType<typeof setTimeout>;
@@ -215,16 +207,8 @@ async function openDashboard(): Promise<void> {
 }
 
 async function getAuthState(): Promise<ConnectedUser | null> {
-  const { token, user: cached } = await readStoredAuth();
-  if (!token && !cached) {
-    return null;
-  }
-
-  if (await refreshAccessToken()) {
-    return (await readStoredAuth()).user;
-  }
-  await chrome.storage.local.remove([TOKEN_STORAGE_KEY, USER_STORAGE_KEY]);
-  return null;
+  const { token, user } = await readStoredAuth();
+  return token && isJwtAccessToken(token) ? user : null;
 }
 
 async function withFreshAccessToken<T>(run: (token: string) => Promise<T>): Promise<T> {
@@ -424,15 +408,10 @@ async function flashBadge(text: string, clearAfterMs = 2500): Promise<void> {
 }
 
 async function ensureSignedInOrPrompt(): Promise<string> {
-  try {
-    await getAccessToken();
-    if (await refreshAccessToken()) return await getAccessToken();
-    await chrome.storage.local.remove([TOKEN_STORAGE_KEY, USER_STORAGE_KEY]);
-    throw new Error(REFRESH_SESSION_ERROR);
-  } catch {
-    await beginSignIn();
-    throw new Error("Sign in to Contexo before saving.");
-  }
+  const { token, user } = await readStoredAuth();
+  if (token && user && isJwtAccessToken(token)) return token;
+  await beginSignIn();
+  throw new Error("Sign in to Contexo before saving.");
 }
 
 function bestPageTitle(page: PageCapturePayload, fallback?: string): string {

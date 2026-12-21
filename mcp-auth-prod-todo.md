@@ -1075,18 +1075,108 @@ A successful test follows this user journey:
 - [x] Create a separate Railway project `contexo-development` with a
     `development` environment. Project ID `c688095b-62be-4dfa-afd6-a3f5a2182ebe`,
     environment ID `bf015f85-9843-438f-b2b7-76616d4c8d72`.
-- [ ] Provision the development API and four private services. Railway
-    rejected service creation because the workspace reached its free-plan
-    resource limit. The development project is empty. Provision distinct
-    development credentials and storage before starting the services.
-- [ ] Publish the development ref and deploy a branch-scoped Preview in
-    the existing Vercel `contexo` project after a development API is ready.
-    The project currently has only production Auth variables. Configure
-    Preview variables for `development` only, then configure development
-    OAuth and verify the hosted frontend, API, workers and MCP together.
-    Staging infrastructure and production settings were left in place.
+- [x] Provision the development API and four private services. All five
+    Railway deployments succeeded from development commit `63e06aa`.
+    Verified that only the API has a public domain; each worker has no
+    public domain or TCP proxy. Restricted development database logins,
+    development storage and independent internal mTLS credentials were used.
+- [x] Publish the development ref and deploy a branch-scoped Preview in
+    the existing Vercel `contexo` project. Preview `dpl_ApM9sQsvFjEJM84fQSDDCkkoJhKV`
+    reached Ready with development-only Preview variables. The branch alias
+    is `https://contexo-git-development-aiavatar082-5700.vercel.app`.
+    The production domain and settings were not changed.
+- [x] Verify development HTTPS and OAuth discovery. API and MCP readiness
+    returned HTTP 200, unauthenticated REST and MCP calls returned HTTP 401,
+    and discovery reported the development Neon issuer. MCP endpoint:
+    `https://api-development-6311b4bd.up.railway.app/knowledge/mcp`.
+- [x] Verify hosted scoped extraction and automatic derivation with synthetic
+    text. Collection capture did not enqueue deep extraction, Space membership
+    produced a scoped job, and the deployed dispatcher, processor and
+    derivation worker completed work on the development database.
+- [x] Verify hosted storage broker with a synthetic uploaded text file. The
+    scoped job completed on its first attempt, extracted text matched the
+    fixture, and its persisted input reference matched the SHA-256, byte size
+    and manifest ID in development storage. Automatic derivation completed on
+    the second attempt after the temporary test-owner enrollment was restored;
+    enrollment was removed after completion. The result remains labeled
+    `legacy_unverified` by the existing scoped completion function; stronger
+    broker-backed result attestation remains open in the ingestion checklist.
+- [ ] Verify authenticated development Preview login and actual ChatGPT and
+    Claude OAuth/retrieval using the approved development account. The hosted
+    frontend and discovery are ready; external client sign-in is still pending.
+- [x] Rehearse development migration 067 and verify one-time Google Drive and
+    Notion OAuth state consumption using the restricted API role. The
+    migration was applied to development; rollback-only synthetic callback
+    tests rejected replay. API regression: 201 passed, 11 skipped. The actual
+    browser-saved image downloaded and produced 11 OCR blocks locally.
+- [x] Deploy the updated development API and extraction processor and
+    configure the explicitly approved development provider credentials.
+    All five Railway services deployed `eb6ad6e` from main. The provider
+    worker role has owner-enrolled import access and no access to extraction
+    jobs or provider token ciphertext. The existing Drive connection
+    refreshed and listed 50 real files; Notion listed one real resource.
+    The exact previously failed browser image completed scoped OCR on the
+    first new attempt (364 extracted characters), and derivation completed.
+- [ ] Verify a fresh provider OAuth connection/import and ChatGPT/Claude
+    connection on the production dashboard. Existing provider listing and
+    unauthenticated endpoint checks passed; real user authorization remains.
+    ChatGPT's production consent was restored by adding the exact HTTPS
+    dashboard origin to development Neon Auth. The owner has an active
+    all-Space ChatGPT grant. Existing Space results were backfilled on the
+    shared development database: 15 derivation jobs completed and one image
+    was skipped for having no OCR text. The restricted API role successfully
+    retrieved a known indexed source from each of the three Spaces. A
+    broader semantic cutoff of 0.30 with the Cohere rerank cutoff of 0.35
+    recovered business-growth and customer-relationship evidence; the
+    unrelated Mars budget query returned zero passages. External-client
+    retrieval was then confirmed by the tester in ChatGPT; hosted logs
+    recorded successful `search_space_knowledge` calls after deployment.
+- [x] Verify real production-dashboard ChatGPT OAuth and content retrieval.
+    The owner has an active all-Space ChatGPT grant, and the hosted API
+    recorded completed MCP search calls following reindexing.
+- [ ] Verify complete Space inventory from the real external clients.
+    The new `list_space_sources` tool distinguishes saved membership from
+    relevance-ranked search. The restricted development API role verified
+    paginated inventories of 6, 1 and 9 items across the existing Spaces;
+    unauthorized Space IDs were denied. Regression: 201 passed, 11 skipped.
+    The user approved deployment; GitHub PR #9 merged the tested commit
+    `7c19f9d` with identical source into `main` at `7c20877`. Railway API
+    deployment `314a1eb8-9682-4fbb-8bb7-2081a1177813` succeeded. API/MCP
+    readiness and OAuth discovery returned 200; unauthenticated tools/list
+    returned 401. Await hosted client inventory verification.
+    ChatGPT settings initially exposed four stale tools. Refresh tools
+    succeeded and the plugin catalog then displayed all five read tools;
+    the user subsequently confirmed it found the FLUTTER DEV item by title.
+- [ ] Verify direct reading of a named saved source in external clients.
+    FLUTTER DEV had 21,195 saved Notion characters but an older webpage
+    result indexing only 440 characters. Re-queued through the normal Space
+    service and verified the scoped text result and all 18 child chunks.
+    The read-only source reader passed real restricted-owner checks for
+    15 readable items, one no-text image, pagination (21,611 indexed
+    characters over four pages), and unknown/unauthorized item rejection.
+    Natural Flutter queries returned evidence from research - AI and the
+    unrelated budget query returned no evidence. Regression: 201 passed,
+    11 skipped. The user approved deployment; commit `d9bf476` was pushed to
+    main and Railway API deployment `2f91bee8-1780-482b-9d18-a8ab9d520014`
+    succeeded. Refreshed ChatGPT's connector and verified all six read tools,
+    including `read_space_source`, appear in the live tool catalog. Client
+    source-read output verification remains pending.
+- [ ] Verify production-dashboard Claude OAuth and content retrieval.
 
 ## 12. Production promotion checklist
+
+- [x] Build the MCP sidebar setup page and separate production browser
+    extension. The sidebar exposes the MCP URL and copyable OAuth setup
+    instructions for ChatGPT and Claude. The production extension is built
+    with `https://contexo-seven.vercel.app` as its only auth handoff origin.
+- [x] Apply migration 068 to the shared development Neon database. The
+    restricted API login verified that the second verified account could
+    establish a private workspace with zero access to existing users' saved
+    items or Spaces. The verification transaction was rolled back. The full
+    API suite passed 201 tests with 11 skipped, and the web and extension
+    builds passed.
+- [ ] Verify live account switching and the MCP sidebar clipboard controls
+    in the signed-in browser using the updated production extension.
 
 Do not promote solely because local or disposable-branch tests pass.
 
@@ -1107,7 +1197,24 @@ Do not promote solely because local or disposable-branch tests pass.
     feature-flag rollback. Database restore rehearsal is a separate operation.
 -   [ ] Production secrets and database credentials provisioned
     separately.
--   [ ] Production deployment explicitly approved.
+-   [x] Production GitHub main merge and migration application explicitly
+    approved by the user on 2026-12-20. The empty application schema on
+    Neon `production` (`br-wild-violet-bixx4m26`) was initialized atomically
+    after rollback-only rehearsal of migrations 001–067. A fresh read
+    verified 67 ledger entries, 67 execution artifacts and all nine
+    existing Neon Auth tables. GitHub main and development both point to
+    `eb6ad6e`. At the user's request the production Vercel dashboard
+    temporarily shares the existing development Railway API, restricted
+    workers, development Neon Auth, and development database/storage.
+    The independent production database retains the initialized schema.
+    Cross-branch comparison verified 48 public tables, 469 columns,
+    616 constraints, 171 indexes, and 211 public/lease functions;
+    historical migration ledger aliases differ, and nine function definitions
+    differ only in whitespace. Production dashboard, CORS preflight, API
+    readiness, and MCP discovery returned HTTP 200; private worker services
+    have no public domains or proxies. Provider routes returned HTTP 401
+    without a token. Vercel deployment `dpl_6LEAz4NQJAKrMP8DteMYLPkf3WNv`
+    is Ready at `https://contexo-seven.vercel.app`.
 -   [ ] Production smoke test completed after deployment.
 
 ### Promotion and rollback preparation
