@@ -34,6 +34,81 @@ plans, schema changes, OAuth configuration, and integration testing.
 
 ------------------------------------------------------------------------
 
+### Self-hosted Better Auth staging prototype
+
+- [x] Deploy the staging issuer under `contexo-staging.vercel.app/api/auth-prototype`.
+  Live discovery and the staging MCP resource advertise that issuer. Both
+  published client identities route to the staging sign-in page.
+- [x] Verify the Google callback and sign-in from the teammate's affected network.
+  The Google callback returns to the staging Vercel host. A fresh Google user
+  reached the dashboard and has zero inherited Spaces.
+- [x] Verify live ChatGPT consent and empty-Space discovery for a fresh Google
+  account. The reported result matches the staging grant and refresh token records.
+- [x] Verify the staging save API using a synthetic account. Sign-in and the
+  restricted API succeeded, item creation returned 201, and Collection returned
+  the saved item. The staging-only browser extension build compiled.
+- [x] Verify a new Google account can create its own Space and add items.
+  The disposable database shows one new owner, one Space and two saved items.
+  The saved text completed extraction and indexing. The scoped worker fence
+  now enrolls verified new Google owners.
+- [x] Restore the existing MCP inventory and direct source reader to staging.
+  API deployment succeeded, 19 focused tests passed, and the restricted
+  owner-scoped database query returned two sources with one indexed source
+  and one readable text block. The LinkedIn personalized feed URL failed
+  provider extraction; it remains a saved, unsearchable source.
+- [x] Repeat the inventory and direct source read in ChatGPT and Claude after
+  the staging API update. The teammate reported both clients worked with her
+  `helloo` Space after redeployment. Staging confirms active grants and valid
+  refresh-token records for both clients on that owner. The restricted
+  database verification independently confirmed both saved items and the
+  readable indexed text. Client replies are user-reported.
+- [x] Preserve the approved existing Google user's staging owner ID and its
+  four Space associations when seeding the isolated auth schema.
+- [x] Complete live Claude sign-in, consent, and Space discovery in Claude.
+  The teammate reported successful retrieval and the disposable branch
+  contains the corresponding live Claude grant and refresh token.
+- [x] Confirm the previously used Google account opens its four Spaces in the
+  staging browser. The user reported success; the staging database confirms a
+  current migrated-account session and four preserved Space associations.
+- [ ] Confirm the migrated account retrieves its original content in both clients.
+- [x] Verify a browser extension handoff and save on the teammate's machine.
+  The user reported the browser test succeeded.
+- [ ] Verify new email/password registration with email verification. The
+  prototype currently supports Google for new staging accounts. The user
+  confirmed there is no SMTP or transactional email provider configured and
+  explicitly deferred new email/password registration until development.
+- [x] Retest OAuth refresh, revocation, reconnection and cross-account isolation.
+  The user reported these checks passed on the self-hosted staging prototype.
+- [ ] Record a signed wrong-issuer negative test specifically against the
+  self-hosted issuer.
+- [ ] Rehearse development account migration for all existing account types
+  and document rollback before replacing the development issuer.
+
+The auth runtime role is restricted to `contexo_auth_prototype` in the disposable
+staging branch. The role cannot read application Spaces or managed Auth users.
+The staging web and API targets use the prototype.
+
+### Live self-hosted Auth migration
+
+- [x] Audit the production-facing development database and retain the managed
+  identity records for rollback.
+- [x] Copy all eight existing identities with the same IDs and verify both
+  credential hashes match. The database retained 10 application owners,
+  nine Spaces and 204 saved items. Seven Spaces belong to the migrated identities.
+- [x] Restrict the new runtime role to the auth schema, with no read privileges
+  on application Spaces or managed Auth users.
+- [x] Verify the new Google callback, OAuth discovery and Ed25519 signing keys
+  on the additive live Vercel deployment. Both clients and Claude's alternate
+  confidential client redirect to the Vercel-hosted login route.
+- [x] Run the live-configuration synthetic OAuth/password rehearsal and
+  19 focused API tests, including signed wrong-issuer and wrong-audience rejection.
+- [ ] Verify live issuer cutover and browser sign-in on `contexo-seven.vercel.app`.
+- [ ] Verify existing Google and password users, extension save, and OAuth consent
+  and retrieval in both ChatGPT and Claude using the live endpoint.
+- [ ] Configure email delivery and enable verified new email/password signup.
+
+------------------------------------------------------------------------
+
 ## 1. Existing architecture and audit findings
 
 The existing implementation includes: - Next.js frontend. - FastAPI

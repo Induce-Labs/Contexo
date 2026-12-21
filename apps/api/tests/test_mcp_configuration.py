@@ -11,6 +11,9 @@ from pydantic import ValidationError
 
 from app.api.routes.mcp_oauth_grants import GrantRequest
 from app.mcp_server import create_mcp_app, _verify_oauth_token
+from app.core import auth as api_auth
+from app.core.config import Settings
+from app.core.errors import UnauthorizedError
 from app.services import mcp_tokens
 from app import mcp_server
 from fastmcp import FastMCP
@@ -79,6 +82,22 @@ def test_oauth_grant_requires_explicit_scope():
     for invalid in ({}, {"space_ids": []}, {"all_spaces": True, "space_ids": [space]}):
         with pytest.raises(ValidationError):
             GrantRequest(client_id=client_id, **invalid)
+
+
+def test_self_hosted_web_token_rejects_wrong_issuer_and_mcp_audience(monkeypatch):
+    origin = "https://contexo-seven.vercel.app"
+    issuer = origin + "/api/auth-prototype"
+    key = Ed25519PrivateKey.generate()
+    monkeypatch.setattr(api_auth, "get_settings", lambda: Settings(NEON_AUTH_BASE_URL=issuer))
+    monkeypatch.setattr(api_auth, "_auth_origin", lambda: origin)
+    monkeypatch.setattr(api_auth, "_public_key_for_token", lambda _: key.public_key())
+    claims = dict(iss=issuer, aud=origin, sub=str(uuid4()), exp=datetime.now(timezone.utc)+timedelta(minutes=5))
+    def signed(**changes):
+        return jwt.encode({**claims, **changes}, key, algorithm="EdDSA")
+    assert api_auth.verify_access_token(signed()).user_id == claims["sub"]
+    for token in (signed(iss=origin), signed(aud="https://api-development-6311b4bd.up.railway.app/knowledge/mcp")):
+        with pytest.raises(UnauthorizedError):
+            api_auth.verify_access_token(token)
 
 
 def test_conversational_search_defaults_to_every_authorized_space(monkeypatch):

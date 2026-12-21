@@ -134,15 +134,18 @@ _JWT_CLOCK_SKEW_LEEWAY_SECONDS = 60
 
 def verify_access_token(token: str) -> AuthenticatedUser:
     origin = _auth_origin()
+    settings = get_settings()
+    self_hosted = settings.self_hosted_auth
     try:
         signing_key = _public_key_for_token(token)
         claims = jwt.decode(
             token,
             key=signing_key,
             algorithms=["EdDSA"],
-            issuer=origin,
+            issuer=settings.neon_auth_base_url if self_hosted else origin,
             audience=origin,
             leeway=_JWT_CLOCK_SKEW_LEEWAY_SECONDS,
+            options={"require": ["iss", "aud", "exp", "sub"]} if self_hosted else None,
         )
     except UnauthorizedError:
         raise
