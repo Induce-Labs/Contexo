@@ -118,6 +118,7 @@ export default function McpSignIn() {
           body: JSON.stringify({
             provider: "google",
             disableRedirect: true,
+            additionalParams: { prompt: "select_account" },
             oauth_query: signedOAuthQuery(callback.search),
             callbackURL: callback.href,
             errorCallbackURL: callback.href,

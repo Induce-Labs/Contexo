@@ -65,7 +65,9 @@ export function prototypeOptions({
       oauthProvider({
         loginPage: "/auth/mcp-sign-in",
         consentPage: "/auth/mcp-consent",
-        selectAccount: { page: "/auth/mcp-sign-in", shouldRedirect: () => false },
+        // Reconnects and first-time connections use the same authorize endpoint.
+        // Require an explicit account choice for every interactive request.
+        selectAccount: { page: "/auth/mcp-sign-in", shouldRedirect: () => true },
         scopes: ["openid", "profile", "email", "offline_access"],
         grantTypes: ["authorization_code", "refresh_token"],
         resources: [resource],

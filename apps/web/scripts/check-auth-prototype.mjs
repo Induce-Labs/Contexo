@@ -106,7 +106,14 @@ try {
   });
   const authorize = await send("/oauth2/authorize?" + authQuery, undefined, cookie);
   assert.equal(authorize.status, 302);
-  const consentUrl = new URL(authorize.headers.get("location"), baseURL);
+  const accountUrl = new URL(authorize.headers.get("location"), baseURL);
+  assert.equal(accountUrl.pathname, "/auth/mcp-sign-in");
+  const accountChoice = await send("/oauth2/continue", {
+    selected: true, oauth_query: signedOAuthQuery(accountUrl.search),
+  }, cookie);
+  assert.equal(accountChoice.status, 200);
+  const accountChoiceData = await accountChoice.json();
+  const consentUrl = new URL(accountChoiceData.url ?? accountChoiceData.uri, baseURL);
   assert.equal(consentUrl.pathname, "/auth/mcp-consent");
   const consent = await send("/oauth2/consent", { accept: true, oauth_query: consentUrl.search.slice(1) }, cookie);
   assert.equal(consent.status, 200);
@@ -130,6 +137,16 @@ try {
   assert.equal(claims.sub, existingSubject);
   assert.ok([claims.aud].flat().includes(resource));
   assert.equal(claims.client_id ?? claims.azp, registered.client_id);
+  const reconnectQuery = new URLSearchParams(authQuery);
+  reconnectQuery.set("state", randomBytes(16).toString("hex"));
+  const reconnect = await send("/oauth2/authorize?" + reconnectQuery, undefined, cookie);
+  assert.equal(reconnect.status, 302);
+  assert.equal(new URL(reconnect.headers.get("location"), baseURL).pathname, "/auth/mcp-sign-in");
+  const refresh = await send("/oauth2/token", new URLSearchParams({
+    grant_type: "refresh_token", refresh_token: exchanged.refresh_token, client_id: registered.client_id, resource,
+  }));
+  assert.equal(refresh.status, 200);
+  assert.ok((await refresh.json()).access_token);
 
   const selectQuery = new URLSearchParams(authQuery);
   selectQuery.set("prompt", "select_account consent");
@@ -148,10 +165,13 @@ try {
   assert.equal(freshUrl.pathname, "/auth/mcp-sign-in");
   const googleStart = await send("/sign-in/social", {
     provider: "google", disableRedirect: true, oauth_query: signedOAuthQuery(freshUrl.search),
+    additionalParams: { prompt: "select_account" },
     callbackURL: freshUrl.href, errorCallbackURL: freshUrl.href,
   });
   assert.equal(googleStart.status, 200);
-  assert.equal(new URL((await googleStart.json()).url).origin, "https://accounts.google.com");
+  const googleDestination = new URL((await googleStart.json()).url);
+  assert.equal(googleDestination.origin, "https://accounts.google.com");
+  assert.equal(googleDestination.searchParams.get("prompt"), "select_account");
   const expired = new URLSearchParams(freshUrl.search);
   expired.set("exp", "1");
   assert.throws(() => signedOAuthQuery(expired.toString()), /expired/);
