@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 
-import { safeInternalPath } from "@/lib/auth/redirects";
+import { safeInternalPath, verifyEmailPath } from "@/lib/auth/redirects";
 import { auth } from "@/lib/auth/server";
 
 export async function signUpWithEmail(
@@ -31,5 +31,5 @@ export async function signUpWithEmail(
     return { error: error.message || "Failed to create account." };
   }
 
-  redirect(next);
+  redirect(verifyEmailPath(next));
 }

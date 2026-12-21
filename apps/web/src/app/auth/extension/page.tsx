@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 
 import { getAccessJwt } from "@/lib/auth/access-token";
 import { authClient } from "@/lib/auth/client";
+import { verifyEmailPath } from "@/lib/auth/redirects";
 
 type Phase = "loading" | "signing_in" | "handing_off" | "done" | "error";
 
@@ -88,6 +89,7 @@ export default function ExtensionAuthPage() {
         const { data } = await authClient.getSession();
         if (cancelled) return;
 
+        const next = `/auth/extension?extension_id=${encodeURIComponent(id)}${requestId ? `&request_id=${encodeURIComponent(requestId)}` : ""}`;
         if (!data?.session) {
           if (isSilent) {
             try {
@@ -106,8 +108,13 @@ export default function ExtensionAuthPage() {
           }
 
           setPhase("signing_in");
-          const next = `/auth/extension?extension_id=${encodeURIComponent(id)}${requestId ? `&request_id=${encodeURIComponent(requestId)}` : ""}`;
           router.replace(`/auth/sign-in?next=${encodeURIComponent(next)}`);
+          return;
+        }
+
+        if (!isSilent && data.user.emailVerified === false) {
+          setPhase("signing_in");
+          router.replace(verifyEmailPath(next));
           return;
         }
 

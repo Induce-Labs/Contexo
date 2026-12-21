@@ -10,8 +10,12 @@ export function safeInternalPath(value: string | null | undefined): string {
     return DEFAULT_POST_AUTH_PATH;
   }
   const trimmed = value.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\")) {
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\") || /[\t\r\n]/.test(trimmed)) {
     return DEFAULT_POST_AUTH_PATH;
   }
   return trimmed;
+}
+
+export function verifyEmailPath(next: string): string {
+  return `/auth/verify-email?next=${encodeURIComponent(safeInternalPath(next))}`;
 }
