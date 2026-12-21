@@ -19,9 +19,10 @@ from app.services.extraction_identity import (
 )
 
 
-def _space(conn: psycopg.Connection, space_id: UUID, user_id: str) -> dict[str, Any]:
+def _space(conn: psycopg.Connection, space_id: UUID, user_id: str, *, lock: bool = False) -> dict[str, Any]:
     with conn.cursor() as cur:
-        cur.execute("SELECT id,user_id,name,description,created_at,updated_at FROM spaces WHERE id=%s", (space_id,))
+        query = "SELECT id,user_id,name,description,created_at,updated_at FROM spaces WHERE id=%s"
+        cur.execute(query + (" FOR UPDATE" if lock else ""), (space_id,))
         return require_owned_row(cur.fetchone(), requester_user_id=user_id, resource_label="space")
 
 
@@ -113,20 +114,19 @@ def _lock_extraction_memberships(cur, item_ids: list[UUID]) -> None:
                        WHERE b.owner_id=j.owner_id AND b.extraction_id=j.extraction_id
                          AND b.item_id=ANY(%s::uuid[]))
                    ORDER BY j.id FOR UPDATE""", (item_ids,))
-    cur.fetchall()
 
 
 def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: list[UUID]) -> None:
-    _space(conn, space_id, user_id)
+    _space(conn, space_id, user_id, lock=True)
     if not item_ids:
         raise AppError("At least one item is required", code="validation_error", status_code=422)
     with conn.cursor() as cur:
         cur.execute("SELECT count(DISTINCT id)::int AS n FROM saved_items WHERE user_id=%s AND id=ANY(%s)", (user_id,item_ids))
         if cur.fetchone()["n"] != len(set(item_ids)):
             raise AppError("One or more items were not found", code="item_not_found", status_code=404)
-        cur.execute("SELECT id FROM spaces WHERE id=%s FOR UPDATE", (space_id,))
-        _lock_extraction_memberships(cur, item_ids)
-        cur.execute("INSERT INTO space_saved_items(space_id,item_id) SELECT %s, unnest(%s::uuid[]) ON CONFLICT DO NOTHING", (space_id,item_ids))
+        with conn.pipeline():
+            _lock_extraction_memberships(cur, item_ids)
+            cur.execute("INSERT INTO space_saved_items(space_id,item_id) SELECT %s, unnest(%s::uuid[]) ON CONFLICT DO NOTHING", (space_id,item_ids))
         cur.execute("""SELECT i.id,i.owner_id,i.user_id,i.content_type,i.source_url,
                               CASE WHEN i.content_type='image' AND i.extracted_text ~* '^https?://'
                                    THEN i.extracted_text ELSE NULL END AS extracted_text,
@@ -194,33 +194,35 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
                 if identity:
                     source_key = identity["source_key"]
             stored_url = effective_url
-            cur.execute("""INSERT INTO extraction_identities
-                           (user_id,source_item_id,source_key,source_url,extraction_type,recipe_key,
-                            recipe_manifest,fingerprint_algorithm,input_fingerprint,provenance_status,reuse_eligible)
-                           VALUES(%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s)
-                           ON CONFLICT DO NOTHING""",
-                        (item["user_id"],item["id"],source_key,stored_url,kind,key,json.dumps(manifest),
-                         FINGERPRINT_ALGORITHM if has_verified_input else None,reusable_fingerprint if has_verified_input else None,
-                         "verified" if has_verified_input else "legacy_unverified",reuse_eligible))
-            cur.execute("""SELECT id,last_error,refreshed_at,
-                                  posts_total,posts_completed,reels_total,reels_completed,pages_total,pages_completed,
-                                  current_result_id,reuse_eligible
-                           FROM extraction_identities WHERE owner_id=%s AND extraction_type=%s AND recipe_key=%s
-                             AND ((reuse_eligible AND %s AND fingerprint_algorithm=%s AND input_fingerprint=%s)
-                               OR (NOT reuse_eligible AND source_item_id=%s AND source_key=%s))
-                           ORDER BY reuse_eligible DESC LIMIT 1""",
-                        (item["owner_id"],kind,key,reuse_eligible,FINGERPRINT_ALGORITHM if reuse_eligible else None,
-                         reusable_fingerprint,item["id"],source_key))
+            with conn.pipeline():
+                cur.execute("""INSERT INTO extraction_identities
+                               (user_id,source_item_id,source_key,source_url,extraction_type,recipe_key,
+                                recipe_manifest,fingerprint_algorithm,input_fingerprint,provenance_status,reuse_eligible)
+                               VALUES(%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s)
+                               ON CONFLICT DO NOTHING""",
+                            (item["user_id"],item["id"],source_key,stored_url,kind,key,json.dumps(manifest),
+                             FINGERPRINT_ALGORITHM if has_verified_input else None,reusable_fingerprint if has_verified_input else None,
+                             "verified" if has_verified_input else "legacy_unverified",reuse_eligible))
+                cur.execute("""SELECT id,last_error,refreshed_at,
+                                      posts_total,posts_completed,reels_total,reels_completed,pages_total,pages_completed,
+                                      current_result_id,reuse_eligible
+                               FROM extraction_identities WHERE owner_id=%s AND extraction_type=%s AND recipe_key=%s
+                                 AND ((reuse_eligible AND %s AND fingerprint_algorithm=%s AND input_fingerprint=%s)
+                                   OR (NOT reuse_eligible AND source_item_id=%s AND source_key=%s))
+                               ORDER BY reuse_eligible DESC LIMIT 1""",
+                            (item["owner_id"],kind,key,reuse_eligible,FINGERPRINT_ALGORITHM if reuse_eligible else None,
+                             reusable_fingerprint,item["id"],source_key))
             extraction = cur.fetchone()
             if not extraction:
                 continue
             extraction_id = extraction["id"]
-            cur.execute("""INSERT INTO extraction_input_bindings(owner_id,extraction_id,item_id,content_version_id)
-                           VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-                        (item["owner_id"],extraction_id,item["id"],item["content_version_id"]))
-            cur.execute("""SELECT id FROM extraction_input_bindings WHERE owner_id=%s AND extraction_id=%s
-                           AND item_id=%s AND content_version_id=%s""",
-                        (item["owner_id"],extraction_id,item["id"],item["content_version_id"]))
+            with conn.pipeline():
+                cur.execute("""INSERT INTO extraction_input_bindings(owner_id,extraction_id,item_id,content_version_id)
+                               VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                            (item["owner_id"],extraction_id,item["id"],item["content_version_id"]))
+                cur.execute("""SELECT id FROM extraction_input_bindings WHERE owner_id=%s AND extraction_id=%s
+                               AND item_id=%s AND content_version_id=%s""",
+                            (item["owner_id"],extraction_id,item["id"],item["content_version_id"]))
             binding_id = cur.fetchone()["id"]
             current_result = None
             if extraction.get("current_result_id"):
@@ -231,51 +233,54 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
             result_is_current_input = bool(current_result and current_result["input_binding_id"] == binding_id)
             result_is_safe_reuse = bool(reuse_eligible and current_result and current_result["provenance_status"] == "verified")
             selected_result_id = current_result["id"] if result_is_current_input or result_is_safe_reuse else None
-            cur.execute("""INSERT INTO item_extraction_heads(owner_id,item_id,extraction_type,recipe_family,
-                           desired_binding_id,successful_extraction_id,successful_binding_id,successful_result_id)
-                           VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
-                           ON CONFLICT(owner_id,item_id,extraction_type,recipe_family)
-                           DO UPDATE SET desired_binding_id=EXCLUDED.desired_binding_id,
-                             successful_extraction_id=COALESCE(EXCLUDED.successful_extraction_id,item_extraction_heads.successful_extraction_id),
-                             successful_binding_id=COALESCE(EXCLUDED.successful_binding_id,item_extraction_heads.successful_binding_id),
-                             successful_result_id=COALESCE(EXCLUDED.successful_result_id,item_extraction_heads.successful_result_id),
-                             updated_at=now()""",
-                        (item["owner_id"],item["id"],kind,kind,binding_id,
-                         extraction_id if selected_result_id else None,binding_id if selected_result_id else None,selected_result_id))
-            cur.execute("""SELECT 1 FROM extraction_jobs WHERE owner_id=%s AND extraction_id=%s
-                           AND status IN ('pending','running')""", (item["owner_id"],extraction_id))
+            with conn.pipeline():
+                cur.execute("""INSERT INTO item_extraction_heads(owner_id,item_id,extraction_type,recipe_family,
+                               desired_binding_id,successful_extraction_id,successful_binding_id,successful_result_id)
+                               VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
+                               ON CONFLICT(owner_id,item_id,extraction_type,recipe_family)
+                               DO UPDATE SET desired_binding_id=EXCLUDED.desired_binding_id,
+                                 successful_extraction_id=COALESCE(EXCLUDED.successful_extraction_id,item_extraction_heads.successful_extraction_id),
+                                 successful_binding_id=COALESCE(EXCLUDED.successful_binding_id,item_extraction_heads.successful_binding_id),
+                                 successful_result_id=COALESCE(EXCLUDED.successful_result_id,item_extraction_heads.successful_result_id),
+                                 updated_at=now()""",
+                            (item["owner_id"],item["id"],kind,kind,binding_id,
+                             extraction_id if selected_result_id else None,binding_id if selected_result_id else None,selected_result_id))
+                cur.execute("""SELECT 1 FROM extraction_jobs WHERE owner_id=%s AND extraction_id=%s
+                               AND status IN ('pending','running')""", (item["owner_id"],extraction_id))
             has_active_job = cur.fetchone() is not None
-            if not selected_result_id and not has_active_job:
-                cur.execute("UPDATE extraction_identities SET status='pending',last_error=NULL,stage='queued',updated_at=now() WHERE id=%s", (extraction_id,))
-                cur.execute("""INSERT INTO extraction_jobs(extraction_id,input_binding_id,item_id,content_version_id,processing_mode)
-                               VALUES(%s,%s,%s,%s,COALESCE((SELECT processing_mode FROM extraction_jobs
-                                   WHERE extraction_id=%s ORDER BY created_at DESC,id DESC LIMIT 1),
-                                   (SELECT processing_mode FROM extraction_jobs WHERE owner_id=%s AND item_id=%s
-                                   ORDER BY created_at DESC,id DESC LIMIT 1),'legacy'))
-                               ON CONFLICT DO NOTHING""",
-                            (extraction_id,binding_id,item["id"],item["content_version_id"],extraction_id,item["owner_id"],item["id"]))
-            space_status = ("partially_completed" if current_result and current_result.get("outcome") == "partial" else
-                            "completed" if selected_result_id else "pending")
-            cur.execute("""INSERT INTO space_item_extraction_states
-                           (space_id,item_id,extraction_id,status,data,extracted_text,last_error,extracted_at,stage,
-                            posts_total,posts_completed,reels_total,reels_completed,pages_total,pages_completed)
-                           VALUES(%s,%s,%s,%s,NULL,NULL,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                           ON CONFLICT(space_id,item_id) DO UPDATE SET extraction_id=EXCLUDED.extraction_id,
-                             status=EXCLUDED.status,data=NULL,extracted_text=NULL,last_error=EXCLUDED.last_error,
-                             extracted_at=EXCLUDED.extracted_at,stage=EXCLUDED.stage,
-                             posts_total=EXCLUDED.posts_total,posts_completed=EXCLUDED.posts_completed,
-                             reels_total=EXCLUDED.reels_total,reels_completed=EXCLUDED.reels_completed,
-                             pages_total=EXCLUDED.pages_total,pages_completed=EXCLUDED.pages_completed,updated_at=now()
-                           WHERE space_item_extraction_states.selection_mode='follow_latest'""",
-                        (space_id,item["id"],extraction_id,space_status,extraction["last_error"],
-                         extraction["refreshed_at"] if selected_result_id else None,
-                         "completed" if selected_result_id else "queued",
-                         extraction["posts_total"] if selected_result_id else 0,
-                         extraction["posts_completed"] if selected_result_id else 0,
-                         extraction["reels_total"] if selected_result_id else 0,
-                         extraction["reels_completed"] if selected_result_id else 0,
-                         extraction["pages_total"] if selected_result_id else 0,
-                         extraction["pages_completed"] if selected_result_id else 0))
+            with conn.pipeline():
+                if not selected_result_id and not has_active_job:
+                    cur.execute("UPDATE extraction_identities SET status='pending',last_error=NULL,stage='queued',updated_at=now() WHERE id=%s", (extraction_id,))
+                    cur.execute("""INSERT INTO extraction_jobs(extraction_id,input_binding_id,item_id,content_version_id,processing_mode)
+                                   VALUES(%s,%s,%s,%s,COALESCE((SELECT processing_mode FROM extraction_jobs
+                                       WHERE extraction_id=%s ORDER BY created_at DESC,id DESC LIMIT 1),
+                                       (SELECT processing_mode FROM extraction_jobs WHERE owner_id=%s AND item_id=%s
+                                       ORDER BY created_at DESC,id DESC LIMIT 1),'legacy'))
+                                   ON CONFLICT DO NOTHING""",
+                                (extraction_id,binding_id,item["id"],item["content_version_id"],extraction_id,item["owner_id"],item["id"]))
+                space_status = ("partially_completed" if current_result and current_result.get("outcome") == "partial" else
+                                "completed" if selected_result_id else "pending")
+                cur.execute("""INSERT INTO space_item_extraction_states
+                               (space_id,item_id,extraction_id,status,data,extracted_text,last_error,extracted_at,stage,
+                                posts_total,posts_completed,reels_total,reels_completed,pages_total,pages_completed)
+                               VALUES(%s,%s,%s,%s,NULL,NULL,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                               ON CONFLICT(space_id,item_id) DO UPDATE SET extraction_id=EXCLUDED.extraction_id,
+                                 status=EXCLUDED.status,data=NULL,extracted_text=NULL,last_error=EXCLUDED.last_error,
+                                 extracted_at=EXCLUDED.extracted_at,stage=EXCLUDED.stage,
+                                 posts_total=EXCLUDED.posts_total,posts_completed=EXCLUDED.posts_completed,
+                                 reels_total=EXCLUDED.reels_total,reels_completed=EXCLUDED.reels_completed,
+                                 pages_total=EXCLUDED.pages_total,pages_completed=EXCLUDED.pages_completed,updated_at=now()
+                               WHERE space_item_extraction_states.selection_mode='follow_latest'""",
+                            (space_id,item["id"],extraction_id,space_status,extraction["last_error"],
+                             extraction["refreshed_at"] if selected_result_id else None,
+                             "completed" if selected_result_id else "queued",
+                             extraction["posts_total"] if selected_result_id else 0,
+                             extraction["posts_completed"] if selected_result_id else 0,
+                             extraction["reels_total"] if selected_result_id else 0,
+                             extraction["reels_completed"] if selected_result_id else 0,
+                             extraction["pages_total"] if selected_result_id else 0,
+                             extraction["pages_completed"] if selected_result_id else 0))
+
 
 
 def _extraction_type(content_type: str, source_url: str | None) -> str:

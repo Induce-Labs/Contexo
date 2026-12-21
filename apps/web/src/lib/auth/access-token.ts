@@ -1,6 +1,7 @@
 "use client";
 
 import { authClient } from "@/lib/auth/client";
+import { clearSpaceListCache } from "@/lib/api";
 
 /** Neon EdDSA JWTs are three base64url segments. Opaque session tokens are not. */
 export function isJwtAccessToken(value: string | null | undefined): value is string {
@@ -27,9 +28,14 @@ export function getAccessJwt(): Promise<string> {
     return Promise.resolve(cachedToken.token);
   }
   if (!pendingToken) {
-    pendingToken = loadAccessJwt()
-      .then((token) => { cachedToken = { token, expiresAt: jwtExpiresAt(token) }; return token; })
-      .finally(() => { pendingToken = null; });
+    const request: Promise<string> = loadAccessJwt()
+      .then((token) => {
+        if (pendingToken !== request) throw new Error("The Contexo session changed. Please retry.");
+        cachedToken = { token, expiresAt: jwtExpiresAt(token) };
+        return token;
+      })
+      .finally(() => { if (pendingToken === request) pendingToken = null; });
+    pendingToken = request;
   }
   return pendingToken;
 }
@@ -37,6 +43,8 @@ export function getAccessJwt(): Promise<string> {
 /** Call on sign-out so another account in this tab never reuses the old token. */
 export function clearAccessJwt(): void {
   cachedToken = null;
+  pendingToken = null;
+  clearSpaceListCache();
 }
 if (typeof window !== "undefined") window.addEventListener("contexo-auth-rejected", clearAccessJwt);
 

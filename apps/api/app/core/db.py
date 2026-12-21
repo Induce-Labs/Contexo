@@ -173,13 +173,16 @@ def get_connection() -> Iterator[psycopg.Connection]:
                 raise DatabaseNotConfiguredError()
             with conn.cursor() as cur:
                 if subject:
-                    cur.execute("SELECT set_config('app.auth_subject', %s, true)", (subject,))
-                    if settings.is_staging:
-                        if subject in settings.staging_subjects:
+                    # Keep the subject and authorization operations ordered in
+                    # the same transaction before allowing caller queries.
+                    with conn.pipeline():
+                        cur.execute("SELECT set_config('app.auth_subject', %s, true)", (subject,))
+                        if settings.is_staging:
+                            if subject in settings.staging_subjects:
+                                cur.execute("SELECT register_current_app_user()")
+                            _authorize_hosted_subject(cur,subject,settings)
+                        else:
                             cur.execute("SELECT register_current_app_user()")
-                        _authorize_hosted_subject(cur,subject,settings)
-                    else:
-                        cur.execute("SELECT register_current_app_user()")
         yield conn
         if not conn.closed:
             conn.commit()

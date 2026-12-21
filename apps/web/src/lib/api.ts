@@ -189,11 +189,43 @@ export type FolderResponse = {
 };
 
 export type SpaceResponse = { id: string; name: string; description: string | null; item_count: number; created_at: string; updated_at: string };
-export function fetchSpaces(accessToken: string): Promise<{ items: SpaceResponse[] }> { return apiGet("/spaces", { accessToken }); }
-export function createSpace(accessToken: string, payload: { name: string; description?: string }): Promise<SpaceResponse> { return apiPost("/spaces", payload, { accessToken }); }
+type SpaceList = { items: SpaceResponse[] };
+const SPACE_LIST_CACHE_MS = 20_000;
+let spaceListCache: { accessToken: string; response: Promise<SpaceList>; expiresAt: number } | undefined;
+
+export function clearSpaceListCache(): void {
+  spaceListCache = undefined;
+}
+
+export function fetchSpaces(accessToken: string, { reuse = false } = {}): Promise<SpaceList> {
+  if (typeof window === "undefined") return apiGet("/spaces", { accessToken });
+  if (reuse && spaceListCache?.accessToken === accessToken && Date.now() < spaceListCache.expiresAt) {
+    return spaceListCache.response;
+  }
+  const response = apiGet<SpaceList>("/spaces", { accessToken });
+  const entry = { accessToken, response, expiresAt: Date.now() + SPACE_LIST_CACHE_MS };
+  spaceListCache = entry;
+  void response.catch(() => {
+    if (spaceListCache === entry) clearSpaceListCache();
+  });
+  return response;
+}
+
+export async function createSpace(accessToken: string, payload: { name: string; description?: string }): Promise<SpaceResponse> {
+  const space = await apiPost<SpaceResponse>("/spaces", payload, { accessToken });
+  clearSpaceListCache();
+  return space;
+}
 export function fetchSpace(accessToken: string, spaceId: string): Promise<SpaceResponse> { return apiGet(`/spaces/${spaceId}`, { accessToken }); }
-export function updateSpace(accessToken: string, spaceId: string, payload: { name?: string; description?: string | null }): Promise<SpaceResponse> { return apiPatch(`/spaces/${spaceId}`, payload, { accessToken }); }
-export function deleteSpace(accessToken: string, spaceId: string): Promise<void> { return apiDelete(`/spaces/${spaceId}`, { accessToken }); }
+export async function updateSpace(accessToken: string, spaceId: string, payload: { name?: string; description?: string | null }): Promise<SpaceResponse> {
+  const space = await apiPatch<SpaceResponse>(`/spaces/${spaceId}`, payload, { accessToken });
+  clearSpaceListCache();
+  return space;
+}
+export async function deleteSpace(accessToken: string, spaceId: string): Promise<void> {
+  await apiDelete(`/spaces/${spaceId}`, { accessToken });
+  clearSpaceListCache();
+}
 export function fetchSpaceItems(accessToken: string, spaceId: string, opts: { q?: string; sort?: string; content_type?: string; source_section?: string; offset?: string } = {}): Promise<{ items: ItemResponse[] }> {
   const params = new URLSearchParams({ limit: "100" });
   for (const [key, value] of Object.entries(opts)) if (value) params.set(key, value);
