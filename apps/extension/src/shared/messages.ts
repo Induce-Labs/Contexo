@@ -25,6 +25,7 @@ export type ConnectedUser = {
 };
 
 export type ExtensionAuthMessage =
+  | { type: "EXTENSION_DASHBOARD_AUTH"; accessToken: string }
   | { type: "EXTENSION_CONFIRM_SIGN_OUT"; requestId: string }
   | { type: "EXTENSION_AUTH"; accessToken: string; requestId: string }
   | { type: "EXTENSION_AUTH_FAILED"; error: string; requestId: string };

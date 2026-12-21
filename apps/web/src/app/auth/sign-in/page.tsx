@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useState } from "react";
 
 import { authClient } from "@/lib/auth/client";
-import { safeInternalPath } from "@/lib/auth/redirects";
+import { markDashboardSignIn } from "@/lib/auth/extension-bridge";
+import { dashboardSignInPath, safeInternalPath } from "@/lib/auth/redirects";
 
 import { signInWithEmail } from "./actions";
 
@@ -52,9 +53,10 @@ export default function SignInPage() {
     setGoogleError(null);
     try {
       const errorCallback = `/auth/sign-in?${chooseAccount ? "choose_account=1&" : ""}next=${encodeURIComponent(nextPath)}`;
+      markDashboardSignIn(nextPath);
       const { error } = await authClient.signIn.social({
         provider: "google",
-        callbackURL: nextPath,
+        callbackURL: dashboardSignInPath(nextPath),
         errorCallbackURL: errorCallback,
         ...(chooseAccount ? { additionalParams: { prompt: "select_account" } } : {}),
       });
@@ -75,7 +77,7 @@ export default function SignInPage() {
         Use your Contexo account to open Collection, Spaces, Recents, and Connections.
       </p>
 
-      <form action={formAction} className="mt-8 flex flex-col gap-4">
+      <form action={formAction} onSubmit={() => markDashboardSignIn(nextPath)} className="mt-8 flex flex-col gap-4">
         <input type="hidden" name="next" value={nextPath} />
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="font-medium text-foreground">Email</span>

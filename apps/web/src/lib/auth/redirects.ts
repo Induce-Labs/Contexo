@@ -19,3 +19,10 @@ export function safeInternalPath(value: string | null | undefined): string {
 export function verifyEmailPath(next: string): string {
   return `/auth/verify-email?next=${encodeURIComponent(safeInternalPath(next))}`;
 }
+
+export function dashboardSignInPath(next: string): string {
+  const destination = safeInternalPath(next);
+  return destination.startsWith("/auth/")
+    ? destination
+    : `/auth/dashboard-signed-in?next=${encodeURIComponent(destination)}`;
+}

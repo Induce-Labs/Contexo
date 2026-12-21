@@ -75,9 +75,10 @@ export async function checkApiHealth(): Promise<HealthResponse> {
   return (await response.json()) as HealthResponse;
 }
 
-export async function fetchMe(accessToken: string): Promise<MeResponse> {
+export async function fetchMe(accessToken: string, signal?: AbortSignal): Promise<MeResponse> {
   const response = await fetch(`${getApiBaseUrl()}/me`, {
     method: "GET",
+    signal,
     headers: {
       Accept: "application/json",
       Authorization: `Bearer ${accessToken}`,

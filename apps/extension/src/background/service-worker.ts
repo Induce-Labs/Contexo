@@ -148,6 +148,21 @@ async function storeAccessToken(token: string, requestId: string): Promise<Conne
   });
 }
 
+function connectDashboardAccount(accessToken: string): Promise<ConnectedUser> {
+  return updateAuthStorage(async () => {
+    if (!isJwtAccessToken(accessToken)) throw new Error("Dashboard sign-in did not return an access token.");
+    const pending = await readAuthRequest();
+    if (pending && !pending.silent && pending.expiresAt > Date.now()) {
+      throw new Error("Finish the current extension sign-in or sign-out first.");
+    }
+    const user = await fetchMe(accessToken, AbortSignal.timeout(5_000));
+    await chrome.storage.local.set({ [TOKEN_STORAGE_KEY]: accessToken, [USER_STORAGE_KEY]: user });
+    await chrome.storage.local.remove(AUTH_REQUEST_STORAGE_KEY);
+    settleRefreshWaiter(false);
+    return user;
+  });
+}
+
 type RefreshWaiter = {
   resolve: (ok: boolean) => void;
   timeoutId: ReturnType<typeof setTimeout>;
@@ -1191,6 +1206,18 @@ chrome.runtime.onMessageExternal.addListener(
     if (!message || typeof message !== "object" || !("type" in message)) {
       sendResponse({ ok: false, error: "Invalid extension auth message." });
       return false;
+    }
+    if (message.type === "EXTENSION_DASHBOARD_AUTH") {
+      if (sender.frameId !== 0 || sender.url?.split("?")[0] !== `${getWebAppOrigin()}/auth/dashboard-signed-in` ||
+          typeof message.accessToken !== "string") {
+        sendResponse({ ok: false, error: "Invalid dashboard sign-in message." });
+        return false;
+      }
+      void connectDashboardAccount(message.accessToken).then(
+        (user) => sendResponse({ ok: true, user }),
+        (error: unknown) => sendResponse({ ok: false, error: error instanceof Error ? error.message : "Dashboard sign-in failed." }),
+      );
+      return true;
     }
 
     if (typeof message.requestId !== "string" || (message.type !== "EXTENSION_AUTH" && message.type !== "EXTENSION_AUTH_FAILED" && message.type !== "EXTENSION_CONFIRM_SIGN_OUT")) {

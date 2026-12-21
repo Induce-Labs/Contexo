@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 
-import { safeInternalPath, verifyEmailPath } from "@/lib/auth/redirects";
+import { dashboardSignInPath, verifyEmailPath } from "@/lib/auth/redirects";
 import { auth } from "@/lib/auth/server";
 import { stagingAuthFromHeaders } from "@/lib/auth/prototype-server";
 
@@ -12,7 +12,7 @@ export async function signInWithEmail(
 ) {
   const email = String(formData.get("email") ?? "").trim();
   const password = String(formData.get("password") ?? "");
-  const next = safeInternalPath(String(formData.get("next") ?? ""));
+  const next = dashboardSignInPath(String(formData.get("next") ?? ""));
 
   if (!email || !password) {
     return { error: "Email and password are required." };

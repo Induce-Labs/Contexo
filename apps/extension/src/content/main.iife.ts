@@ -1214,6 +1214,9 @@ function boot(): void {
 boot();
 
 if (window.location.origin === getWebAppOrigin() && window === window.top) {
+  if (isExtensionContextValid()) {
+    document.documentElement.dataset.contexoExtensionId = chrome.runtime.id;
+  }
   window.addEventListener("contexo-dashboard-signed-out", () => {
     if (!isExtensionContextValid()) return;
     void chrome.runtime.sendMessage({ type: "DASHBOARD_SIGNED_OUT" } satisfies ExtensionRequest).catch(() => undefined);

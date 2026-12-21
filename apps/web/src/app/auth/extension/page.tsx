@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
-import { getAccessJwt } from "@/lib/auth/access-token";
 import { authClient } from "@/lib/auth/client";
+import { getExtensionAccountToken, isExtensionId, sendExtensionMessage } from "@/lib/auth/extension-bridge";
 import { verifyEmailPath } from "@/lib/auth/redirects";
 import { signOutDashboard } from "@/lib/auth/sign-out";
 
@@ -18,48 +18,6 @@ type AccountChoice = {
   requestId: string | null;
   next: string;
 };
-
-type ChromeRuntimeLike = {
-  sendMessage: (
-    extensionId: string,
-    message: unknown,
-    responseCallback?: (response: unknown) => void,
-  ) => void;
-  lastError?: { message?: string };
-};
-
-function getChromeRuntime(): ChromeRuntimeLike | null {
-  const chromeApi = (globalThis as { chrome?: { runtime?: ChromeRuntimeLike } }).chrome;
-  return chromeApi?.runtime ?? null;
-}
-
-function isExtensionId(value: string | null): value is string {
-  return typeof value === "string" && /^[a-p]{32}$/.test(value);
-}
-
-function sendExtensionMessage(
-  extensionId: string,
-  message: unknown,
-): Promise<{ ok?: boolean; error?: string }> {
-  const runtime = getChromeRuntime();
-  if (!runtime?.sendMessage) {
-    return Promise.reject(
-      new Error(
-        "Chrome extension messaging is unavailable. Reload the unpacked extension and try again.",
-      ),
-    );
-  }
-
-  return new Promise((resolve, reject) => {
-    runtime.sendMessage(extensionId, message, (response: unknown) => {
-      if (runtime.lastError?.message) {
-        reject(new Error(runtime.lastError.message));
-        return;
-      }
-      resolve((response as { ok?: boolean; error?: string } | undefined) ?? {});
-    });
-  });
-}
 
 function closeQuietly(): void {
   try {
@@ -80,15 +38,8 @@ async function handOffSession(
   accountId: string | undefined,
   isCancelled: () => boolean,
 ): Promise<void> {
-  const accessToken = await getAccessJwt();
+  const accessToken = await getExtensionAccountToken(accountId);
   if (isCancelled()) return;
-
-  if (accountId) {
-    const payload = JSON.parse(atob(accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))) as { sub?: unknown };
-    if (payload.sub !== accountId) {
-      throw new Error("Your Contexo account changed. Try again to choose an account.");
-    }
-  }
 
   const result = await sendExtensionMessage(extensionId, { type: "EXTENSION_AUTH", requestId, accessToken });
   if (!result.ok) {
