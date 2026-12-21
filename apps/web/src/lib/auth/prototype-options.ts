@@ -65,6 +65,7 @@ export function prototypeOptions({
       oauthProvider({
         loginPage: "/auth/mcp-sign-in",
         consentPage: "/auth/mcp-consent",
+        selectAccount: { page: "/auth/mcp-sign-in", shouldRedirect: () => false },
         scopes: ["openid", "profile", "email", "offline_access"],
         grantTypes: ["authorization_code", "refresh_token"],
         resources: [resource],

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { authClient } from "@/lib/auth/client";
+import { authClient, usesAuthPrototype } from "@/lib/auth/client";
+import { signedOAuthQuery } from "@/lib/auth/signed-oauth-query";
 import { getAccessJwt } from "@/lib/auth/access-token";
 import { apiPost, getApiBaseUrl } from "@/lib/api";
 
@@ -46,8 +47,22 @@ export default function McpConsent() {
         await apiPost("/mcp-oauth-grants", { client_id: request.clientId, all_spaces: true }, { accessToken: await getAccessJwt() });
         saved = true;
       }
-      const result = await authClient.oauth2.consent({ accept });
-      if (result.error) throw new Error("Authorization could not be completed. Restart the connection.");
+      if (usesAuthPrototype) {
+        const response = await fetch("/api/auth-prototype/oauth2/consent", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ accept, oauth_query: signedOAuthQuery(window.location.search) }),
+        });
+        if (!response.ok) throw new Error("Authorization could not be completed. Restart the connection.");
+        const result = await response.json() as { url?: string; uri?: string; redirect_uri?: string };
+        const destination = result.url ?? result.uri ?? result.redirect_uri;
+        if (!destination) throw new Error("The authorization server did not return a callback.");
+        window.location.assign(destination);
+      } else {
+        const result = await authClient.oauth2.consent({ accept });
+        if (result.error) throw new Error("Authorization could not be completed. Restart the connection.");
+      }
     } catch (err) {
       if (saved) {
         try { await apiPost("/mcp-oauth-grants/revoke", { client_id: request.clientId }, { accessToken: await getAccessJwt() }); }

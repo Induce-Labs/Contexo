@@ -130,6 +130,26 @@ try {
   assert.ok([claims.aud].flat().includes(resource));
   assert.equal(claims.client_id ?? claims.azp, registered.client_id);
 
+  const selectQuery = new URLSearchParams(authQuery);
+  selectQuery.set("prompt", "select_account consent");
+  const select = await send("/oauth2/authorize?" + selectQuery, undefined, cookie);
+  const selectUrl = new URL(select.headers.get("location"), baseURL);
+  assert.equal(selectUrl.pathname, "/auth/mcp-sign-in");
+  const continued = await send("/oauth2/continue", { selected: true, oauth_query: selectUrl.search.slice(1) }, cookie);
+  assert.equal(continued.status, 200);
+  const continuedData = await continued.json();
+  assert.equal(new URL(continuedData.url ?? continuedData.uri, baseURL).pathname, "/auth/mcp-consent");
+
+  const freshQuery = new URLSearchParams(authQuery);
+  freshQuery.set("prompt", "login consent");
+  const fresh = await send("/oauth2/authorize?" + freshQuery, undefined, cookie);
+  const freshUrl = new URL(fresh.headers.get("location"), baseURL);
+  assert.equal(freshUrl.pathname, "/auth/mcp-sign-in");
+  const freshLogin = await send("/sign-in/email", { email: existingEmail, password: existingPassword, oauth_query: freshUrl.search.slice(1) });
+  assert.equal(freshLogin.status, 200);
+  const freshData = await freshLogin.json();
+  assert.equal(new URL(freshData.url ?? freshData.uri, baseURL).pathname, "/auth/mcp-consent");
+
   const rejectedClient = await send("/oauth2/authorize?" + new URLSearchParams({
     client_id: "https://unknown.example/client.json",
     redirect_uri: "https://unknown.example/callback",
