@@ -1161,7 +1161,10 @@ A successful test follows this user journey:
     succeeded. Refreshed ChatGPT's connector and verified all six read tools,
     including `read_space_source`, appear in the live tool catalog. Client
     source-read output verification remains pending.
-- [ ] Verify production-dashboard Claude OAuth and content retrieval.
+- [x] Verify production-dashboard Claude OAuth and content retrieval.
+    The live Contexo connector opened the Contexo sign-in page from Claude.
+    After authorizing access, the user confirmed that Claude retrieved and
+    cited saved items from their Contexo Spaces.
 
 ## 12. Production promotion checklist
 

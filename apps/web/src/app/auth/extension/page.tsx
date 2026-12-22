@@ -60,6 +60,11 @@ function closeQuietly(): void {
   }
 }
 
+function isExpiredRequest(error: string): boolean {
+  return error === "This extension sign-in request has expired." ||
+    error === "This sign-in request has expired. Open the extension and try again.";
+}
+
 export default function ExtensionAuthPage() {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>("loading");
@@ -204,7 +209,13 @@ export default function ExtensionAuthPage() {
           <p className="text-sm text-[var(--danger)]" role="alert">
             {error}
           </p>
-          {!silent ? (
+          {!silent && isExpiredRequest(error) ? (
+            <p className="text-sm text-muted">
+              Close this tab and choose Sign in or Reconnect in the Contexo extension popup.
+              If you already verified your email, continue with the same account.
+            </p>
+          ) : null}
+          {!silent && !isExpiredRequest(error) ? (
             <button
               type="button"
               className="rounded-full border border-border bg-surface px-4 py-2.5 text-sm font-semibold text-foreground transition hover:bg-accent-soft"

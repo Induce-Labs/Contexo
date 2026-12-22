@@ -45,6 +45,7 @@ import { isPinterestTabUrl, preferPinterestCloseupUrl } from "../shared/pinteres
 import { isXTabUrl, normalizeXProfileUrl, normalizeXStatusUrl } from "../shared/x";
 
 const SILENT_REFRESH_TIMEOUT_MS = 15_000;
+const INTERACTIVE_SIGN_IN_TIMEOUT_MS = 30 * 60_000;
 const REFRESH_SESSION_ERROR =
   "Could not refresh session. Open the dashboard or use Reconnect in the popup.";
 
@@ -93,19 +94,33 @@ function updateAuthStorage<T>(write: () => Promise<T>): Promise<T> {
   return pending;
 }
 
-function newAuthRequest(silent: boolean): Promise<string> {
+type AuthRequest = { id: string; expiresAt: number; silent?: boolean };
+
+async function readAuthRequest(): Promise<AuthRequest | undefined> {
+  const stored = await chrome.storage.local.get(AUTH_REQUEST_STORAGE_KEY);
+  return stored[AUTH_REQUEST_STORAGE_KEY] as AuthRequest | undefined;
+}
+
+function newAuthRequest(silent: false): Promise<string>;
+function newAuthRequest(silent: true): Promise<string | null>;
+function newAuthRequest(silent: boolean): Promise<string | null> {
   return updateAuthStorage(async () => {
+    if (silent) {
+      const current = await readAuthRequest();
+      if (current && !current.silent && current.expiresAt > Date.now()) {
+        return null;
+      }
+    }
     const id = crypto.randomUUID();
     await chrome.storage.local.set({ [AUTH_REQUEST_STORAGE_KEY]: {
-      id, expiresAt: Date.now() + (silent ? SILENT_REFRESH_TIMEOUT_MS : 600_000),
+      id, silent, expiresAt: Date.now() + (silent ? SILENT_REFRESH_TIMEOUT_MS : INTERACTIVE_SIGN_IN_TIMEOUT_MS),
     } });
     return id;
   });
 }
 
 async function isCurrentAuthRequest(id: string): Promise<boolean> {
-  const stored = await chrome.storage.local.get(AUTH_REQUEST_STORAGE_KEY);
-  const request = stored[AUTH_REQUEST_STORAGE_KEY] as { id?: string; expiresAt?: number } | undefined;
+  const request = await readAuthRequest();
   return request?.id === id && typeof request.expiresAt === "number" && request.expiresAt > Date.now();
 }
 
@@ -149,6 +164,7 @@ async function refreshAccessToken(): Promise<boolean> {
 
   refreshInFlight = (async () => {
     const requestId = await newAuthRequest(true);
+    if (!requestId) return false;
     const authUrl = new URL("/auth/extension", getWebAppOrigin());
     authUrl.searchParams.set("extension_id", chrome.runtime.id);
     authUrl.searchParams.set("silent", "1");
