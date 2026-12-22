@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useActionState, useEffect, useState } from "react";
 
 import { safeInternalPath } from "@/lib/auth/redirects";
+import { usesAuthPrototype } from "@/lib/auth/client";
 
 import { signUpWithEmail } from "./actions";
 
@@ -15,6 +16,16 @@ export default function SignUpPage() {
     const params = new URLSearchParams(window.location.search);
     setNextPath(safeInternalPath(params.get("next")));
   }, []);
+
+  if (usesAuthPrototype) {
+    return (
+      <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-center gap-4 px-6 py-12">
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Create your account</h1>
+        <p className="text-sm text-muted">Create an account with Google. Email and password registration will be available after email verification is configured.</p>
+        <Link className="rounded-full bg-ink px-4 py-2.5 text-center text-sm font-semibold text-on-ink" href={`/auth/sign-in?next=${encodeURIComponent(nextPath)}`}>Continue to sign in</Link>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-center px-6 py-12">

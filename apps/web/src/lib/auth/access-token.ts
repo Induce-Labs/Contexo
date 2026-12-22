@@ -1,6 +1,6 @@
 "use client";
 
-import { authClient } from "@/lib/auth/client";
+import { authClient, usesAuthPrototype } from "@/lib/auth/client";
 import { clearSpaceListCache } from "@/lib/api";
 
 /** Neon EdDSA JWTs are three base64url segments. Opaque session tokens are not. */
@@ -85,7 +85,7 @@ async function loadAccessJwt(): Promise<string> {
   let response: Response | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      response = await fetch("/api/auth/token", {
+      response = await fetch(usesAuthPrototype ? "/api/auth-prototype/token" : "/api/auth/token", {
         method: "GET",
         credentials: "include",
         headers: { Accept: "application/json" },

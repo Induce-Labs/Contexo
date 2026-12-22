@@ -9,9 +9,15 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@better-auth/cimd": "1.7.28",
+    "@better-auth/oauth-provider": "1.7.28",
     "@contexo/contracts": "*",
     "@neon/auth": "^0.8.2",
+    "@types/pg": "8.23.1",
+    "better-auth": "1.7.28",
+    "kysely": "0.29.9",
     "next": "16.4.6",
+    "pg": "8.23.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },

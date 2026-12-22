@@ -4,10 +4,21 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 
 import { clearAccessJwt } from "@/lib/auth/access-token";
-import { authClient } from "@/lib/auth/client";
+import { managedAuthClient as authClient, usesAuthPrototype } from "@/lib/auth/client";
 import { safeInternalPath } from "@/lib/auth/redirects";
 
 export default function VerifyEmailPage() {
+  if (usesAuthPrototype) return (
+    <main className="mx-auto max-w-md px-6 py-12">
+      <h1 className="text-2xl font-semibold">Email verification</h1>
+      <p className="mt-4 text-sm text-muted">New email and password signup is temporarily unavailable. Continue with Google.</p>
+      <Link className="mt-4 inline-block underline" href="/auth/sign-in">Return to sign in</Link>
+    </main>
+  );
+  return <ManagedVerifyEmailPage />;
+}
+
+function ManagedVerifyEmailPage() {
   const [next, setNext] = useState("/recents");
   const [email, setEmail] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);

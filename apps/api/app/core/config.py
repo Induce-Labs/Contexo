@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     rls_enabled: bool = Field(default=False, alias="RLS_ENABLED")
     neon_auth_base_url: str | None = Field(default=None, alias="NEON_AUTH_BASE_URL")
     neon_auth_jwks_url: str | None = Field(default=None, alias="NEON_AUTH_JWKS_URL")
+
+    @property
+    def self_hosted_auth(self) -> bool:
+        return self.neon_auth_base_url == "https://contexo-seven.vercel.app/api/auth-prototype"
     provider_token_encryption_key: str | None = Field(
         default=None, alias="PROVIDER_TOKEN_ENCRYPTION_KEY"
     )

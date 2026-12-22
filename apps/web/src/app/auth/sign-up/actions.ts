@@ -4,11 +4,15 @@ import { redirect } from "next/navigation";
 
 import { safeInternalPath, verifyEmailPath } from "@/lib/auth/redirects";
 import { auth } from "@/lib/auth/server";
+import { stagingAuthFromHeaders } from "@/lib/auth/prototype-server";
 
 export async function signUpWithEmail(
   _prevState: { error: string } | null,
   formData: FormData,
 ) {
+  if (await stagingAuthFromHeaders()) {
+    return { error: "New email and password signup is temporarily unavailable. Sign in with Google to create an account." };
+  }
   const name = String(formData.get("name") ?? "").trim();
   const email = String(formData.get("email") ?? "").trim();
   const password = String(formData.get("password") ?? "");

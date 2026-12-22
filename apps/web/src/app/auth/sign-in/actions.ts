@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 
 import { safeInternalPath, verifyEmailPath } from "@/lib/auth/redirects";
 import { auth } from "@/lib/auth/server";
+import { stagingAuthFromHeaders } from "@/lib/auth/prototype-server";
 
 export async function signInWithEmail(
   _prevState: { error: string } | null,
@@ -15,6 +16,16 @@ export async function signInWithEmail(
 
   if (!email || !password) {
     return { error: "Email and password are required." };
+  }
+
+  const selfHosted = await stagingAuthFromHeaders();
+  if (selfHosted) {
+    try {
+      await selfHosted.prototype.api.signInEmail({ body: { email, password }, headers: selfHosted.requestHeaders });
+    } catch {
+      return { error: "Could not sign in. Check your email and password or use your existing Google sign-in." };
+    }
+    redirect(next);
   }
 
   const { data, error } = await auth.signIn.email({ email, password });
