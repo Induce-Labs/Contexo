@@ -59,6 +59,11 @@ class Settings(BaseSettings):
     notion_oauth_client_secret: str | None = Field(default=None, alias="NOTION_OAUTH_CLIENT_SECRET", repr=False)
     notion_oauth_redirect_uri: str | None = Field(default=None, alias="NOTION_OAUTH_REDIRECT_URI")
     notion_webhook_bootstrap_secret: str | None = Field(default=None, alias="NOTION_WEBHOOK_BOOTSTRAP_SECRET", repr=False)
+    # Off until consent, deletion and privacy-policy blockers are resolved (docs/features/telegram.md).
+    telegram_enabled: bool = Field(default=False, alias="TELEGRAM_ENABLED")
+    telegram_bot_token: str | None = Field(default=None, alias="TELEGRAM_BOT_TOKEN", repr=False)
+    telegram_webhook_secret: str | None = Field(default=None, alias="TELEGRAM_WEBHOOK_SECRET", repr=False)
+    telegram_bot_username: str | None = Field(default=None, alias="TELEGRAM_BOT_USERNAME")
     anyapi_api_key: str | None = Field(default=None, alias="ANYAPI_API_KEY", repr=False)
     openrouter_api_key: str | None = Field(default=None, alias="OPENROUTER_API_KEY", repr=False)
     openai_api_key: str | None = Field(default=None, alias="OPENAI_API_KEY", repr=False)

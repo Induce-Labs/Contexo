@@ -3,7 +3,7 @@
 from fastapi import APIRouter
 from app.api.routes import import_jobs, mcp_tokens, mcp_oauth_grants, retrieval, sync
 
-from app.api.routes import assets, categories, cloud_imports, connections, folders, health, imported_folders, items, me, notion, notion_direct, provider_webhooks, spaces, uploads
+from app.api.routes import assets, categories, cloud_imports, connections, folders, health, imported_folders, items, me, notion, notion_direct, provider_webhooks, spaces, telegram, uploads
 
 api_router = APIRouter()
 api_router.include_router(import_jobs.router)
@@ -25,6 +25,7 @@ api_router.include_router(notion.router)
 api_router.include_router(notion_direct.router)
 api_router.include_router(connections.router)
 api_router.include_router(provider_webhooks.router)
+api_router.include_router(telegram.router)
 
 # Staging uses the normal owner-scoped data routes without provider account
 # connection, webhook, import, or sync entry points.

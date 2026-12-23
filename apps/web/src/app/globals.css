@@ -28,6 +28,7 @@
   --fmt-pdfs: #bf9dff;
   --fmt-notion: #ffd166;
   --fmt-drive: #ff9ec0;
+  --fmt-telegram: #8fd3f7;
   /* Notion subpage: a page that lives inside another page (top-level Notion pages use --fmt-notion). */
   --fmt-subpage: #b4c1ff;
   --card-links: var(--fmt-links);
@@ -68,6 +69,7 @@
   --fmt-pdfs: #67589a;
   --fmt-notion: #8a7434;
   --fmt-drive: #8a4e66;
+  --fmt-telegram: #2f6f8f;
   --fmt-subpage: #4a5394;
   --notch-fill: #16151d;
   --wash: none;
