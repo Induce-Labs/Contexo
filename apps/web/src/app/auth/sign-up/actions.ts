@@ -32,6 +32,10 @@ export async function signUpWithEmail(
   });
 
   if (error) {
+    // Better Auth codes: USER_ALREADY_EXISTS / USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL.
+    if (error.code?.startsWith("USER_ALREADY_EXISTS")) {
+      return { error: "An account with this email is already in use. Sign in instead, with Google if you created it that way." };
+    }
     return { error: error.message || "Failed to create account." };
   }
 

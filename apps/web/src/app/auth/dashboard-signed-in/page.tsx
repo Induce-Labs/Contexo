@@ -12,7 +12,8 @@ export default function DashboardSignedInPage() {
     const next = safeInternalPath(new URLSearchParams(window.location.search).get("next"));
 
     async function finish() {
-      await Promise.resolve();
+      // Always fetch the session first: it exchanges Neon's OAuth verifier in the URL for the session cookie.
+      const { data } = await authClient.getSession();
       if (cancelled || !consumeDashboardSignIn()) return;
       // Give the unpacked extension's document-idle script time to register.
       const root = document.documentElement;
@@ -22,7 +23,6 @@ export default function DashboardSignedInPage() {
       }
       const id = root.dataset.contexoExtensionId;
       if (!isExtensionId(id)) return;
-      const { data } = await authClient.getSession();
       if (!data?.session || !data.user.emailVerified || cancelled) return;
       const accessToken = await getExtensionAccountToken(data.user.id);
       if (!cancelled) await sendExtensionMessage(id, { type: "EXTENSION_DASHBOARD_AUTH", accessToken });
