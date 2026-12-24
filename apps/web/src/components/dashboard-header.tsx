@@ -102,11 +102,12 @@ export function DashboardHeader() {
   }
 
   const isDark = theme === "dark";
+  const showSearch = ["/recents", "/categories", "/spaces", "/search"].some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
   return (
     <header className="flex items-center gap-4 pb-6 pt-1">
-      <form className="relative flex min-w-0 flex-1 items-center" onSubmit={onSearch}>
-        <span className="pointer-events-none absolute left-4 text-muted">
+      {showSearch ? <form className="relative flex min-w-0 flex-1 items-center" onSubmit={onSearch}>
+        <span className="pointer-events-none absolute left-4 z-10 text-muted">
           <SearchIcon className="h-4 w-4" />
         </span>
         <input
@@ -117,7 +118,7 @@ export function DashboardHeader() {
           aria-label="Search your saved items"
           className="h-12 w-full rounded-full border border-border bg-glass pl-11 pr-4 text-sm text-foreground outline-none backdrop-blur-xl placeholder:text-muted focus:border-foreground/30"
         />
-      </form>
+      </form> : <div className="flex-1" />}
 
       <div className="flex shrink-0 items-center gap-2">
         <UpdatesBell />

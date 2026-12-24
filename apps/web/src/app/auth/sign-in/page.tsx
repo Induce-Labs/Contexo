@@ -31,6 +31,8 @@ export default function SignInPage() {
     const message =
       oauthError === "access_denied"
         ? "Google sign-in was cancelled."
+        : oauthError === "account_not_linked"
+        ? "An account with this email is already in use. Sign in with your email and password."
         : oauthErrorDescription || (oauthError ? "Google sign-in failed." : null);
     setOauthErrorMessage(message);
     if (switchingExtensionAccount) return;

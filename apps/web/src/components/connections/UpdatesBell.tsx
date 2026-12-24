@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { checkSync, fetchSyncUpdates, syncTargetHref, type SyncUpdateGroup } from "@/lib/api";
+import { apiGet, checkSync, fetchSyncUpdates, syncTargetHref, type SyncUpdateGroup } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
 
 /** "2 new · 1 updated" */
@@ -38,9 +38,34 @@ export function useSyncUpdates() {
   return { groups, total, refresh };
 }
 
+const CONNECTIONS = [{ key: "google-drive", name: "Google Drive", color: "var(--fmt-drive)" }, { key: "notion", name: "Notion", color: "var(--fmt-notion)" }];
+
+/** Connections whose authorization lapsed and must be reconnected. */
+function useConnectionAlerts() {
+  const [alerts, setAlerts] = useState<typeof CONNECTIONS>([]);
+  useEffect(() => {
+    const refresh = async () => {
+      try {
+        const accessToken = await getAccessJwt();
+        const results = await Promise.allSettled(CONNECTIONS.map((c) => apiGet<{ needs_reauthorization: boolean }>(`/connections/${c.key}/status`, { accessToken })));
+        setAlerts(CONNECTIONS.filter((_, i) => { const r = results[i]; return r.status === "fulfilled" && r.value.needs_reauthorization; }));
+      } catch {
+        // Alerts are a hint; keep the last known list.
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 300000);
+    window.addEventListener("focus", refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, []);
+  return alerts;
+}
+
 /** Bell in the top bar: a count of new/updated files and pages, grouped by folder. */
 export function UpdatesBell() {
-  const { groups, total, refresh } = useSyncUpdates();
+  const { groups, total: updates, refresh } = useSyncUpdates();
+  const alerts = useConnectionAlerts();
+  const total = updates + alerts.length;
   const [open, setOpen] = useState(false);
   const [checking, setChecking] = useState(false);
   async function checkNow() {
@@ -76,6 +101,21 @@ export function UpdatesBell() {
       {open ? (
         <div role="dialog" aria-label="Updates" className="absolute right-0 top-13 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-border bg-surface p-2 shadow-[0_18px_40px_-18px_var(--card-shadow)]">
           <p className="px-3 pb-1 pt-2 text-xs font-bold uppercase tracking-[0.08em] text-muted">Updates from your connections</p>
+          {alerts.length ? (
+            <ul>
+              {alerts.map((alert) => (
+                <li key={alert.key}>
+                  <Link href="/connections" onClick={() => setOpen(false)} className="flex items-start gap-3 rounded-xl px-3 py-2.5 hover:bg-accent-soft">
+                    <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--danger)]" aria-hidden />
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-semibold text-foreground">{alert.name} needs attention</span>
+                      <span className="block text-xs text-muted">Reconnect it to keep syncing.</span>
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {groups.length ? (
             <ul className="max-h-80 overflow-auto">
               {groups.map((group) => (
@@ -90,7 +130,7 @@ export function UpdatesBell() {
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : alerts.length ? null : (
             <p className="px-3 py-4 text-sm text-muted">You&rsquo;re up to date. New files and pages in your imported folders will show up here.</p>
           )}
           <button type="button" disabled={checking} onClick={() => void checkNow()} className="mt-1 block w-full rounded-xl px-3 py-2 text-left text-xs font-semibold text-muted hover:bg-accent-soft hover:text-foreground disabled:opacity-50">{checking ? "Checking…" : "Check now"}</button>

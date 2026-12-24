@@ -93,7 +93,7 @@
   --color-folder: var(--folder);
   --color-notch-fill: var(--notch-fill);
   --font-sans: var(--font-body-face);
-  --font-display: var(--font-display-face);
+  --font-display: var(--font-body-face);
   --font-mono: var(--font-geist-mono);
 }
 
@@ -106,7 +106,7 @@ body {
 }
 
 h1 {
-  font-family: var(--font-display-face), var(--font-body-face), ui-sans-serif, sans-serif;
+  font-family: var(--font-body-face), ui-sans-serif, sans-serif;
   letter-spacing: -0.02em;
 }
 
@@ -203,7 +203,7 @@ h1 {
   border-radius: 8px;
   display: grid;
   place-items: center;
-  font: 800 10px var(--font-display-face), var(--font-body-face), sans-serif;
+  font: 800 10px var(--font-body-face), sans-serif;
   background: var(--surface);
   color: var(--foreground);
   box-shadow: 0 6px 14px -6px var(--card-shadow);
