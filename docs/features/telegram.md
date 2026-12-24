@@ -7,7 +7,7 @@ a Space followed by *Confirm* (AI processing in that Space).
 ## How it works
 
 1. **Connect:** Connections → Telegram → *Connect Telegram* (`POST /connections/telegram/link`) creates a
-   single-use, 15-minute token (stored as a SHA-256 digest) and opens `t.me/<bot>?start=<token>`.
+   single-use, 15-minute token (stored as a SHA-256 digest) and shows the message `/start <token>` for the user to copy and send to the bot in the Telegram app. Nothing is opened in the browser.
    `/start <token>` binds the sender's numeric Telegram ID to that Contexo user. One Telegram account per
    Contexo user, and one Contexo user per Telegram account.
 2. **Receive:** a private message from a linked account is stored in `telegram_candidates`, AES-GCM
