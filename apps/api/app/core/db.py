@@ -188,6 +188,10 @@ def get_connection() -> Iterator[psycopg.Connection]:
                             _authorize_hosted_subject(cur,subject,settings)
                         else:
                             cur.execute("SELECT register_current_app_user()")
+        elif subject:
+            # No RLS locally, but owner-checking functions (e.g. record_verified_uploaded_input for uploads) still read it.
+            with conn.cursor() as cur:
+                cur.execute("SELECT set_config('app.auth_subject', %s, true)", (subject,))
         yield conn
         if not conn.closed:
             conn.commit()

@@ -19,6 +19,7 @@ class TelegramAPIError(Exception):
 class TelegramBot:
     def __init__(self, token: str, *, client: httpx.Client | None = None) -> None:
         self._base = f"https://api.telegram.org/bot{token}/"
+        self._file_base = f"https://api.telegram.org/file/bot{token}/"
         self._client = client or httpx.Client(timeout=15)
 
     def __repr__(self) -> str:
@@ -36,9 +37,25 @@ class TelegramBot:
             raise TelegramAPIError(method, description if isinstance(description, str) else None)
         return data.get("result")
 
-    def send_message(self, chat_id: int, text: str, *, buttons: list[list[dict]] | None = None) -> Any:
+    def download(self, file_id: str, *, max_bytes: int) -> bytes:
+        info = self.call("getFile", file_id=file_id)
+        path = info.get("file_path") if isinstance(info, dict) else None
+        if not isinstance(path, str):
+            raise TelegramAPIError("getFile")
+        try:
+            response = self._client.get(self._file_base + path, timeout=60)
+            response.raise_for_status()
+        except httpx.HTTPError:
+            raise TelegramAPIError("downloadFile") from None
+        if len(response.content) > max_bytes:
+            raise TelegramAPIError("downloadFile", "file too large")
+        return response.content
+
+    def send_message(self, chat_id: int, text: str, *, buttons: list[list[dict]] | None = None,
+                     reply_to: int | None = None) -> Any:
         markup = {"inline_keyboard": buttons} if buttons else None
-        return self.call("sendMessage", chat_id=chat_id, text=text, reply_markup=markup,
+        reply = {"message_id": reply_to, "allow_sending_without_reply": True} if reply_to else None
+        return self.call("sendMessage", chat_id=chat_id, text=text, reply_markup=markup, reply_parameters=reply,
                          link_preview_options={"is_disabled": True})
 
     def edit_message(self, chat_id: int, message_id: int, text: str, *, buttons: list[list[dict]] | None = None) -> Any:

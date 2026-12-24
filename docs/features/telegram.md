@@ -1,7 +1,8 @@
 # Telegram source
 
-Users send texts and links to the Contexo bot. Each message is added to a Space only after the user
-picks a Space and confirms for that message, using inline buttons in Telegram.
+Users send texts, links, photos and files to the Contexo bot. Each message is saved only after the user
+taps a button for that message in Telegram: *Just save it* (Recents and Collection, no AI processing) or
+a Space followed by *Confirm* (AI processing in that Space).
 
 ## How it works
 
@@ -10,21 +11,38 @@ picks a Space and confirms for that message, using inline buttons in Telegram.
    `/start <token>` binds the sender's numeric Telegram ID to that Contexo user. One Telegram account per
    Contexo user, and one Contexo user per Telegram account.
 2. **Receive:** a private message from a linked account is stored in `telegram_candidates`, AES-GCM
-   encrypted, for up to 24 hours. Nothing else happens: no item is created, and there's no extraction,
-   chunking, embedding or search indexing. The bot replies with one button per Space (the first 10)
-   and *Dismiss*.
-3. **Pick, then confirm:** picking a Space shows a consent message about AI processing with *Confirm*.
-   Only *Confirm* calls `telegram.add_candidate_to_space`, which:
-   - re-checks Space access on the server,
-   - creates a normal saved item (text, or a link if the message is a single URL) with `metadata.provider = "telegram"`,
-   - calls the shared `spaces.add_items` pipeline,
-   - records consent (`confirmed_at`, `space_id`, `item_id`) and wipes the stored text,
-   - all in one transaction. A failed add is shown as failed, with *Try again*.
-4. **Dismiss / expiry / disconnect:** dismissing wipes the text. Unselected messages are purged after 24 hours.
-   Disconnecting (on the web or with `/disconnect`) deletes pending messages and keeps items already added,
+   encrypted, for up to 1 hour. For photos and files only Telegram's `file_id` and the file name are
+   stored; the bytes are not downloaded yet. Nothing else happens: no item is created, and there's no
+   extraction, chunking, embedding or search indexing. The bot replies with *Just save it*, *Add to a Space*
+   and *Dismiss*; *Add to a Space* then lists the Spaces, 8 per page with *More* / *Previous*, and *Back*.
+   An album (several photos or files sent together) gets one prompt for all of it, up to 5 items; larger albums
+   are refused. The album id is kept inside each item's encrypted payload, so no extra column is needed. Files must be an upload format Contexo supports and at most 20 MB
+   (the Bot API download limit).
+3. **Save** (*Just save it*), or **pick, then confirm** (picking a Space shows a consent message about AI
+   processing with *Confirm*). Only these call `telegram.add_candidate_to_space`, which:
+   - re-checks Space access on the server (when a Space was chosen),
+   - creates a normal saved item: text, or a link if the message is a single URL (`metadata.provider = "telegram"`);
+     photos and files are downloaded then and stored through the shared upload path `store_file`
+     (`metadata.source_provider = "telegram"`), exactly like a web upload or a Drive import,
+   - calls the shared `spaces.add_items` pipeline only when a Space was chosen; without one the item is in
+     Recents and Collection and no AI runs,
+   - records consent (`confirmed_at`, `space_id` or NULL, `item_id`) and wipes the stored payload.
+   A failed save is shown as failed, with *Try again*. A file whose contents don't match its type is refused.
+   Known limit: `store_file` commits on its own connection, so a file saved before a failed Space add stays in
+   Collection, and *Try again* saves a second copy.
+4. **Add something already saved (`/addtospace`):** lists only items saved through Telegram (from the bot's
+   own `telegram_candidates` records, newest first, 8 per page, with an icon and "how long ago"); other Contexo
+   items are never listed or accepted. Picking one replies to the original Telegram message, so the user sees the
+   photo or file itself, then shows the Spaces and a one-line AI-processing confirmation. In the Space list,
+   Spaces that already hold the item are ticked and tapping one only says it's already
+   there. *Cancel* closes the picker. *Confirm* calls the
+   shared `spaces.add_items`. Nothing is re-sent or re-uploaded. New photos are named by their caption's first
+   line, else "Telegram photo, <date>".
+5. **Dismiss / expiry / disconnect:** dismissing wipes the payload. Unsaved messages expire after 1 hour (and are purged); `/addtospace` menus also stop working after 1 hour.
+   Disconnecting (on the web or with `/disconnect`) deletes pending messages and keeps items already saved,
    like Drive and Notion.
 
-Out of scope for now: groups and channels (the bot leaves them), forwarded messages (their author has not consented), photos, files, voice notes, and chat history.
+Out of scope for now: groups and channels (the bot leaves them), forwarded messages (their author has not consented), voice notes, videos, photo captions, and chat history.
 
 ## Setup
 
