@@ -8,6 +8,11 @@ import { getAccessJwt } from "@/lib/auth/access-token";
 
 type Status = { configured: boolean; connected: boolean; connection_id: string | null; display_name: string | null; bot_username: string | null };
 
+/** The server returns a t.me link; only its one-time code is used, sent to the bot by hand (nothing is opened). */
+function startCommand(link: string) {
+  return `/start ${new URL(link).searchParams.get("start") ?? ""}`;
+}
+
 export function TelegramConnection() {
   const [status, setStatus] = useState<Status | null>(null);
   const [waiting, setWaiting] = useState(false);
@@ -41,18 +46,17 @@ export function TelegramConnection() {
     try {
       const { link: next } = await apiPost<{ link: string }>("/connections/telegram/link", {}, { accessToken: await getAccessJwt() });
       setLink(next); setCopied(false);
-      window.open(next, "_blank", "noopener,noreferrer");
       setWaiting(true);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not start Telegram linking.");
+      setMessage(error instanceof Error ? error.message : "Could not get a Telegram code.");
     } finally {
       setBusy(false);
     }
   }
 
   async function copyLink() {
-    try { await navigator.clipboard.writeText(link); setCopied(true); }
-    catch { setMessage("Couldn’t copy. Select the link and copy it instead."); }
+    try { await navigator.clipboard.writeText(startCommand(link)); setCopied(true); }
+    catch { setMessage("Couldn’t copy. Select the command and copy it instead."); }
   }
 
   async function disconnect() {
@@ -84,22 +88,21 @@ export function TelegramConnection() {
       </p>
       {status?.configured && !status.connected && (
         <button type="button" disabled={busy} onClick={() => void connect()} className="mt-5 self-start rounded-full bg-accent px-4 py-2.5 text-sm font-semibold text-[#111111] disabled:opacity-50">
-          {busy ? "Opening…" : waiting ? "Open Telegram again" : "Connect Telegram"}
+          {busy ? "Getting code…" : waiting ? "Get a new link" : "Connect Telegram"}
         </button>
       )}
-      {status?.configured && !status.connected && (
-        <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-xs text-muted">
-          <li>Click <b>Connect Telegram</b>. If Telegram is installed on this computer, the Contexo bot opens.</li>
-          <li>Telegram only on your phone? After clicking, use <b>Copy link</b> and open the link on your phone (for example, email it to yourself). It opens the bot in the Telegram app.</li>
-          <li>In the bot chat, tap <b>Start</b>. This page updates by itself once you&rsquo;re connected.</li>
-        </ol>
-      )}
       {waiting && !status?.connected && link && (
-        <div className="mt-4 rounded-2xl border border-border bg-background/40 p-3">
-          <p className="break-all font-mono text-[11px] text-muted">{link}</p>
-          <div className="mt-2 flex items-center gap-3">
-            <button type="button" onClick={() => void copyLink()} className="rounded-full border border-border px-3 py-1 text-xs font-semibold text-foreground">{copied ? "Copied" : "Copy link"}</button>
-            <span className="text-[11px] text-muted">Works once, for 15 minutes.</span>
+        <div className="mt-4 rounded-2xl border border-border bg-background/40 p-3 text-xs text-muted">
+          <p className="font-semibold text-foreground">Connect in the Telegram app</p>
+          <ol className="mt-2 list-decimal space-y-1.5 pl-5">
+            <li>Open Telegram on your phone or computer.</li>
+            <li>Search for <b>@{status?.bot_username}</b> and open the chat.</li>
+            <li>Send this message:</li>
+          </ol>
+          <p className="mt-2 break-all rounded-xl border border-border p-2 font-mono text-[11px]">{startCommand(link)}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <button type="button" onClick={() => void copyLink()} className="rounded-full border border-border px-3 py-1 font-semibold text-foreground">{copied ? "Copied" : "Copy message"}</button>
+            <span className="text-[11px]">Works once, for 15 minutes.</span>
           </div>
         </div>
       )}
