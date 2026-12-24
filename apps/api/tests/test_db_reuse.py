@@ -71,3 +71,16 @@ def test_staging_owner_cutoff_allows_only_explicit_existing_owner(monkeypatch,su
 def test_staging_existing_owner_setting_is_ignored_outside_staging():
     settings = Settings(_env_file=None,ENVIRONMENT="production",STAGING_EXISTING_OWNER_SUBJECTS="approved-existing")
     assert settings.staging_existing_owners == set()
+
+
+def test_subject_is_set_without_rls_for_owner_checking_functions(monkeypatch):
+    conn = FakeConn()
+    conn.execute = Mock()
+    monkeypatch.setattr(db,"get_settings",lambda:Settings(_env_file=None,RLS_ENABLED=False))
+    monkeypatch.setattr(db,"_checkout",lambda:conn)
+    context = db.set_auth_subject("user-1")
+    try:
+        with db.get_connection(): pass
+    finally:
+        db.reset_auth_subject(context)
+    assert [call.args for call in conn.execute.call_args_list] == [("SELECT set_config('app.auth_subject', %s, true)", ("user-1",))]

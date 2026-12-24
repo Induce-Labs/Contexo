@@ -83,6 +83,10 @@ def disconnect_connection_for_user(
         if account["provider"] == "notion":
             cur.execute("UPDATE connected_accounts SET metadata=metadata || '{\"direct_connection\":true}'::jsonb WHERE id=%s AND user_id=%s", (connection_id, user_id))
             cur.execute("DELETE FROM notion_oauth_states WHERE user_id = %s", (user_id,))
+        if account["provider"] == "telegram":
+            # Messages never added to a Space must not outlive the connection.
+            cur.execute("DELETE FROM telegram_candidates WHERE user_id = %s AND status IN ('pending','failed')", (user_id,))
+            cur.execute("DELETE FROM telegram_link_tokens WHERE user_id = %s", (user_id,))
         cur.execute("UPDATE provider_sync_roots SET status='paused',updated_at=now() WHERE connected_account_id=%s", (connection_id,))
         if not row:
             raise ForbiddenError("You do not have access to this connection")

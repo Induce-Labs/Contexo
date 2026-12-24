@@ -24,11 +24,21 @@ export function NotionLogo({ className }: { className?: string }) {
   );
 }
 
+/** Telegram's paper-plane mark. */
+export function TelegramLogo({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 100 100" className={className} aria-hidden>
+      <circle cx="50" cy="50" r="46" fill="#2AABEE" />
+      <path d="M23 49.5 71.5 30.8c2.3-.8 4.3.6 3.5 4.1l-8.3 39c-.6 2.8-2.2 3.4-4.5 2.1L49.5 66.8l-6.1 5.9c-.7.7-1.3 1.2-2.6 1.2l.9-12.9 23.4-21.1c1-.9-.2-1.4-1.6-.5L34.6 57.6l-12.5-3.9c-2.7-.9-2.8-2.7.9-4.2z" fill="#ffffff" />
+    </svg>
+  );
+}
+
 /**
  * Connection card: a soft corner highlight in the service's colour and its logo large,
  * faint and blurred behind the content, so the card says which service it is at a glance.
  */
-export function ConnectionCard({ tone, logo, children }: { tone: "drive" | "notion"; logo: ReactNode; children: ReactNode }) {
+export function ConnectionCard({ tone, logo, children }: { tone: "drive" | "notion" | "telegram"; logo: ReactNode; children: ReactNode }) {
   return (
     <section
       className="cx-glow relative flex h-full min-w-0 flex-col overflow-hidden rounded-[26px] border border-border bg-surface p-6 shadow-[0_22px_40px_-30px_var(--card-shadow)]"
