@@ -1,57 +1,46 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { searchSavedItems, type ItemResponse } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
-
-function openItem(item: ItemResponse) {
-  if (!item.source_url) {
-    return;
-  }
-  window.open(item.source_url, "_blank", "noopener,noreferrer");
-}
+import { searchResultTarget } from "@/lib/search-result-target";
 
 export function SearchResults() {
+  const router = useRouter();
   const params = useSearchParams();
   const query = params.get("q")?.trim() ?? "";
-  const [items, setItems] = useState<ItemResponse[]>([]);
-  const [status, setStatus] = useState("");
-  const [busy, setBusy] = useState(false);
+  // The answer to one request; anything else is still loading.
+  const [answer, setAnswer] = useState<{ key: string; items: ItemResponse[]; error: string } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const key = `${attempt}:${query}`;
 
   useEffect(() => {
-    if (!query) {
-      setItems([]);
-      setStatus("");
-      setBusy(false);
-      return;
-    }
+    if (!query) return;
     let cancelled = false;
-    setBusy(true);
-    setStatus("");
     getAccessJwt()
       .then((accessToken) => searchSavedItems(accessToken, query))
-      .then((result) => {
-        if (!cancelled) {
-          setItems(result.items);
-        }
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) {
-          setItems([]);
-          setStatus(error instanceof Error ? error.message : "Search failed.");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setBusy(false);
-        }
-      });
+      .then(
+        (result) => { if (!cancelled) setAnswer({ key, items: result.items, error: "" }); },
+        (error: unknown) => {
+          if (!cancelled) setAnswer({ key, items: [], error: error instanceof Error ? error.message : "Search failed." });
+        },
+      );
     return () => {
       cancelled = true;
     };
-  }, [query]);
+  }, [key, query]);
+
+  const current = query && answer?.key === key ? answer : null;
+  const items = current?.items ?? [];
+
+  function openItem(item: ItemResponse) {
+    const target = searchResultTarget(item);
+    if (target.external) window.open(target.href, "_blank", "noopener,noreferrer");
+    else router.push(target.href);
+  }
 
   return (
     <div className="w-full">
@@ -60,17 +49,22 @@ export function SearchResults() {
           Search
         </h1>
         <p className="mt-3 text-sm text-muted">
-          {query ? `Results for “${query}”` : "Search titles, sites, and saved text."}
+          {query ? `Results for “${query}”` : "Search titles, sites, saved text, and documents in your Spaces."}
+        </p>
+        <p className="mt-1 text-xs text-muted">
+          Text inside files and web pages is searched only for items you have added to a{" "}
+          <Link href="/spaces" className="underline">Space</Link>.
         </p>
       </header>
 
-      {busy ? <p className="text-sm text-muted">Searching…</p> : null}
-      {status ? (
+      {query && !current ? <p className="text-sm text-muted" role="status">Searching…</p> : null}
+      {current?.error ? (
         <p className="text-sm text-red-600" role="alert">
-          {status}
+          {current.error}{" "}
+          <button type="button" className="underline" onClick={() => setAttempt((value) => value + 1)}>Retry</button>
         </p>
       ) : null}
-      {!busy && query && !status && items.length === 0 ? (
+      {current && !current.error && items.length === 0 ? (
         <p className="text-sm text-muted">No saved items match that search.</p>
       ) : null}
       {!query ? (

@@ -23,6 +23,8 @@ export const config = {
     "/categories/:path*",
     "/spaces",
     "/spaces/:path*",
+    "/brain",
+    "/brain/:path*",
     "/recents",
     "/recents/:path*",
     "/connections",
