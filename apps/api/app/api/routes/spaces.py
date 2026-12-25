@@ -234,3 +234,32 @@ def retry_indexing(space_id: UUID, item_id: UUID, user: AuthenticatedUser = Depe
         conn.commit()
     space_events.publish(str(space_id))
     return {"status":job["status"]}
+
+@router.get('/{space_id}/brain')
+def get_brain(space_id: UUID, user: AuthenticatedUser = Depends(get_current_user),
+              limit: int | None = Query(None, ge=1), offset: int = Query(0, ge=0),
+              q: str | None = Query(None, max_length=200), content_type: str | None = Query(None, max_length=40)):
+    from app.core.config import get_settings
+    from app.services import brain
+    settings = get_settings()
+    with get_connection() as conn:
+        return brain.graph(conn, space_id, user.user_id,
+                           limit=min(limit or settings.brain_page_size, settings.brain_max_page_size),
+                           offset=offset, q=q, content_type=content_type)
+
+
+@router.get('/{space_id}/brain/search')
+def search_brain(space_id: UUID, q: str = Query(..., min_length=1, max_length=200),
+                 content_type: str | None = Query(None, max_length=40),
+                 user: AuthenticatedUser = Depends(get_current_user)):
+    from app.core.config import get_settings
+    from app.services import brain
+    with get_connection() as conn:
+        return brain.graph(conn, space_id, user.user_id, limit=get_settings().brain_search_size, q=q, content_type=content_type)
+
+
+@router.get('/{space_id}/brain/nodes/{node_id}')
+def get_brain_node(space_id: UUID, node_id: str, user: AuthenticatedUser = Depends(get_current_user)):
+    from app.services import brain
+    with get_connection() as conn:
+        return brain.details(conn, space_id, user.user_id, node_id)

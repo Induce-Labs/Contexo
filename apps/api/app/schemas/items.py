@@ -37,6 +37,29 @@ class SearchResponse(BaseModel):
     items: list[ItemResponse]
 
 
+class ItemText(BaseModel):
+    text: str
+    truncated: bool
+
+
+class ItemDocumentText(ItemText):
+    space_names: list[str]
+
+
+class ItemSpaceRef(BaseModel):
+    id: str
+    name: str
+
+
+class ItemDetailResponse(BaseModel):
+    item: ItemResponse
+    has_file: bool
+    preview_url: str | None = None
+    spaces: list[ItemSpaceRef]
+    saved_text: ItemText | None = None
+    documents: list[ItemDocumentText]
+
+
 class UpdateItemTitleRequest(BaseModel):
     title: str = Field(min_length=1, max_length=500)
 

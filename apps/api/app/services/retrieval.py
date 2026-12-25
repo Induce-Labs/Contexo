@@ -77,15 +77,23 @@ _SOURCE = """
     JOIN saved_items i ON (i.owner_id,i.id)=(s.owner_id,s.item_id)
     JOIN content_versions v ON (v.owner_id,v.id)=(r.owner_id,r.content_version_id)
 """
-_URL = "coalesce(r.normalized_content#>>'{source,original_url}',v.source_url,i.source_url)"
+# A shared result can outlive the item that produced it. Its title, file name and address described that
+# item, so the item reading it now shows its own instead.
+_PRODUCER_GONE = "NOT EXISTS(SELECT 1 FROM saved_items o WHERE o.id=r.item_id)"
+_URL = f"""CASE WHEN {_PRODUCER_GONE} THEN i.source_url
+    ELSE coalesce(r.normalized_content#>>'{{source,original_url}}',v.source_url,i.source_url) END"""
 _PUBLISHED = """coalesce(c.source_locator->>'published_at',
         r.normalized_content#>>'{source,metadata,published_at}', r.data#>>'{source,published_at}')"""
 _META = f"""
     s.chunk_id,s.item_id,c.chunk_set_id,c.parent_chunk_id,c.ordinal,c.content_sha256,
-    r.content_version_id,r.item_id AS extracted_item_id,r.provenance_status,x.extraction_type,
-    left(coalesce(r.normalized_content#>>'{{source,title}}',r.data#>>'{{source,title}}',i.title),350) AS title,
+    r.content_version_id,CASE WHEN {_PRODUCER_GONE} THEN s.item_id ELSE r.item_id END AS extracted_item_id,
+    r.provenance_status,x.extraction_type,
+    left(CASE WHEN {_PRODUCER_GONE} THEN i.title
+         ELSE coalesce(r.normalized_content#>>'{{source,title}}',r.data#>>'{{source,title}}',i.title) END,350) AS title,
     left({_URL},2048) AS source_url,v.input_manifest_id,
-    left(coalesce(r.filename,r.data#>>'{{document,filename}}'),350) AS filename,
+    left(CASE WHEN {_PRODUCER_GONE} THEN (SELECT a.metadata->>'original_filename' FROM uploaded_assets a
+              WHERE a.item_id=i.id LIMIT 1)
+         ELSE coalesce(r.filename,r.data#>>'{{document,filename}}') END,350) AS filename,
     left(coalesce(r.normalized_content#>>'{{source,metadata,author}}',r.data#>>'{{source,author}}',
          r.data#>>'{{document,metadata,author}}',
          (SELECT coalesce(b#>>'{{structure,author,name}}',b#>>'{{structure,author,handle}}')

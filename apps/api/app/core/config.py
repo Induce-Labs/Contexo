@@ -71,6 +71,13 @@ class Settings(BaseSettings):
     embedding_model: str = Field(default="openai/text-embedding-3-small", alias="EMBEDDING_MODEL")
     embedding_dimensions: int = Field(default=1536, alias="EMBEDDING_DIMENSIONS")
     embedding_version: str = Field(default="openrouter-v1", alias="EMBEDDING_VERSION")
+    brain_concept_model: str = Field(default="openai/gpt-4o-mini", alias="BRAIN_CONCEPT_MODEL")
+    # Second off switch for the Brain worker, besides brain_settings.processing_enabled in the database.
+    brain_provider_calls_enabled: bool = Field(default=False, alias="BRAIN_PROVIDER_CALLS_ENABLED")
+    brain_page_size: int = Field(default=100, ge=1)
+    brain_max_page_size: int = Field(default=500, ge=1)
+    brain_search_size: int = Field(default=30, ge=1)
+    brain_unified_graph: bool = Field(default=False, alias="BRAIN_UNIFIED_GRAPH")
     retrieval_semantic_threshold: float = Field(default=0.48, ge=0, le=1, alias="RETRIEVAL_SEMANTIC_THRESHOLD")
     retrieval_lexical_weight: float = Field(default=1, gt=0, le=10, alias="RETRIEVAL_LEXICAL_WEIGHT")
     retrieval_semantic_weight: float = Field(default=1, gt=0, le=10, alias="RETRIEVAL_SEMANTIC_WEIGHT")
