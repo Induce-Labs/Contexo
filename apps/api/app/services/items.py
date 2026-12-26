@@ -12,6 +12,7 @@ from app.core.authorization import require_owned_row
 from app.core.errors import AppError, ConflictError, ForbiddenError, NotFoundError
 from app.services.category_hooks import on_item_created
 from app.services.classification import classify_saved_item
+from app.services import item_content
 from app.services.link_dedup import try_upgrade_or_conflict_existing_url_item
 from app.services.sync_schema import sync_schema_ready
 
@@ -326,8 +327,27 @@ def delete_items_for_user(conn: psycopg.Connection, *, item_ids: list[UUID], use
         cur.execute("""DELETE FROM sync_selections AS s USING sync_states AS st, connected_accounts AS c
                       WHERE st.item_id=ANY(%s) AND st.selection_id=s.id AND s.resource_type='file'
                         AND c.id=st.connected_account_id AND c.user_id=%s""", (item_ids, user_id))
-        cur.execute("DELETE FROM saved_items WHERE id = ANY(%s) AND user_id = %s", (item_ids, user_id))
-        return cur.rowcount
+    return _remove_items(conn, item_ids, user_id)
+
+
+def _remove_items(conn: psycopg.Connection, item_ids: list[UUID], user_id: str) -> int:
+    """Remove the rows, including extraction records nothing else uses (db/migrations/080)."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT to_regprocedure('public.purge_saved_items(uuid[])') IS NOT NULL AS ready")
+        if not cur.fetchone()["ready"]:  # Database not migrated yet: only never-extracted items can be deleted.
+            cur.execute("DELETE FROM saved_items WHERE id = ANY(%s) AND user_id = %s", (item_ids, user_id))
+            return cur.rowcount
+        for attempt in range(3):
+            try:
+                with conn.transaction():
+                    # The function derives the owner from the authenticated subject, and ignores other ids.
+                    cur.execute("SELECT purge_saved_items(ARRAY(SELECT id FROM saved_items "
+                                "WHERE id = ANY(%s) AND user_id = %s)) AS removed", (item_ids, user_id))
+                    return cur.fetchone()["removed"]
+            except psycopg.errors.DeadlockDetected:
+                # A worker or Space change on the same item held locks the other way round.
+                if attempt == 2:
+                    raise
 
 
 def _like_pattern(query: str) -> str:
@@ -343,7 +363,10 @@ def search_items_for_user(
     limit: int,
     offset: int,
 ) -> list[dict[str, Any]]:
-    """Owner-scoped full-text search. Every saved item is eligible, including future synced rows."""
+    """Owner-scoped full-text search. Every saved item is eligible, including future synced rows.
+
+    Matches titles, sites and saved text, and the text read from files and pages held in the user's Spaces.
+    """
     cleaned = " ".join(query.split())
     if not cleaned:
         raise AppError("Search query is required", code="invalid_query", status_code=422)
@@ -352,27 +375,29 @@ def search_items_for_user(
         with conn.cursor() as cur:
             cur.execute(
                 """
+                WITH content_matches AS MATERIALIZED (""" + item_content.MATCHING_ITEMS + """)
                 SELECT id, user_id, category_id, content_type, title, source_url,
                        source_domain, source_section,
                        left(extracted_text,500) AS extracted_text,
                        created_at, updated_at,
                        ts_rank(
                            search_vector,
-                           websearch_to_tsquery('english', %s)
+                           websearch_to_tsquery('english', %(query)s)
                        ) AS rank
                 FROM saved_items
-                WHERE user_id = %s
+                WHERE user_id = %(user)s
                   AND (
-                    search_vector @@ websearch_to_tsquery('english', %s)
-                    OR search_vector @@ plainto_tsquery('simple', %s)
-                    OR source_domain ILIKE %s ESCAPE '\\'
-                    OR coalesce(title, '') ILIKE %s ESCAPE '\\'
-                    OR coalesce(source_section, '') ILIKE %s ESCAPE '\\'
+                    search_vector @@ websearch_to_tsquery('english', %(query)s)
+                    OR search_vector @@ plainto_tsquery('simple', %(query)s)
+                    OR source_domain ILIKE %(pattern)s ESCAPE '\\'
+                    OR coalesce(title, '') ILIKE %(pattern)s ESCAPE '\\'
+                    OR coalesce(source_section, '') ILIKE %(pattern)s ESCAPE '\\'
+                    OR id IN (SELECT item_id FROM content_matches)
                   )
-                ORDER BY rank DESC, created_at DESC
-                LIMIT %s OFFSET %s
+                ORDER BY rank DESC, created_at DESC, id
+                LIMIT %(limit)s OFFSET %(offset)s
                 """,
-                (cleaned, user_id, cleaned, cleaned, pattern, pattern, pattern, limit, offset),
+                {"query": cleaned, "user": user_id, "pattern": pattern, "limit": limit, "offset": offset},
             )
             return list(cur.fetchall())
     except psycopg.Error as exc:

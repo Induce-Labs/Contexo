@@ -3,11 +3,9 @@
 import os
 from uuid import uuid4
 
-import psycopg
-from psycopg.rows import dict_row
 import pytest
+from postgres_disposable import disposable_connection
 
-from app.core.config import get_settings
 from app.services import sync_queue
 
 
@@ -20,18 +18,14 @@ def test_subject():
 def database(test_subject):
     if os.environ.get("CONTEXO_TEST_SYNC_QUEUE") != "1":
         pytest.skip("Set CONTEXO_TEST_SYNC_QUEUE=1 to run rollback-only PostgreSQL tests")
-    try:
-        conn = psycopg.connect(get_settings().database_url, row_factory=dict_row)
-    except psycopg.Error:
-        pytest.fail("Could not connect to the configured test database", pytrace=False)
-    try:
+    with disposable_connection('CONTEXO_TEST_SYNC_QUEUE_DATABASE') as conn:
         with conn.cursor() as cur:
+            cur.execute('SELECT EXISTS (SELECT 1 FROM provider_sync_jobs) AS occupied')
+            if cur.fetchone()['occupied']:
+                pytest.fail('The disposable queue database must start with an empty queue', pytrace=False)
             cur.execute("SELECT set_config('app.auth_subject', %s, true)", (test_subject,))
             cur.execute("SELECT register_current_app_user()")
         yield conn
-    finally:
-        conn.rollback()
-        conn.close()
 
 
 def test_queue_deduplicates_and_reclaims_with_fencing(database, test_subject):

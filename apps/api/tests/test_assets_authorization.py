@@ -4,10 +4,27 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.api.routes import assets
 from app.core.auth import AuthenticatedUser, get_current_user
+from app.core.config import get_settings
 from app.main import create_app
+
+
+@pytest.fixture(autouse=True)
+def local_storage(monkeypatch):
+    """Placeholder storage settings, and the route module restored after the fakes below."""
+    for name, value in {"NEON_STORAGE_ENDPOINT": "https://storage.invalid", "NEON_STORAGE_ACCESS_KEY_ID": "test-key",
+                        "NEON_STORAGE_SECRET_ACCESS_KEY": "test-secret", "NEON_STORAGE_BUCKET": "contexo-private"}.items():
+        monkeypatch.setenv(name, value)
+    for name in ("get_connection", "get_storage_client", "get_storage_bucket", "get_presign_ttl_seconds",
+                 "create_presigned_download_url"):
+        monkeypatch.setattr(assets, name, getattr(assets, name))
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 class _FakeCursor:
@@ -47,8 +64,6 @@ def _build_test_client(
     override_user: AuthenticatedUser | None = None,
     asset_row: dict[str, object] | None = None,
 ) -> Iterator[TestClient]:
-    from app.api.routes import assets
-
     app = create_app()
     if override_user is not None:
         app.dependency_overrides[get_current_user] = lambda: override_user

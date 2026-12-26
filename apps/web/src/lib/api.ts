@@ -165,6 +165,16 @@ export type ItemResponse = {
   notion_subpage?: boolean;
 };
 
+export type ItemText = { text: string; truncated: boolean };
+export type ItemDetail = {
+  item: ItemResponse;
+  has_file: boolean;
+  preview_url: string | null;
+  spaces: { id: string; name: string }[];
+  saved_text: ItemText | null;
+  documents: (ItemText & { space_names: string[] })[];
+};
+export function fetchItemDetail(accessToken: string, itemId: string): Promise<ItemDetail> { return apiGet(`/items/${encodeURIComponent(itemId)}/detail`, { accessToken }); }
 export function fetchUploadFormats(accessToken: string): Promise<{ items: { id: string; count: number }[] }> { return apiGet("/upload-formats", { accessToken }); }
 export function fetchUploadFormatItems(accessToken: string, group: string, limit = 50, offset = 0): Promise<{ items: ItemResponse[] }> { const params = new URLSearchParams({ limit: String(limit), offset: String(offset) }); return apiGet(`/upload-formats/${encodeURIComponent(group)}/items?${params}`, { accessToken }); }
 export function fetchUploadedFileUrl(accessToken: string, itemId: string): Promise<{ url: string }> { return apiGet(`/items/${encodeURIComponent(itemId)}/file-url`, { accessToken }); }
@@ -518,4 +528,65 @@ export function applySyncSuggestions(accessToken: string, body: { import_ids: st
 /** Href of the folder or Notion page an update group belongs to. */
 export function syncTargetHref(group: Pick<SyncUpdateGroup, "target" | "id">): string {
   return group.target === "folder" ? `/categories/imported-folders/${group.id}?updates=1` : `/notion/${group.id}?updates=1`;
+}
+export type BrainNode = { id: string; item_id: string; type: "item" | "concept"; label: string; content_type: string; source_domain: string | null; source_section: string | null; processing_status: string; created_at: string };
+export type BrainEdge = { id: string; source: string; target: string; type: string; confidence: number };
+export type BrainGraph = { space: { id: string; name: string }; nodes: BrainNode[]; edges: BrainEdge[]; metadata: { item_count: number; concept_count: number; next_offset: number | null } };
+export type BrainDetails = BrainNode & { source_url: string | null; description: string | null; has_file: boolean; related_concepts: BrainNode[]; connected_items: BrainNode[] };
+export function fetchBrain(token: string, spaceId: string, offset = 0, contentType = "") {
+  const params = new URLSearchParams({ offset: String(offset) });
+  if (contentType) params.set("content_type", contentType);
+  return apiGet<BrainGraph>(`/spaces/${spaceId}/brain?${params}`, { accessToken: token });
+}
+export function searchBrain(token: string, spaceId: string, query: string, contentType = "") {
+  const params = new URLSearchParams({ q: query });
+  if (contentType) params.set("content_type", contentType);
+  return apiGet<BrainGraph>(`/spaces/${spaceId}/brain/search?${params}`, { accessToken: token });
+}
+export function fetchBrainNode(token: string, spaceId: string, nodeId: string) {
+  return apiGet<BrainDetails>(`/spaces/${spaceId}/brain/nodes/${encodeURIComponent(nodeId)}`, { accessToken: token });
+}
+
+export type UnifiedNode = { id: string; type: "space" | "item" | "concept" | "entity" | "topic"; label: string; space_ids?: string[]; space_id?: string; item_id?: string; content_type?: string; source_domain?: string | null; added_at?: string; item_count?: number; unfiled?: boolean; cursor?: string | null; match_count?: number };
+export type UnifiedEdge = { id: string; source: string; target: string; type: "in_space" | "mentions"; space_ids?: string[]; confidence?: number };
+export type UnifiedGraph = { nodes: UnifiedNode[]; edges: UnifiedEdge[]; cursor: string | null; truncated: boolean; counts: { spaces: number; items: number; unfiled: number; concepts: number; entities: number; topics: number } };
+export type UnifiedDetails = UnifiedNode & { spaces: { id: string; name: string }[]; connected: UnifiedNode[]; possibly_same: UnifiedNode[]; selections?: UnifiedSelection[]; source_url?: string | null; description?: string | null; has_file?: boolean };
+export type UnifiedSelection = { spaces: { id: string; name: string }[]; text: string | null; source_url: string | null; provenance_status: string | null };
+export type UnifiedEvidence = { evidence: { result_id: string; spaces: { id: string; name: string }[]; verified: boolean; quotes: { text: string }[]; provenance_status: string; source_url: string | null }[] };
+
+function brainQuery(params: Record<string, string | null | undefined>) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value) query.set(key, value);
+  return query.size ? `?${query}` : "";
+}
+export function fetchUnifiedBrain(token: string, params: { content_type?: string; kind?: string; space_id?: string; cursor?: string | null; limit?: string } = {}) {
+  return apiGet<UnifiedGraph>(`/brain/overview${brainQuery(params)}`, { accessToken: token });
+}
+export function fetchUnfiledBrain(token: string, params: { content_type?: string; cursor?: string | null } = {}) {
+  return apiGet<UnifiedGraph>(`/brain/unfiled${brainQuery(params)}`, { accessToken: token });
+}
+export function searchUnifiedBrain(token: string, params: { q: string; content_type?: string; kind?: string }) {
+  return apiGet<UnifiedGraph>(`/brain/search${brainQuery(params)}`, { accessToken: token });
+}
+export function fetchUnifiedNode(token: string, nodeId: string) {
+  return apiGet<UnifiedDetails>(`/brain/nodes/${encodeURIComponent(nodeId)}`, { accessToken: token });
+}
+export function fetchUnifiedNeighbors(token: string, nodeId: string) {
+  return apiGet<UnifiedGraph>(`/brain/nodes/${encodeURIComponent(nodeId)}/neighbors`, { accessToken: token });
+}
+export function fetchUnifiedEvidence(token: string, itemId: string, nodeId: string) {
+  return apiGet<UnifiedEvidence>(`/brain/evidence/${itemId}/${encodeURIComponent(nodeId)}`, { accessToken: token });
+}
+
+export type BrainConsent = {
+  granted: boolean; policy_version: string; needs_renewal: boolean; consented_at: string | null;
+  processing_enabled: boolean; eligible: boolean; provider: string; model: string | null; zero_retention_required: boolean;
+  items: { waiting: number; processing: number; done: number; skipped: number; stopped: number };
+  reasons: Record<string, number>;
+};
+export function fetchBrainConsent(token: string) {
+  return apiGet<BrainConsent>("/brain/consent", { accessToken: token });
+}
+export function updateBrainConsent(token: string, granted: boolean, policyVersion: string) {
+  return apiRequest<BrainConsent>("/brain/consent", { accessToken: token, method: "PUT", body: { granted, policy_version: policyVersion } });
 }

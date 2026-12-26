@@ -412,7 +412,15 @@ def run_once() -> bool:
             cur.execute("""SELECT status,lease_token,lease_expires_at>clock_timestamp()
                            FROM extraction_jobs WHERE id=%s FOR UPDATE""", (job_id,))
             active_job = cur.fetchone()
-            if not active_job or active_job[0] != "running" or active_job[1] != lease or not active_job[2]:
+            if not active_job:
+                # The item was deleted meanwhile. Nothing is stored, but the provider calls were made.
+                for call in calls:
+                    cur.execute("""INSERT INTO anyapi_requests(owner_id,extraction_id,sku,provider,cost_usd,succeeded)
+                                   VALUES(%s,(SELECT id FROM extraction_identities WHERE id=%s),%s,%s,%s,%s)""",
+                                (owner_id, extraction_id, call["sku"], call["provider"], call.get("cost"),
+                                 call.get("succeeded", True)))
+                return True
+            if active_job[0] != "running" or active_job[1] != lease or not active_job[2]:
                 return True
             duration_ms = max(0, int((time.monotonic() - started) * 1000))
             evidence_ids: list[UUID] = []
@@ -455,7 +463,9 @@ def run_once() -> bool:
                                  JOIN content_versions previous_version ON previous_version.owner_id=previous.owner_id
                                    AND previous_version.item_id=previous.item_id AND previous_version.id=previous.content_version_id
                                  JOIN content_versions this_version ON this_version.owner_id=%s AND this_version.item_id=%s AND this_version.id=%s
-                                 WHERE previous.id=e.current_result_id AND previous_version.version_no>this_version.version_no)""",
+                                 WHERE previous.id=e.current_result_id AND previous_version.version_no>this_version.version_no
+                                   -- A deleted item's result never outranks one for an item that still exists.
+                                   AND EXISTS(SELECT 1 FROM saved_items alive WHERE alive.id=previous.item_id))""",
                             (result_id,provenance_status,extraction_id,owner_id,item_id,content_version_id))
                 cur.execute("""INSERT INTO item_extraction_heads
                                (owner_id,item_id,extraction_type,recipe_family,desired_binding_id,
