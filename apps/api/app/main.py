@@ -13,8 +13,9 @@ from app.core.config import get_settings
 from app.core.db import get_connection
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
-from app.api.routes.import_jobs import start_worker, stop_worker
+from app.api.routes.import_jobs import scan_once, start_worker, stop_worker
 from app.services import space_events
+from app.services.coordinator import Coordinator, NudgeAfterWrites
 from app.services.sync_suggestions import start_background_sync
 
 
@@ -112,14 +113,20 @@ def create_app() -> FastAPI:
         worker_stop = None
         sync_stop = None
         worker = None
-        if settings.provider_integrations_enabled:
+        coordinator = None
+        event_mode = settings.worker_dispatch_mode == "event"
+        if event_mode:
+            coordinator = Coordinator(
+                settings, scan_imports=scan_once if settings.provider_integrations_enabled else None).start()
+        elif settings.provider_integrations_enabled:
             worker_stop = start_worker()
             sync_stop = start_background_sync()
         if not settings.is_staging:
             worker = asyncio.create_task(_extraction_loop())
         event_listener_stop = None
         if settings.extraction_events_database_url:
-            event_listener_stop = space_events.start_listener(settings.extraction_events_database_url)
+            event_listener_stop = space_events.start_listener(
+                settings.extraction_events_database_url, on_demand=event_mode)
         try:
             yield
         finally:
@@ -132,6 +139,8 @@ def create_app() -> FastAPI:
                 stop_worker(worker_stop)
             if sync_stop is not None:
                 sync_stop.set()
+            if coordinator is not None:
+                coordinator.stop()
 
     async def _extraction_loop() -> None:
         from app.services.extraction_worker import run_once
@@ -169,6 +178,8 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
     )
+    if settings.worker_dispatch_mode == "event":
+        app.add_middleware(NudgeAfterWrites)
     app.add_middleware(RedactQueryStringFromAccessLogs)
     app.add_middleware(ApiResponseMetrics)
 

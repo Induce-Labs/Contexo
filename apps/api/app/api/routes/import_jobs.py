@@ -13,6 +13,7 @@ from app.core.db import get_connection, get_worker_connection, reset_auth_subjec
 from app.core.errors import NotFoundError
 from app.core.errors import AppError
 from app.core.logging import get_logger
+from app.services import coordinator
 
 router = APIRouter(prefix='/import-jobs', tags=['imports'])
 logger = get_logger(__name__)
@@ -197,6 +198,7 @@ def _run(job_id: str):
                 logger.warning('import_job_item_failed', provider=row['provider'], error_type=type(exc).__name__)
                 reason = exc.message if isinstance(exc, AppError) else 'Could not import this item. Please retry.'
                 progress['failed'].extend({'id': entry['id'], 'reason': reason[:300]} for entry in batch)
+            coordinator.nudge()  # this batch may have created extraction jobs
             del pending[:len(batch)]
             progress['done'] += len(batch)
             with get_connection() as conn, conn.cursor() as cur:
@@ -233,6 +235,25 @@ def _scan(stop: Event):
                 _executor.submit(_run, job_id)
         except Exception:
             logger.warning('import_job_scan_failed')
+
+
+def scan_once() -> float | None:
+    """Event mode's replacement for _scan. Returns seconds until a re-check is needed, if any."""
+    with get_worker_connection() as conn, conn.cursor() as cur:
+        cur.execute(f"SELECT id, status='queued' OR updated_at < now() - {_STALE} AS ready FROM import_jobs WHERE status IN ('queued','running') ORDER BY created_at LIMIT 100")
+        rows = cur.fetchall()
+    waiting = False
+    for row in rows:
+        job_id = str(row['id'])
+        with _lock:
+            if job_id in _active:
+                continue
+            if not row['ready']:
+                waiting = True  # running elsewhere or orphaned; it turns stale later
+                continue
+            _active.add(job_id)
+        _executor.submit(_run, job_id)
+    return 180.0 if waiting else None
 
 
 def start_worker():

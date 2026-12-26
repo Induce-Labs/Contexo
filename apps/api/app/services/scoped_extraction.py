@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
+from time import sleep
 from uuid import UUID
 
 import httpx
@@ -22,9 +23,11 @@ from psycopg.types.json import Jsonb
 
 from app.core.config import get_settings
 from app.core.db import get_extraction_database_url
+from app.core.logging import configure_logging
 from app.services.document_extraction import extract_document
 from app.services.extraction_worker import _extract, _text, saved_text_result, AnyAPIRequestError
 from app.services.remote_images import fetch_remote_image
+from app.services import wakeup
 
 LOG = logging.getLogger(__name__)
 MAX_ASSIGNMENT_BYTES = 1024
@@ -97,6 +100,33 @@ def dispatch_once(dsn, login, processor_url, client):
     # On an ambiguous delivery failure the database lease expires naturally.
     client.post(processor_url, json=assignment.payload()).raise_for_status()
     return True
+
+
+class ProcessorUnavailable(Exception):
+    pass
+
+
+def processor_ready(client, processor_url, delays=wakeup.WAKE_DELAYS, wait=sleep):
+    """True when the processor can take a job, False when busy. Waits out a cold start."""
+    for delay in delays:
+        wait(delay)
+        try:
+            status = client.get(processor_url).status_code
+        except httpx.HTTPError:
+            continue
+        if status in (200, 409):
+            return status == 200
+    raise ProcessorUnavailable()
+
+
+def dispatch_when_ready(dsn, login, processor_url, client):
+    """Event mode: claim only when a job is due and the processor has confirmed it is ready."""
+    due = wakeup.seconds_until_due(lambda statement: query(dsn, statement), "extraction_next_due")
+    if due is not wakeup.UNKNOWN and (due is None or due > 0):
+        return False  # nothing to do, so do not wake the processor
+    if not processor_ready(client, processor_url):
+        return False  # it wakes the dispatcher when it finishes
+    return dispatch_once(dsn, login, processor_url, client)
 
 
 def download_input(assignment, broker_url):
@@ -255,7 +285,7 @@ class ProcessorBusy(Exception):
     pass
 
 
-def serve(handle, trusted_fingerprint):
+def serve(handle, trusted_fingerprint, ready=lambda: 200):
     if not trusted_fingerprint or len(trusted_fingerprint) != 64:
         raise ValueError("A pinned SHA-256 peer certificate fingerprint is required")
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -265,6 +295,17 @@ def serve(handle, trusted_fingerprint):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
             pass
+
+        def do_GET(self):
+            """Readiness, with the same pinned peer as assignments."""
+            try:
+                peer = hashlib.sha256(self.connection.getpeercert(binary_form=True)).hexdigest()
+                status = ready() if hmac.compare_digest(peer, trusted_fingerprint) else 403
+            except Exception:
+                status = 503
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def do_POST(self):
             try:
@@ -325,6 +366,23 @@ def main():
     dsn = get_extraction_database_url(role)
     if role == "processor":
         busy = Lock()
+        settings = get_settings()
+        broker_url = os.environ.get("EXTRACTION_BROKER_URL")
+        wakers = []
+        if settings.worker_dispatch_mode == "event":
+            configure_logging(debug=settings.debug)
+            wakers = [wakeup.waker_for(url, settings.worker_wake_token)
+                      for url in (settings.dispatcher_wake_url, settings.derivation_wake_url)]
+            if not all(wakers):
+                raise ValueError("Event mode requires DISPATCHER_WAKE_URL and DERIVATION_WAKE_URL")
+
+        def ready():
+            if busy.locked():
+                return 409
+            if broker_url:  # wakes a sleeping broker before a job depends on it
+                with httpx.Client(verify=client_tls(), trust_env=False, timeout=10) as broker:
+                    return 200 if broker.get(broker_url).status_code == 200 else 503
+            return 200
 
         def handle(assignment):
             if not busy.acquire(blocking=False):
@@ -332,17 +390,32 @@ def main():
 
             def run():
                 try:
-                    process(dsn, assignment, anyapi_key=get_settings().anyapi_api_key,
-                            broker_url=os.environ.get("EXTRACTION_BROKER_URL"))
+                    process(dsn, assignment, anyapi_key=settings.anyapi_api_key,
+                            broker_url=broker_url)
                 except Exception as exc:
                     LOG.warning("Scoped assignment stopped (%s)", type(exc).__name__)
                 finally:
                     busy.release()
+                    # Next extraction job, and the indexing job this one may have created.
+                    for waker in wakers:
+                        waker.wake()
 
             Thread(target=run, daemon=True).start()
-        serve(handle, peer)
+        serve(handle, peer, ready)
         return
+    settings = get_settings()
     with httpx.Client(verify=client_tls(), trust_env=False, timeout=15) as client:
+        if settings.worker_dispatch_mode == "event":
+            configure_logging(debug=settings.debug)
+            login, processor_url = os.environ["EXTRACTION_TARGET_LOGIN"], os.environ["EXTRACTION_PROCESSOR_URL"]
+            drainer = wakeup.Drainer(
+                lambda: dispatch_when_ready(dsn, login, processor_url, client),
+                lambda: wakeup.seconds_until_due(lambda statement: query(dsn, statement), "extraction_next_due"),
+                name="dispatcher")
+            wakeup.serve_wake(settings.worker_wake_host, settings.worker_wake_port,
+                              settings.worker_wake_token, drainer.wake)
+            drainer.run()
+            return
         while True:
             try:
                 worked = dispatch_once(dsn, os.environ["EXTRACTION_TARGET_LOGIN"],

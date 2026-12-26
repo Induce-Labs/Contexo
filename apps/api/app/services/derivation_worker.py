@@ -11,11 +11,13 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from app.core.config import get_settings
+from app.core.logging import configure_logging
 from app.services.embeddings import (
     EmbeddingConfig,PartialEmbeddingBatch,group_input_texts,request_embeddings,retry_after_seconds,
 )
 from app.services.hierarchical_chunking import ChunkConfig, build_chunks
 from app.services.scoped_extraction import Assignment, query
+from app.services import wakeup
 
 LOG = logging.getLogger(__name__)
 
@@ -108,6 +110,17 @@ def main():
         parser.error("DERIVATION_DATABASE_URL and the configured provider API key are required")
     if args.once:
         run_once(settings.derivation_database_url,key,config,embedding)
+        return
+    if settings.worker_dispatch_mode == "event":
+        configure_logging(debug=settings.debug)
+        dsn = settings.derivation_database_url
+        drainer = wakeup.Drainer(
+            lambda: run_once(dsn, key, config, embedding),
+            lambda: wakeup.seconds_until_due(lambda statement: query(dsn, statement), "derivation_next_due"),
+            name="derivation")
+        wakeup.serve_wake(settings.worker_wake_host, settings.worker_wake_port,
+                          settings.worker_wake_token, drainer.wake)
+        drainer.run()
         return
     stop = Event()
     while True:

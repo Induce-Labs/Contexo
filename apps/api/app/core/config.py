@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from datetime import datetime
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -42,6 +43,18 @@ class Settings(BaseSettings):
     extraction_events_database_url: str | None = Field(default=None, alias="EXTRACTION_EVENTS_DATABASE_URL", repr=False)
     derivation_database_url: str | None = Field(default=None, alias="DERIVATION_DATABASE_URL", repr=False)
     rls_enabled: bool = Field(default=False, alias="RLS_ENABLED")
+    # "poll" is the previous behaviour. "event" uses private wake-ups (app/services/wakeup.py).
+    worker_dispatch_mode: Literal["poll", "event"] = Field(default="poll", alias="WORKER_DISPATCH_MODE")
+    worker_wake_token: str | None = Field(default=None, alias="WORKER_WAKE_TOKEN", repr=False)
+    worker_wake_host: str = Field(default="::", alias="WORKER_WAKE_HOST")
+    worker_wake_port: int = Field(default=8081, alias="WORKER_WAKE_PORT")
+    dispatcher_wake_url: str | None = Field(default=None, alias="DISPATCHER_WAKE_URL")
+    derivation_wake_url: str | None = Field(default=None, alias="DERIVATION_WAKE_URL")
+    # Event-mode monitoring. The webhook (Slack or Discord style) is optional and receives counts only.
+    worker_stall_seconds: int = Field(default=900, ge=60, alias="WORKER_STALL_SECONDS")
+    worker_alert_webhook_url: str | None = Field(default=None, alias="WORKER_ALERT_WEBHOOK_URL", repr=False)
+    # Neon sleeps after 5 idle minutes by default, so 300 or less would keep it awake.
+    worker_recovery_seconds: int = Field(default=600, ge=60, alias="WORKER_RECOVERY_SECONDS")
     neon_auth_base_url: str | None = Field(default=None, alias="NEON_AUTH_BASE_URL")
     neon_auth_jwks_url: str | None = Field(default=None, alias="NEON_AUTH_JWKS_URL")
 
