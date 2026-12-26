@@ -14,7 +14,9 @@ import { layoutBrain } from "./layout";
 import { emptyMessage, kindOptions, summary, withTimeout, type KindCounts } from "./view-state";
 
 const button = "rounded-xl border border-border bg-surface px-3 py-2 text-sm hover:bg-accent-soft disabled:opacity-50 aria-pressed:bg-accent-soft";
-const tones: Record<string, string> = { link: "links", image: "images", text: "texts", pdf: "pdfs" };
+const contentTypes = ["link", "image", "text", "pdf"];
+// One colour per Space, carried by its hub, its lines and the items only it holds. All read on both themes.
+const spaceColors = ["#6d5ef0", "#0f9d8f", "#d6457f", "#3d9a47", "#b8860b", "#2f7fe0", "#e0631c", "#9b59b6"];
 const message = (e: unknown) => e instanceof Error ? e.message : "Something went wrong.";
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const web = (url?: string | null) => url && /^https?:\/\//i.test(url) ? url : null;
@@ -84,15 +86,17 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
       const css = getComputedStyle(element);
       const color = (name: string) => css.getPropertyValue(name).trim();
       return [
-        { selector: "node", style: { width: 22, height: 22, label: "data(label)", color: color("--foreground"), "font-size": 11, "text-valign": "bottom", "text-margin-y": 6, "text-max-width": "110px", "text-wrap": "ellipsis", "min-zoomed-font-size": 8, "background-color": color("--fmt-links"), "border-width": 1, "border-color": color("--border") } },
-        ...Object.entries(tones).map(([type, tone]) => ({ selector: `node[content_type = '${type}']`, style: { "background-color": color(`--fmt-${tone}`) } })),
+        { selector: "node", style: { width: 22, height: 22, label: "data(label)", color: color("--foreground"), "font-size": 11, "text-valign": "bottom", "text-margin-y": 6, "text-max-width": "110px", "text-wrap": "ellipsis", "min-zoomed-font-size": 8, "background-color": color("--muted"), "border-width": 1, "border-color": color("--border") } },
+        { selector: "node[tint]", style: { "background-color": "data(tint)" } },
+        { selector: "node[?shared]", style: { "background-color": color("--surface"), "border-width": 3, "border-color": color("--foreground") } },
         { selector: "node[type = 'concept']", style: { "background-color": color("--accent"), shape: "hexagon", width: 30, height: 30 } },
         { selector: "node[type = 'entity']", style: { "background-color": color("--accent"), shape: "diamond", width: 30, height: 30 } },
         { selector: "node[type = 'topic']", style: { "background-color": color("--muted"), shape: "round-rectangle", width: 20, height: 20 } },
         { selector: "node[?unfiled]", style: { opacity: 0.6 } },
+        { selector: "node[type = 'hub']", style: { width: "data(size)", height: "data(size)", "background-color": "data(tint)", "border-width": 6, "border-color": "data(tint)", "border-opacity": 0.25, "font-size": "data(font)", "font-weight": "bold", "text-margin-y": 10, "text-max-width": "220px", "min-zoomed-font-size": 0, "text-background-color": color("--surface"), "text-background-opacity": 0.85, "text-background-padding": "4px", "text-background-shape": "roundrectangle" } },
         { selector: "node[type = 'region']", style: { width: "data(size)", height: "data(size)", shape: "ellipse", "background-color": color("--accent"), "background-opacity": 0.06, "border-width": 1, "border-style": "dashed", "font-size": "data(font)", "text-valign": "top", "text-margin-y": -6, "text-max-width": "data(size)", "min-zoomed-font-size": 0, "z-index-compare": "manual", "z-index": 0, events: "no" } },
         { selector: "edge", style: { width: 1, "line-color": color("--muted"), opacity: 0.45, "curve-style": "haystack" } },
-        { selector: "edge[type = 'in_space']", style: { "line-style": "dashed", opacity: 0.2 } },
+        { selector: "edge[tint]", style: { width: 1.5, "line-color": "data(tint)", opacity: 0.55 } },
         { selector: ".muted", style: { opacity: 0.12 } },
         { selector: ".active", style: { "border-color": color("--foreground"), "border-width": 3, "min-zoomed-font-size": 0 } },
         { selector: ".hidden", style: { display: "none" } },
@@ -100,7 +104,11 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
     };
     const cy = cytoscape({ container: element, style: style(), elements: [], minZoom: 0.03, maxZoom: 4, autoungrabify: true, textureOnViewport: true, hideEdgesOnViewport: true, pixelRatio: 1 });
     graph.current = cy;
-    cy.on("tap", "node", event => { setSelection(event.target.id()); });
+    cy.on("tap", "node", event => {
+      // A hub chooses its Space; anything else opens its details.
+      if (event.target.data("type") !== "hub") return setSelection(event.target.id());
+      setSelection(null); setFocus({ space: event.target.id().slice("space:".length), mode: "highlight" });
+    });
     cy.on("tap", event => { if (event.target === cy) setSelection(null); });
     const observer = new ResizeObserver(() => cy.resize());
     observer.observe(element);
@@ -113,19 +121,24 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
     const cy = graph.current;
     if (!cy) return;
     if (!shown) { cy.elements().remove(); return; }
-    // A single-Space membership is shown by position; lines are drawn only for items shared between Spaces.
-    const shared = new Set(shown.nodes.filter(n => n.type === "item" && (n.space_ids?.length ?? 0) > 1).map(n => n.id));
     const links = shown.edges.filter(e => e.type === "mentions");
     const { positions, regions, unfiled: patch } = layoutBrain(shown.nodes, links);
-    const names = new Map(shown.nodes.filter(n => n.type === "space").map(n => [n.space_id, n.label]));
-    const circles = [
-      ...regions.map(r => ({ data: { id: `space:${r.id}`, type: "region", label: names.get(r.id) ?? "", size: r.radius * 2, font: Math.max(24, r.radius / 5) }, position: { x: r.x, y: r.y } })),
-      ...(patch ? [{ data: { id: "unfiled", type: "region", label: "Unfiled", size: patch.radius * 2, font: Math.max(24, patch.radius / 5) }, position: { x: patch.x, y: patch.y } }] : []),
-    ];
+    // Every item is tied to each Space that holds it. A Space's id is also its hub's id on the canvas.
+    const hubs = shown.nodes.filter(n => n.type === "space");
+    const tints = new Map(hubs.map((n, i) => [n.id, spaceColors[i % spaceColors.length]]));
     const wanted: cytoscape.ElementDefinition[] = [
-      ...circles.map(circle => ({ group: "nodes" as const, ...circle, selectable: false })),
-      ...shown.nodes.filter(n => n.type !== "space").map(n => ({ group: "nodes" as const, data: n, position: { ...positions.get(n.id)! } })),
-      ...shown.edges.filter(e => e.type === "mentions" || shared.has(e.source)).map(e => ({ group: "edges" as const, data: e })),
+      ...regions.map(r => {
+        const hub = hubs.find(n => n.space_id === r.id)!;
+        const size = Math.min(96, 44 + 5 * Math.sqrt(hub.item_count ?? 0));
+        return { group: "nodes" as const, selectable: false, position: { x: r.x, y: r.y }, data: { id: hub.id, type: "hub", label: hub.label, tint: tints.get(hub.id), size, font: Math.max(15, r.radius / 14) } };
+      }),
+      ...(patch ? [{ group: "nodes" as const, selectable: false, position: { x: patch.x, y: patch.y }, data: { id: "unfiled", type: "region", label: "Unfiled", size: patch.radius * 2, font: Math.max(24, patch.radius / 5) } }] : []),
+      ...shown.nodes.filter(n => n.type !== "space").map(n => {
+        const shared = (n.space_ids?.length ?? 0) > 1;
+        const tint = n.type === "item" && !shared && n.space_ids?.length ? tints.get(`space:${n.space_ids[0]}`) : undefined;
+        return { group: "nodes" as const, data: { ...n, shared: n.type === "item" && shared, ...(tint && { tint }) }, position: { ...positions.get(n.id)! } };
+      }),
+      ...shown.edges.map(e => ({ group: "edges" as const, data: { ...e, ...(tints.has(e.target) && { tint: tints.get(e.target) }) } })),
     ];
     // Only what differs is touched, so loading more does not redraw from nothing.
     cy.batch(() => {
@@ -134,7 +147,7 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
       for (const element of wanted) {
         const existing = cy.getElementById(element.data.id!);
         if (!existing.length) cy.add(element);
-        else if (existing.isNode()) { existing.data(element.data); existing.position(element.position!); }
+        else { existing.data(element.data); if (existing.isNode()) existing.position(element.position!); }
       }
     });
     const key = `${regions.length}:${Boolean(patch)}`;
@@ -144,8 +157,8 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
     pendingFit.current = null;
     // A frame later, so a Space that grew is measured at its new size; anything still moving is stopped.
     requestAnimationFrame(() => {
-      const circle = cy.destroyed() ? null : cy.getElementById(`space:${fit.space}`);
-      if (circle?.length) cy.stop(true).animate({ fit: { eles: fit.mode === "isolate" ? cy.elements(":visible") : circle, padding: 40 } }, { duration: 300 });
+      const hub = cy.destroyed() ? null : cy.getElementById(`space:${fit.space}`);
+      if (hub?.length) cy.stop(true).animate({ fit: { eles: fit.mode === "isolate" ? cy.elements(":visible") : hub.closedNeighborhood(), padding: 40 } }, { duration: 300 });
     });
   }, [shown]);
 
@@ -156,7 +169,7 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
       cy.elements().removeClass("muted active hidden");
       if (focus) {
         const outside = cy.nodes().filter(n => {
-          if (n.data("type") === "region") return n.id() !== `space:${focus.space}`;
+          if (n.data("type") === "region" || n.data("type") === "hub") return n.id() !== `space:${focus.space}`;
           return !(n.data("space_ids") as string[] | undefined)?.includes(focus.space);
         });
         outside.addClass(focus.mode === "isolate" ? "hidden" : "muted");
@@ -165,7 +178,7 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
       const node = selection ? cy.getElementById(selection) : null;
       if (node?.length) {
         const around = node.closedNeighborhood();
-        cy.elements("[type != 'region']").difference(around).addClass("muted");
+        cy.elements("[type != 'region'][type != 'hub']").difference(around).addClass("muted");
         around.removeClass("muted");
         node.addClass("active");
       }
@@ -230,8 +243,8 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
     setSelection(null);
     requestAnimationFrame(() => {
       const cy = graph.current;
-      const circle = cy?.getElementById(`space:${space}`);
-      if (cy && circle?.length) cy.animate({ fit: { eles: mode === "isolate" ? cy.elements(":visible") : circle, padding: 40 } }, { duration: 300 });
+      const hub = cy?.getElementById(`space:${space}`);
+      if (cy && hub?.length) cy.animate({ fit: { eles: mode === "isolate" ? cy.elements(":visible") : hub.closedNeighborhood(), padding: 40 } }, { duration: 300 });
     });
   };
 
@@ -263,7 +276,7 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
       <form className="flex min-w-52 flex-1 gap-2" onSubmit={e => { e.preventDefault(); if (query.trim()) void run(async token => setMatches((await searchUnifiedBrain(token, { q: query.trim(), ...filter })).nodes.filter(n => n.type !== "space"))); }}>
         <input aria-label="Search Brain" className="min-w-0 flex-1 rounded-xl border border-border bg-surface px-4 text-sm" placeholder={subjects ? "Find an item or subject…" : "Find an item by title or site…"} value={query} onChange={e => { setQuery(e.target.value); setMatches(null); }} />
         <button className={button} disabled={busy}>Search</button></form>
-      <select aria-label="Content type" className={button} value={filter.content_type} onChange={e => change({ content_type: e.target.value })}><option value="">All content</option>{Object.keys(tones).map(t => <option key={t} value={t}>{t}</option>)}</select>
+      <select aria-label="Content type" className={button} value={filter.content_type} onChange={e => change({ content_type: e.target.value })}><option value="">All content</option>{contentTypes.map(t => <option key={t} value={t}>{t}</option>)}</select>
       {kinds.length > 0 && <select aria-label="Node kind" className={button} value={filter.kind} onChange={e => change({ kind: e.target.value })}>{kinds.map(k => <option key={k.value} value={k.value}>{k.label}</option>)}</select>}
       <button className={button} disabled={busy} onClick={() => { setSelection(null); setFocus(null); setQuery(""); setMatches(null); setUnfiled(null); setFilter({ content_type: "", kind: "" }); fitted.current = ""; setRefresh(v => v + 1); }}>Reset</button>
     </div>
@@ -295,7 +308,7 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
           <button className={button} onClick={() => graph.current?.fit(undefined, 40)}>Fit</button></div>
       </div>
       <aside className="max-h-[640px] overflow-auto rounded-2xl border border-border bg-surface p-5">
-        {!selection ? <><h2 className="text-sm font-semibold">Explore</h2><p className="mt-3 text-sm text-muted">Each circle is a Space. Items shared between Spaces sit between them. {subjects ? "Select a node to see its connections and evidence." : "Select an item to see its details."}</p>{data?.truncated && <p className="mt-2 text-sm text-muted">Each Space starts with its newest items. Choose a Space to {subjects ? "see its subjects and " : ""}load older ones.</p>}</>
+        {!selection ? <><h2 className="text-sm font-semibold">Explore</h2><p className="mt-3 text-sm text-muted">Each large circle is a Space, linked to its items. Hollow circles are in more than one Space. {subjects ? "Select a node to see its connections and evidence." : "Select an item to see its details."}</p>{data?.truncated && <p className="mt-2 text-sm text-muted">Each Space starts with its newest items. Choose a Space to {subjects ? "see its subjects and " : ""}load older ones.</p>}</>
           : answer?.error ? <div role="alert"><p className="text-sm text-danger">Details could not be loaded. {answer.error}</p><button className={`${button} mt-3`} onClick={() => { setDetails(null); setAttempt(v => v + 1); }}>Try again</button></div>
           : !current ? <p className="text-sm text-muted" role="status">Loading details…</p> : <>
             <p className="text-xs font-semibold uppercase text-muted">{current.type === "item" ? current.content_type : current.type}</p>
