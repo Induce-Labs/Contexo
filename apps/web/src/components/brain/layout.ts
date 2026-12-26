@@ -5,6 +5,8 @@ export type Region = Point & { id: string; radius: number };
 
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 const STEP = 46;
+// Places left empty at the start of a spiral, so the Space in the middle and its lines have room.
+const HUB_GAP = 4;
 
 // A stable small number from an id, so a node keeps its offset between loads.
 function hash(id: string) {
@@ -28,7 +30,7 @@ const newestFirst = (a: UnifiedNode, b: UnifiedNode) =>
   (b.added_at ?? "").localeCompare(a.added_at ?? "") || a.id.localeCompare(b.id);
 
 /**
- * Deterministic positions: each Space has an anchor on a ring, its items spiral outward from the newest, and anything belonging to several Spaces sits between them.
+ * Deterministic positions: each Space is a hub on a ring, its items spiral around it from the newest, and anything belonging to several Spaces sits between them.
  */
 export function layoutBrain(nodes: UnifiedNode[], links: { source: string; target: string }[]) {
   const spaces = nodes.filter(n => n.type === "space");
@@ -38,8 +40,8 @@ export function layoutBrain(nodes: UnifiedNode[], links: { source: string; targe
   const own = new Map<string, UnifiedNode[]>(spaces.map(s => [s.space_id!, []]));
   for (const item of items) if (item.space_ids?.length === 1) own.get(item.space_ids[0])?.push(item);
 
-  // Room for the items loaded, in steps of 25: sizing for everything a Space holds leaves a few dots lost in it.
-  const radius = (s: UnifiedNode) => STEP * Math.sqrt(Math.ceil(Math.max(own.get(s.space_id!)!.length, 1) / 25) * 25) + 80;
+  // Room for the items loaded, in steps of 5: sizing for everything a Space holds leaves a few dots lost around it.
+  const radius = (s: UnifiedNode) => STEP * Math.sqrt(Math.ceil(Math.max(own.get(s.space_id!)!.length, 1) / 5) * 5 + HUB_GAP) + 40;
   const around = spaces.reduce((sum, s) => sum + 2 * radius(s) + 160, 0);
   const ring = spaces.length > 1 ? Math.max(around / (2 * Math.PI), Math.max(...spaces.map(radius)) + 120) : 0;
 
@@ -54,11 +56,11 @@ export function layoutBrain(nodes: UnifiedNode[], links: { source: string; targe
   });
   const anchor = new Map(regions.map(r => [r.id, r]));
 
-  const spiral = (middle: Point, index: number): Point => {
-    const distance = STEP * Math.sqrt(index + 0.6);
+  const spiral = (middle: Point, index: number, gap = 0.6): Point => {
+    const distance = STEP * Math.sqrt(index + gap);
     return { x: middle.x + Math.cos(index * GOLDEN) * distance, y: middle.y + Math.sin(index * GOLDEN) * distance };
   };
-  for (const [spaceId, members] of own) members.forEach((item, i) => positions.set(item.id, spiral(anchor.get(spaceId)!, i)));
+  for (const [spaceId, members] of own) members.forEach((item, i) => positions.set(item.id, spiral(anchor.get(spaceId)!, i, HUB_GAP)));
 
   for (const item of items) {
     if ((item.space_ids?.length ?? 0) < 2) continue;
