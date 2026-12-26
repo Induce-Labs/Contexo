@@ -20,6 +20,7 @@ class Subscription:
 
 _lock = Lock()
 _subscribers: dict[str, set[Subscription]] = {}
+_wanted = Event()  # set while any stream is open
 
 
 def subscribe(space_id: str) -> Subscription:
@@ -30,6 +31,7 @@ def subscribe(space_id: str) -> Subscription:
     )
     with _lock:
         _subscribers.setdefault(space_id, set()).add(subscription)
+        _wanted.set()
     return subscription
 
 
@@ -41,6 +43,8 @@ def unsubscribe(subscription: Subscription) -> None:
         listeners.discard(subscription)
         if not listeners:
             _subscribers.pop(subscription.space_id, None)
+        if not _subscribers:
+            _wanted.clear()
 
 
 def _signal(queue: asyncio.Queue[None]) -> None:
@@ -72,18 +76,21 @@ def publish_many(space_ids: set[str] | list[str]) -> None:
         publish(space_id)
 
 
-def start_listener(database_url: str) -> Event:
+def start_listener(database_url: str, *, on_demand: bool = False) -> Event:
     """Bridge committed worker updates to existing, authorized SSE streams."""
     logger = get_logger(__name__)
     stopped = Event()
 
     def listen() -> None:
         while not stopped.is_set():
+            # On demand, hold no database connection while nobody is watching.
+            if on_demand and not _wanted.wait(1):
+                continue
             try:
                 with psycopg.connect(database_url, autocommit=True, connect_timeout=10) as conn:
                     conn.execute("LISTEN contexo_extraction_changed")
                     _publish_to_active_spaces()
-                    while not stopped.is_set():
+                    while not stopped.is_set() and (not on_demand or _wanted.is_set()):
                         for _ in conn.notifies(timeout=1):
                             _publish_to_active_spaces()
             except psycopg.Error as exc:

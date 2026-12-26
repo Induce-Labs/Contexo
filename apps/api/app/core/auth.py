@@ -136,16 +136,18 @@ def verify_access_token(token: str) -> AuthenticatedUser:
     origin = _auth_origin()
     settings = get_settings()
     self_hosted = settings.self_hosted_auth
+    # Both self-hosted sign-ins put their own address in "iss" rather than the bare origin.
+    issuer = settings.neon_auth_base_url if self_hosted else settings.staging_prototype_issuer
     try:
         signing_key = _public_key_for_token(token)
         claims = jwt.decode(
             token,
             key=signing_key,
             algorithms=["EdDSA"],
-            issuer=settings.neon_auth_base_url if self_hosted else origin,
+            issuer=issuer or origin,
             audience=origin,
             leeway=_JWT_CLOCK_SKEW_LEEWAY_SECONDS,
-            options={"require": ["iss", "aud", "exp", "sub"]} if self_hosted else None,
+            options={"require": ["iss", "aud", "exp", "sub"]} if issuer else None,
         )
     except UnauthorizedError:
         raise
@@ -174,11 +176,11 @@ async def get_current_user(
         raise UnauthorizedError("Authentication required")
     user = verify_access_token(credentials.credentials)
     settings = get_settings()
-    if settings.is_staging and user.user_id not in settings.staging_subjects and not settings.hosted_new_accounts:
+    if settings.is_staging and not settings.permits_staging_subject(user.user_id) and not settings.hosted_new_accounts:
         raise ForbiddenError()
     token = set_auth_subject(user.user_id)
     try:
-        if settings.is_staging and user.user_id not in settings.staging_subjects:
+        if settings.is_staging and not settings.permits_staging_subject(user.user_id):
             with get_connection():
                 pass
         yield user

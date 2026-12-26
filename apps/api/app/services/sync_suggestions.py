@@ -415,6 +415,10 @@ def _tick() -> None:
             cur.execute("SELECT DISTINCT user_id, provider FROM connected_accounts WHERE status='connected' AND provider IN ('notion','google_drive')")
             accounts = cur.fetchall()
     now = time.monotonic()
+    if settings.worker_dispatch_mode == "event":
+        # A disconnected account must not look overdue forever to seconds_until_next_check.
+        for key in set(_last_run) - {(account["user_id"], account["provider"]) for account in accounts}:
+            del _last_run[key]
     for account in accounts:
         key = (account["user_id"], account["provider"])
         every = NOTION_EVERY if account["provider"] == "notion" else DRIVE_EVERY
@@ -431,6 +435,19 @@ def _tick() -> None:
             logger.exception("sync_background_check_failed", provider=account["provider"])
         finally:
             reset_auth_subject(token)
+
+
+def tick_and_wait() -> bool:
+    """Event mode: one scheduled pass. The per-account intervals above are unchanged."""
+    _tick()
+    return False
+
+
+def seconds_until_next_check() -> float | None:
+    now = time.monotonic()
+    waits = [at + (NOTION_EVERY if provider == "notion" else DRIVE_EVERY) - now
+             for (_, provider), at in list(_last_run.items())]
+    return max(min(waits), 60) if waits else None
 
 
 def start_background_sync() -> threading.Event:

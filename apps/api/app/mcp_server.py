@@ -59,7 +59,7 @@ def _verify_oauth_token(token: str, settings) -> AccessToken | None:
             return None
         if claims.get("client_id") and claims.get("azp") and claims["client_id"] != claims["azp"]:
             return None
-        if settings.is_staging and subject not in settings.staging_subjects and not getattr(settings,"hosted_new_accounts",False):
+        if settings.is_staging and not settings.permits_staging_subject(subject) and not getattr(settings,"hosted_new_accounts",False):
             return None
         allowed = mcp_oauth_grants.resolve(subject,client_id)
         if allowed is None:
