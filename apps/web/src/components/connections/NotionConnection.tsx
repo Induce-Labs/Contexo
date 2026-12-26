@@ -40,7 +40,7 @@ export function NotionConnection() {
     catch (error) { setMessage(error instanceof Error ? `Could not verify Notion: ${error.message}` : "Could not verify Notion."); }
     finally { setLoading(false); setVerifying(false); }
   }, []);
-  useEffect(() => { void Promise.resolve().then(refresh); const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 60000); return () => window.clearInterval(timer); }, [refresh]);
+  useEffect(() => { void Promise.resolve().then(refresh); const onFocus = () => void refresh(); window.addEventListener("focus", onFocus); return () => window.removeEventListener("focus", onFocus); }, [refresh]);
   async function connect() {
     setBusy(true); setMessage("");
     try { const result = await apiPost<{connect_link: string}>("/connections/notion/connect-session", {}, { accessToken: await getAccessJwt() }); window.location.assign(result.connect_link); }

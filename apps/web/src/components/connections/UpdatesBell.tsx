@@ -14,6 +14,9 @@ export function describeCounts(group: Pick<SyncUpdateGroup, "new_count" | "updat
   return parts.join(" · ");
 }
 
+// Also refreshed on load and window focus. Longer than Neon's idle timeout, so an open tab lets the database sleep.
+const BELL_REFRESH_MS = 15 * 60_000;
+
 /** Shared loader: the bell and the Connections cards both show pending updates. */
 export function useSyncUpdates() {
   const [groups, setGroups] = useState<SyncUpdateGroup[]>([]);
@@ -29,7 +32,7 @@ export function useSyncUpdates() {
   }, []);
   useEffect(() => {
     void Promise.resolve().then(refresh);
-    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 60000);
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, BELL_REFRESH_MS);
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
     window.addEventListener("contexo-sync-changed", onFocus);
@@ -54,7 +57,7 @@ function useConnectionAlerts() {
       }
     };
     void refresh();
-    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 300000);
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, BELL_REFRESH_MS);
     window.addEventListener("focus", refresh);
     return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
   }, []);
