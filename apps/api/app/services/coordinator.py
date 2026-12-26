@@ -50,11 +50,37 @@ def _health():
         return []
 
 
+COUNTS = ("waiting", "scheduled", "running", "expired_leases", "unclaimable", "ineligible", "recent_failures")
+AGES = ("oldest_waiting_seconds", "oldest_heartbeat_seconds", "idle_seconds")
+
+
+def problems(row, settings):
+    """What is wrong with one queue. Age alone is not a stall: a healthy backlog waits too."""
+    queue = row["queue"]
+    found = []
+    if row["expired_leases"]:
+        found.append(f"job_queue_expired_lease_{queue}")
+    if row["unclaimable"]:
+        found.append(f"job_queue_unclaimable_{queue}")
+    if queue == "extraction" and row["running"] and (
+            (row["oldest_heartbeat_seconds"] or 0) >= settings.worker_extraction_heartbeat_seconds):
+        found.append("job_queue_missed_heartbeat_extraction")
+    if row["waiting"]:
+        age = row["oldest_waiting_seconds"] or 0
+        stall = getattr(settings, f"worker_{queue}_stall_seconds")
+        idle = row["idle_seconds"]
+        if not row["running"] and age >= stall and (idle is None or idle >= stall):
+            found.append(f"job_queue_stalled_{queue}")
+        if age >= getattr(settings, f"worker_{queue}_max_age_seconds"):
+            found.append(f"job_queue_backlog_old_{queue}")
+    return found
+
+
 class Coordinator:
     def __init__(self, settings, *, scan_imports=None, due=_due, health=_health):
         self.recovery = settings.worker_recovery_seconds
         self.scan_imports, self.due, self.health = scan_imports, due, health
-        self.stall_seconds = getattr(settings, "worker_stall_seconds", 900)
+        self.settings = settings
         self.wakers = {
             "extraction_next_due": wakeup.waker_for(settings.dispatcher_wake_url, settings.worker_wake_token),
             "derivation_next_due": wakeup.waker_for(settings.derivation_wake_url, settings.worker_wake_token),
@@ -98,13 +124,15 @@ class Coordinator:
         return False
 
     def check_health(self):
-        """Makes jobs that are not moving visible, whatever the reason wake-ups are not working."""
+        """Makes jobs that are not moving visible. Reads only: it never wakes a worker."""
         for row in self.health():
-            fields = {key: row[key] for key in ("queue", "waiting", "running", "expired_leases")}
-            fields["oldest_overdue_seconds"] = int(row["oldest_overdue_seconds"] or 0)
-            if fields["oldest_overdue_seconds"] >= self.stall_seconds:
-                wakeup.alert(f"job_queue_stalled_{row['queue']}", **fields)
-            elif fields["waiting"] or fields["expired_leases"]:
+            fields = {key: row[key] for key in ("queue", *COUNTS)}
+            fields.update({key: None if row[key] is None else int(row[key]) for key in AGES})
+            for event in problems(row, self.settings):
+                wakeup.alert(event, **fields)
+            if row["recent_failures"]:
+                LOG.warning("job_queue_failures", **fields)
+            elif any(row[key] for key in ("waiting", "scheduled", "running", "expired_leases")):
                 LOG.info("job_queue_health", **fields)
 
     def start(self):

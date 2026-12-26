@@ -38,6 +38,7 @@ def empty_queues():
 @pytest.fixture
 def fenced(db):
     empty_queues()
+    forget_history()
     logins = [row[0] for row in sql(WORKER_LOGINS)]
     for login in logins:
         sql(f"GRANT contexo_staging_worker TO {login}")
@@ -62,6 +63,22 @@ def health(db):
         return {row["queue"]: row for row in api.execute("select * from extraction_lease.queue_health()")}
 
 
+def quiet(rows):
+    """Nothing claimable anywhere: only ineligible counts may be reported."""
+    return all(not any(row[key] for key in ("waiting", "scheduled", "running", "expired_leases", "unclaimable"))
+               for row in rows.values())
+
+
+THRESHOLDS = dict(worker_extraction_stall_seconds=900, worker_indexing_stall_seconds=600,
+                  worker_extraction_max_age_seconds=21600, worker_indexing_max_age_seconds=21600,
+                  worker_extraction_heartbeat_seconds=180)
+
+
+def forget_history():
+    sql("UPDATE extraction_job_attempts SET started_at=started_at-interval '1 day',finished_at=finished_at-interval '1 day'")
+    sql("UPDATE content_derivation_jobs SET attempts=0")
+
+
 def recovery_pass(db, monkeypatch):
     """One real coordinator pass with the API credential. Returns (workers woken, alerts)."""
     monkeypatch.setenv("DATABASE_URL", db["recovery"])
@@ -71,7 +88,7 @@ def recovery_pass(db, monkeypatch):
     woken, alerts = [], []
     monkeypatch.setattr(wakeup, "alert", lambda event, **_: alerts.append(event))
     subject = coordinator.Coordinator(SimpleNamespace(
-        worker_recovery_seconds=600, worker_wake_token="t" * 32, worker_stall_seconds=900,
+        worker_recovery_seconds=600, worker_wake_token="t" * 32, **THRESHOLDS,
         dispatcher_wake_url="http://d/wake", derivation_wake_url="http://i/wake"))
     for name, waker in subject.wakers.items():
         waker.wake = lambda name=name: woken.append(name)
@@ -93,7 +110,7 @@ def test_jobs_of_an_owner_who_is_not_enrolled_wake_nobody_and_never_alert(fenced
     assert scoped_extraction.claim(fenced["dispatcher"], fenced["login"]) is None
     assert due(fenced, "dispatcher", "extraction_next_due") is None
     assert due(fenced, "recovery", "extraction_next_due") is None
-    assert health(fenced) == {}
+    assert quiet(health(fenced))
     assert recovery_pass(fenced, monkeypatch) == ([], [])
 
 
@@ -125,7 +142,7 @@ def test_legacy_jobs_are_ignored_without_a_legacy_worker(fenced, monkeypatch):
     sql("UPDATE extraction_jobs SET processing_mode='legacy' WHERE item_id=ANY(%s)", (items,))
     overdue(items)
     assert due(fenced, "recovery", "extraction_next_due") is None
-    assert health(fenced) == {}
+    assert quiet(health(fenced))
     assert recovery_pass(fenced, monkeypatch) == ([], [])
 
 
@@ -134,7 +151,8 @@ def test_nothing_is_due_without_a_usable_processor(fenced):
     sql("DELETE FROM extraction_lease.processors")
     try:
         assert due(fenced, "recovery", "extraction_next_due") is None
-        assert health(fenced) == {}
+        row = health(fenced)["extraction"]
+        assert row["unclaimable"] == 1 and row["waiting"] == 0
     finally:
         sql("INSERT INTO extraction_lease.processors(login) VALUES (%s)", (fenced["login"],))
 
@@ -150,18 +168,18 @@ def test_expired_leases_and_retries(fenced, enrolled):
     if enrolled:
         assert due(fenced, "recovery", "extraction_next_due") == 0
         row = health(fenced)["extraction"]
-        assert row["expired_leases"] == 1 and row["oldest_overdue_seconds"] > 1700
+        assert row["expired_leases"] == 1
     else:
-        assert due(fenced, "recovery", "extraction_next_due") is None and health(fenced) == {}
+        assert due(fenced, "recovery", "extraction_next_due") is None and quiet(health(fenced))
     sql("""UPDATE extraction_jobs SET status='pending',scoped_processor_login=NULL,scoped_capability_digest=NULL,
            lease_expires_at=NULL,available_at=clock_timestamp()+interval '5 minutes' WHERE id=%s""", (job.job_id,))
     assert scoped_extraction.claim(fenced["dispatcher"], fenced["login"]) is None
     if enrolled:
         assert 290 < due(fenced, "recovery", "extraction_next_due") <= 300
         row = health(fenced)["extraction"]
-        assert row["waiting"] == 1 and row["oldest_overdue_seconds"] is None
+        assert row["scheduled"] == 1 and row["waiting"] == 0 and row["oldest_waiting_seconds"] is None
     else:
-        assert due(fenced, "recovery", "extraction_next_due") is None and health(fenced) == {}
+        assert due(fenced, "recovery", "extraction_next_due") is None and quiet(health(fenced))
 
 
 @pytest.mark.parametrize("enrolled", [True, False])
@@ -176,7 +194,7 @@ def test_indexing_follows_the_same_owner_rule(fenced, monkeypatch, enrolled):
            WHERE item_id=ANY(%s)""", (items,))
     if not enrolled:
         assert derivation_worker.claim(fenced["derivation"]) is None
-        assert due(fenced, "recovery", "derivation_next_due") is None and health(fenced) == {}
+        assert due(fenced, "recovery", "derivation_next_due") is None and quiet(health(fenced))
         assert recovery_pass(fenced, monkeypatch) == ([], [])
         return
     assert due(fenced, "recovery", "derivation_next_due") == 0
@@ -194,7 +212,7 @@ def test_a_job_out_of_retries_stays_due_until_a_worker_closes_it(fenced):
     sql("UPDATE extraction_jobs SET attempts=5 WHERE item_id=ANY(%s)", (items,))
     assert due(fenced, "recovery", "extraction_next_due") == 0
     assert scoped_extraction.claim(fenced["dispatcher"], fenced["login"]) is None  # marks it dead
-    assert due(fenced, "recovery", "extraction_next_due") is None and health(fenced) == {}
+    assert due(fenced, "recovery", "extraction_next_due") is None and quiet(health(fenced))
 
 
 def test_a_leased_indexing_job_does_not_hide_another_claimable_one(fenced):

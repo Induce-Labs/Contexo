@@ -61,35 +61,60 @@ RETURNS double precision LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg
       OR EXISTS(SELECT FROM public.staging_worker_owners s WHERE s.owner_id=d.owner_id))
 $$;
 
--- Jobs that are due but not moving: pending past available_at, or running past their lease.
--- Counts only jobs a worker can claim, with the same rules as above.
+-- Per-queue counts and ages for monitoring. The API decides what is wrong (coordinator.problems).
+-- Only claimable jobs count as waiting, scheduled, running or expired. unclaimable: the owner is
+-- allowed but no processor can take the job. ineligible: no worker may take it (other owner, legacy
+-- mode, item no longer in a Space). idle_seconds: since a worker last claimed or finished a job.
 CREATE FUNCTION extraction_lease.queue_health()
-RETURNS TABLE(queue text,waiting bigint,running bigint,expired_leases bigint,oldest_overdue_seconds double precision)
+RETURNS TABLE(queue text,waiting bigint,scheduled bigint,running bigint,expired_leases bigint,
+  unclaimable bigint,ineligible bigint,recent_failures bigint,
+  oldest_waiting_seconds double precision,oldest_heartbeat_seconds double precision,idle_seconds double precision)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-  WITH jobs AS (
-    SELECT 'extraction' AS queue,j.status,j.available_at,j.lease_expires_at
-    FROM public.extraction_jobs j
-    WHERE j.processing_mode='scoped' AND j.status IN ('pending','running')
-      AND EXISTS(SELECT FROM extraction_lease.processors p JOIN pg_catalog.pg_roles r ON r.rolname=p.login
-        WHERE r.rolcanlogin AND pg_catalog.pg_has_role(r.oid,'contexo_processor_scope','MEMBER'))
-      AND (extraction_lease.unfenced_worker('contexo_dispatch_scope')
-        OR EXISTS(SELECT FROM public.staging_worker_owners s WHERE s.owner_id=j.owner_id))
+  WITH usable AS (
+    SELECT EXISTS(SELECT FROM extraction_lease.processors p JOIN pg_catalog.pg_roles r ON r.rolname=p.login
+      WHERE r.rolcanlogin AND pg_catalog.pg_has_role(r.oid,'contexo_processor_scope','MEMBER')) AS processor
+  ), jobs AS (
+    SELECT 'extraction' AS queue,j.status,j.available_at,j.lease_expires_at,j.updated_at,
+      j.processing_mode='scoped' AND (extraction_lease.unfenced_worker('contexo_dispatch_scope')
+        OR EXISTS(SELECT FROM public.staging_worker_owners s WHERE s.owner_id=j.owner_id)) AS allowed,
+      usable.processor AS served
+    FROM public.extraction_jobs j,usable
+    WHERE j.status IN ('pending','running') OR (j.status='dead' AND j.processing_mode='scoped'
+      AND j.updated_at>clock_timestamp()-interval '1 hour')
     UNION ALL
-    SELECT 'indexing',d.status,d.available_at,d.lease_expires_at
+    SELECT 'indexing',d.status,d.available_at,d.lease_expires_at,d.updated_at,
+      EXISTS(SELECT FROM public.space_saved_items m WHERE (m.owner_id,m.item_id)=(d.owner_id,d.item_id))
+        AND (extraction_lease.unfenced_worker('contexo_derivation_scope')
+          OR EXISTS(SELECT FROM public.staging_worker_owners s WHERE s.owner_id=d.owner_id)),
+      true
     FROM public.content_derivation_jobs d
     WHERE d.status IN ('pending','running')
-      AND EXISTS(SELECT FROM public.space_saved_items m WHERE (m.owner_id,m.item_id)=(d.owner_id,d.item_id))
-      AND (extraction_lease.unfenced_worker('contexo_derivation_scope')
-        OR EXISTS(SELECT FROM public.staging_worker_owners s WHERE s.owner_id=d.owner_id))
+      OR (d.status='dead' AND d.updated_at>clock_timestamp()-interval '1 hour')
+  ), progress AS (
+    SELECT 'extraction' AS queue,greatest(max(a.started_at),max(a.finished_at)) AS at
+    FROM public.extraction_job_attempts a JOIN public.extraction_jobs j ON j.id=a.job_id
+    WHERE j.processing_mode='scoped'
+    UNION ALL
+    SELECT 'indexing',max(d.updated_at) FROM public.content_derivation_jobs d
+    WHERE d.attempts>0 AND d.status<>'cancelled'
+  ), counted AS (
+    SELECT queue,status,available_at,lease_expires_at,updated_at,allowed,served,
+      allowed AND served AS claimable FROM jobs
   )
-  SELECT queue,
-    count(*) FILTER (WHERE status='pending'),
-    count(*) FILTER (WHERE status='running' AND lease_expires_at>clock_timestamp()),
-    count(*) FILTER (WHERE status='running' AND lease_expires_at<=clock_timestamp()),
-    extract(epoch FROM clock_timestamp()-min(CASE
-      WHEN status='pending' AND available_at<=clock_timestamp() THEN available_at
-      WHEN status='running' AND lease_expires_at<=clock_timestamp() THEN lease_expires_at END))::double precision
-  FROM jobs GROUP BY queue
+  SELECT c.queue,
+    count(*) FILTER (WHERE claimable AND status='pending' AND available_at<=clock_timestamp()),
+    count(*) FILTER (WHERE claimable AND status='pending' AND available_at>clock_timestamp()),
+    count(*) FILTER (WHERE claimable AND status='running' AND lease_expires_at>clock_timestamp()),
+    count(*) FILTER (WHERE claimable AND status='running' AND lease_expires_at<=clock_timestamp()),
+    count(*) FILTER (WHERE allowed AND NOT served AND status IN ('pending','running')),
+    count(*) FILTER (WHERE NOT allowed AND status IN ('pending','running')),
+    count(*) FILTER (WHERE allowed AND status='dead'),
+    extract(epoch FROM clock_timestamp()-min(available_at) FILTER
+      (WHERE claimable AND status='pending' AND available_at<=clock_timestamp()))::double precision,
+    extract(epoch FROM clock_timestamp()-min(updated_at) FILTER
+      (WHERE claimable AND status='running' AND lease_expires_at>clock_timestamp()))::double precision,
+    (SELECT extract(epoch FROM clock_timestamp()-p.at)::double precision FROM progress p WHERE p.queue=c.queue)
+  FROM counted c GROUP BY c.queue
 $$;
 
 -- The helper is for the three functions above only.

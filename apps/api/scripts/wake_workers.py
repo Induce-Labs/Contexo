@@ -5,7 +5,7 @@ Run inside the api service (it needs the private network and that service's vari
     python scripts/wake_workers.py --status   # show the queues only
 
 Waking is safe to repeat: workers claim through the normal leases. Prints no secrets.
-Exit code 1 means a wake-up was not delivered or a queue is stalled.
+Exit code 1 means a wake-up was not delivered or a queue has a problem.
 """
 
 from __future__ import annotations
@@ -37,12 +37,11 @@ def main(argv=None) -> int:
     if not rows:
         print("queues: empty, or migration 082 is not applied")
     for row in rows:
-        overdue = int(row["oldest_overdue_seconds"] or 0)
-        stalled = overdue >= settings.worker_stall_seconds
-        failed = failed or stalled
-        print(f"{row['queue']}: waiting={row['waiting']} running={row['running']} "
-              f"expired_leases={row['expired_leases']} oldest_overdue_seconds={overdue}"
-              + (" STALLED" if stalled else ""))
+        found = coordinator.problems(row, settings)
+        failed = failed or bool(found)
+        ages = " ".join(f"{key}={'-' if row[key] is None else int(row[key])}" for key in coordinator.AGES)
+        print(f"{row['queue']}: " + " ".join(f"{key}={row[key]}" for key in coordinator.COUNTS) + " " + ages
+              + (" PROBLEM: " + ", ".join(found) if found else ""))
     return int(failed)
 
 

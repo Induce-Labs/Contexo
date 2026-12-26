@@ -51,7 +51,14 @@ class Settings(BaseSettings):
     dispatcher_wake_url: str | None = Field(default=None, alias="DISPATCHER_WAKE_URL")
     derivation_wake_url: str | None = Field(default=None, alias="DERIVATION_WAKE_URL")
     # Event-mode monitoring. The webhook (Slack or Discord style) is optional and receives counts only.
-    worker_stall_seconds: int = Field(default=900, ge=60, alias="WORKER_STALL_SECONDS")
+    # Stall: work is ready, nothing is running and no worker has claimed or finished a job this long.
+    worker_extraction_stall_seconds: int = Field(default=900, ge=60, alias="WORKER_EXTRACTION_STALL_SECONDS")
+    worker_indexing_stall_seconds: int = Field(default=600, ge=60, alias="WORKER_INDEXING_STALL_SECONDS")
+    # Backstop for a queue that moves but never catches up.
+    worker_extraction_max_age_seconds: int = Field(default=21600, ge=60, alias="WORKER_EXTRACTION_MAX_AGE_SECONDS")
+    worker_indexing_max_age_seconds: int = Field(default=21600, ge=60, alias="WORKER_INDEXING_MAX_AGE_SECONDS")
+    # Extraction renews its lease every 30 s. Indexing renews per batch, so only its lease expiry counts.
+    worker_extraction_heartbeat_seconds: int = Field(default=180, ge=90, alias="WORKER_EXTRACTION_HEARTBEAT_SECONDS")
     worker_alert_webhook_url: str | None = Field(default=None, alias="WORKER_ALERT_WEBHOOK_URL", repr=False)
     # Neon sleeps after 5 idle minutes by default, so 300 or less would keep it awake.
     worker_recovery_seconds: int = Field(default=600, ge=60, alias="WORKER_RECOVERY_SECONDS")

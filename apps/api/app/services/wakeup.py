@@ -37,9 +37,9 @@ def alert(event, **fields):
         now = time.monotonic()
         if not url or now - _alerted.get(event, -ALERT_EVERY_SECONDS) < ALERT_EVERY_SECONDS:
             return
-        _alerted[event] = now
         text = f"Contexo {event}: " + ", ".join(f"{key}={value}" for key, value in fields.items())
         httpx.post(url, json={"text": text, "content": text}, timeout=10, trust_env=False).raise_for_status()
+        _alerted[event] = now  # only a delivered alert silences the next hour
     except Exception as exc:  # alerting must never break dispatch; the URL itself is secret
         LOG.warning("alert_not_sent", reason=type(exc).__name__)
 
@@ -115,6 +115,17 @@ class Waker:
         self._pending, self._stopped, self._lock = Event(), Event(), Lock()
         self._thread = None
         self.failures = 0
+        if not self._url_looks_right():
+            LOG.error("worker_wake_url_invalid", target=self.target,
+                      message="Expected http(s)://host:port/wake")
+
+    def _url_looks_right(self):
+        try:
+            parsed = urlsplit(self.url)
+            parsed.port  # raises on a non-numeric port
+            return parsed.scheme in {"http", "https"} and bool(parsed.hostname) and parsed.path == "/wake"
+        except ValueError:
+            return False
 
     @property
     def target(self):

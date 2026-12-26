@@ -1,6 +1,7 @@
 """Event-driven dispatch without a database."""
 
 import asyncio
+import logging
 import threading
 import time
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ import httpx
 import pytest
 
 from app.core.config import Settings
+from app.core.logging import configure_logging
 from app.services import coordinator, scoped_extraction, space_events, sync_suggestions, wakeup
 
 TOKEN = "t" * 32
@@ -311,24 +313,28 @@ def test_alert_webhook_is_rate_limited_and_never_raises(monkeypatch):
 
     def post(url, **kwargs):
         posts.append(kwargs["json"]["text"])
-        raise httpx.ConnectError("down")
+        if len(posts) == 1:
+            raise httpx.ConnectError("down")
+        return httpx.Response(200, request=httpx.Request("POST", url))
 
     monkeypatch.setattr(wakeup, "get_settings", lambda: SimpleNamespace(worker_alert_webhook_url="https://hook"))
     monkeypatch.setattr(wakeup.httpx, "post", post)
     monkeypatch.setattr(wakeup, "_alerted", {})
     wakeup.alert("job_queue_stalled_extraction", waiting=2)
-    wakeup.alert("job_queue_stalled_extraction", waiting=3)
-    assert posts == ["Contexo job_queue_stalled_extraction: waiting=2"]
+    wakeup.alert("job_queue_stalled_extraction", waiting=3)  # the first was not delivered, so this is sent
+    wakeup.alert("job_queue_stalled_extraction", waiting=4)  # within the hour of a delivered one
+    assert [text.rsplit("=", 1)[1] for text in posts] == ["2", "3"]
 
 
-def test_only_jobs_that_are_not_moving_alert(monkeypatch):
+@pytest.mark.parametrize("url", ["worker:8081/wake", "http://worker:8081", "ftp://worker/wake"])
+def test_a_malformed_wake_url_is_reported_at_start(monkeypatch, url):
     events = []
-    monkeypatch.setattr(wakeup, "alert", lambda event, **fields: events.append(event))
-    row = {"waiting": 1, "running": 0, "expired_leases": 0}
-    settings = SimpleNamespace(worker_recovery_seconds=600, worker_wake_token=TOKEN, worker_stall_seconds=900,
-                               dispatcher_wake_url=None, derivation_wake_url=None)
-    coordinator.Coordinator(settings, due=None, health=lambda: [
-        {**row, "queue": "extraction", "oldest_overdue_seconds": 901.0},
-        {**row, "queue": "indexing", "oldest_overdue_seconds": 30.0},
-    ]).check_health()
-    assert events == ["job_queue_stalled_extraction"]
+    monkeypatch.setattr(wakeup, "LOG", SimpleNamespace(error=lambda event, **_: events.append(event)))
+    wakeup.Waker(url, TOKEN)
+    assert events == ["worker_wake_url_invalid"]
+
+
+def test_logging_setup_keeps_request_urls_out_of_the_logs():
+    """The alert webhook URL is a secret; httpx would otherwise log it at INFO."""
+    configure_logging(debug=True)
+    assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
