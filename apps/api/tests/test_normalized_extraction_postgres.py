@@ -1,25 +1,12 @@
 """Rollback-only normalization checks against the disposable integration fixtures."""
-import os
-
-import psycopg
-from psycopg.conninfo import conninfo_to_dict
-from psycopg.rows import dict_row
 import pytest
+from postgres_disposable import disposable_connection
 
 
 @pytest.fixture
 def disposable():
-    dsn = os.environ.get("CONTEXO_TEST_NORMALIZED_DATABASE")
-    if not dsn:
-        pytest.skip("Disposable Phase 3 database not configured")
-    config = conninfo_to_dict(dsn)
-    config["host"] = config["host"].replace("-pooler.", ".")
-    assert config["host"].split(".")[0] == "ep-frosty-river-bix72k6g"
-    with psycopg.connect(**config, row_factory=dict_row) as conn:
-        try:
-            yield conn
-        finally:
-            conn.rollback()
+    with disposable_connection('CONTEXO_TEST_NORMALIZED_DATABASE') as conn:
+        yield conn
 
 
 @pytest.mark.parametrize(("title","kind","origin"), [

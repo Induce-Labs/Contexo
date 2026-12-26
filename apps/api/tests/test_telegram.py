@@ -444,6 +444,8 @@ RECENT = {"id": uuid4(), "title": "Trip photo.jpg", "content_type": "image", "so
 @pytest.fixture
 def saved(gate, monkeypatch):
     added = []
+    # Stamped per test: the item's age is shown to the user, and the module may have been imported minutes earlier.
+    monkeypatch.setitem(RECENT, "saved_at", datetime.now(timezone.utc))
     # Only items the bot saved are listed; the fake knows just one.
     monkeypatch.setattr(telegram, "_telegram_items", lambda conn, subject, limit, offset=0, item_id=None:
                         [RECENT] if offset == 0 and item_id in (None, RECENT["id"]) else [])

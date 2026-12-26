@@ -155,6 +155,17 @@ def download_input(assignment, broker_url):
     return bytes(data), manifest
 
 
+def _evidence(calls):
+    return Jsonb({"calls": [
+        {"sku": call.get("sku"), "provider": call.get("provider"),
+         "succeeded": call.get("succeeded", True),
+         "cost": str(call.get("cost")) if call.get("cost") is not None else None,
+         "request_at": call["request_at"].isoformat() if call.get("request_at") else None,
+         "response_at": call["response_at"].isoformat() if call.get("response_at") else None}
+        for call in calls
+    ]})
+
+
 def process(dsn, assignment, *, anyapi_key, broker_url=None):
     params = assignment.params
     row = query(dsn, "select * from extraction_lease.get_extraction_inputs(%s,%s,%s)", params)
@@ -182,6 +193,7 @@ def process(dsn, assignment, *, anyapi_key, broker_url=None):
             query(dsn, "select extraction_lease.update_progress(%s,%s,%s,%s)", (*params, stage))
 
     failure_code = "scoped_extraction_failed"
+    calls = []  # kept outside the try: provider calls already made outlive a failed extraction
     try:
         evidence = None
         if kind == "text":
@@ -215,25 +227,27 @@ def process(dsn, assignment, *, anyapi_key, broker_url=None):
             failure_code = "provider_request_failed"
             if kind == "webpage":
                 progress(stage="extracting_text")
-            result, calls = _extract(kind, source_url, anyapi_key, progress=progress)
-            evidence = Jsonb({"calls": [
-                {"sku": call.get("sku"), "provider": call.get("provider"),
-                 "succeeded": call.get("succeeded", True),
-                 "cost": str(call.get("cost")) if call.get("cost") is not None else None,
-                 "request_at": call["request_at"].isoformat() if call.get("request_at") else None,
-                 "response_at": call["response_at"].isoformat() if call.get("response_at") else None}
-                for call in calls
-            ]})
+            result, _ = _extract(kind, source_url, anyapi_key, calls, progress=progress)
+            evidence = _evidence(calls)
         else:
             failure_code = "provider_or_input_unavailable"
             raise ValueError("Extraction provider or input is unavailable")
-        if lost.is_set():
+        # A lost lease stores nothing, but provider calls already made are still reported: if the item was
+        # deleted meanwhile, finishing records their cost (db/migrations/080).
+        if lost.is_set() and evidence is None:
             return
         query(dsn, "select extraction_lease.finish_job(%s,%s,%s,%s,%s,%s)",
               (*params, Jsonb(result), _text(result) or _text(result.get("data")), evidence))
     except Exception as exc:
         # Never include URLs, capabilities, or provider responses in logs.
         LOG.warning("Scoped extraction failed (%s)", type(exc).__name__)
+        if calls:
+            # If the job was cancelled or deleted midway, this is the only record of what was charged.
+            try:
+                if query(dsn, "select extraction_lease.record_lost_calls(%s,%s,%s,%s)", (*params, _evidence(calls)))[0]:
+                    return
+            except psycopg.Error as error:
+                LOG.warning("Provider calls not recorded (%s)", type(error).__name__)
         if not lost.is_set():
             try:
                 retryable = not isinstance(exc,ValueError)

@@ -11,6 +11,7 @@ from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.db import get_connection
 from app.schemas.items import (
     CreateItemRequest,
+    ItemDetailResponse,
     ItemResponse,
     ListItemsResponse,
     ListRecentsResponse,
@@ -18,6 +19,7 @@ from app.schemas.items import (
     SearchResponse,
     UpdateItemTitleRequest,
 )
+from app.services import item_content
 from app.services import items as items_service
 from app.services import provider_resources
 
@@ -119,6 +121,17 @@ def get_item(
             conn, item_id=item_id, user_id=user.user_id, include_extracted_text=True
         )
     return _to_item(row)
+
+
+@router.get("/items/{item_id}/detail", response_model=ItemDetailResponse)
+def get_item_detail(
+    item_id: UUID,
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> ItemDetailResponse:
+    with get_connection() as conn:
+        row = items_service.get_item_for_user(conn, item_id=item_id, user_id=user.user_id)
+        detail = item_content.item_detail(conn, item_id=item_id, user_id=user.user_id)
+    return ItemDetailResponse(item=_to_item(row), **detail)
 
 
 @router.get("/items/{item_id}/image-preview")
