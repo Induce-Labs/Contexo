@@ -78,6 +78,7 @@ def test_subject_is_set_without_rls_for_owner_checking_functions(monkeypatch):
     conn.execute = Mock()
     monkeypatch.setattr(db,"get_settings",lambda:Settings(_env_file=None,RLS_ENABLED=False))
     monkeypatch.setattr(db,"_checkout",lambda:conn)
+    monkeypatch.setattr(db,"_idle",[])  # or the fake is returned to the real pool
     context = db.set_auth_subject("user-1")
     try:
         with db.get_connection(): pass

@@ -73,8 +73,16 @@ def env():
         admin.close()
 
 
+def drop_pooled_connections():
+    """Pooled connections belong to this module's throwaway logins, which are terminated when it ends."""
+    with db._idle_lock:
+        while db._idle:
+            db._idle.pop()[0].close()
+
+
 @pytest.fixture(autouse=True)
 def isolated(env, monkeypatch):
+    drop_pooled_connections()
     for name, value in {"DATABASE_URL": env["owner"], "DATABASE_API_URL": env["api"],
                         "DATABASE_WORKER_URL": env["worker"], "RLS_ENABLED": "true", "OPENROUTER_API_KEY": "",
                         "OPENAI_API_KEY": "", "ANYAPI_API_KEY": "fake-key-never-sent"}.items():
@@ -89,6 +97,7 @@ def isolated(env, monkeypatch):
                          ("brain_concept_jobs", ",processor_login=NULL,capability_digest=NULL,lease_expires_at=NULL")):
         env["admin"].execute(f"UPDATE {table} SET status='dead'{extra} WHERE status IN ('pending','running')")
     yield
+    drop_pooled_connections()
     check_integrity(env["admin"])
     config.get_settings.cache_clear()
 
@@ -1087,9 +1096,6 @@ def client(env, user):
         yield TestClient(app), current
     finally:
         app.dependency_overrides.pop(get_current_user, None)
-        with db._idle_lock:
-            while db._idle:
-                db._idle.pop()[0].close()
 
 
 def test_delete_item_route(env, user, client):
