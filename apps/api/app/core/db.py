@@ -98,7 +98,7 @@ def _authorize_hosted_subject(cur,subject,settings) -> None:
                     (settings.staging_owner_created_after, subject in settings.staging_existing_owners))
         if not cur.fetchone()["owner_id"]:
             raise ForbiddenError()
-    elif subject not in settings.staging_subjects:
+    elif not settings.permits_staging_subject(subject):
         if not settings.hosted_new_accounts:
             raise ForbiddenError()
         cur.execute("SELECT public.authorize_verified_hosted_account(%s) AS owner_id",
@@ -183,7 +183,7 @@ def get_connection() -> Iterator[psycopg.Connection]:
                     with conn.pipeline():
                         cur.execute("SELECT set_config('app.auth_subject', %s, true)", (subject,))
                         if settings.is_staging:
-                            if subject in settings.staging_subjects and not settings.self_hosted_auth:
+                            if settings.permits_staging_subject(subject) and not settings.self_hosted_auth:
                                 cur.execute("SELECT register_current_app_user()")
                             _authorize_hosted_subject(cur,subject,settings)
                         else:

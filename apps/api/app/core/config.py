@@ -1,6 +1,7 @@
 """Application settings loaded from environment variables."""
 
 from functools import lru_cache
+import re
 from datetime import datetime
 from typing import Literal
 
@@ -132,6 +133,17 @@ class Settings(BaseSettings):
     @property
     def provider_integrations_enabled(self) -> bool:
         return not self.is_staging or self.hosted_development_providers
+
+    @property
+    def staging_prototype_issuer(self) -> str | None:
+        """The hosted staging test sign-in. Live also runs as "staging", but with another address."""
+        issuer = "https://contexo-staging.vercel.app/api/auth-prototype"
+        return issuer if self.is_staging and self.neon_auth_base_url == issuer else None
+
+    def permits_staging_subject(self, subject: str) -> bool:
+        return subject in self.staging_subjects or bool(
+            self.staging_prototype_issuer
+            and re.fullmatch(r"stg_ba_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", subject))
 
     @property
     def staging_subjects(self) -> set[str]:

@@ -51,7 +51,8 @@ def test_oauth_requires_exact_resource_issuer_client_and_live_grant(monkeypatch)
     resolve = Mock(return_value=[space])
     monkeypatch.setattr("app.mcp_server.mcp_oauth_grants.resolve", resolve)
     settings = SimpleNamespace(neon_auth_base_url="https://auth.example.com/neondb/auth",
-        mcp_public_url="https://api.example.com/knowledge/mcp",is_staging=True,staging_subjects={subject})
+        mcp_public_url="https://api.example.com/knowledge/mcp",is_staging=True,staging_subjects={subject},
+        permits_staging_subject=lambda value: value == subject)
     claims = {"iss":settings.neon_auth_base_url,"aud":settings.mcp_public_url,"sub":subject,
         "azp":client_id,"exp":datetime.now(timezone.utc)+timedelta(minutes=5)}
 
