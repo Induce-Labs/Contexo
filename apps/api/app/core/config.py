@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     worker_alert_webhook_url: str | None = Field(default=None, alias="WORKER_ALERT_WEBHOOK_URL", repr=False)
     # Neon sleeps after 5 idle minutes by default, so 300 or less would keep it awake.
     worker_recovery_seconds: int = Field(default=600, ge=60, alias="WORKER_RECOVERY_SECONDS")
+    # Off: no timed Drive/Notion checks, so an idle database can sleep. Opening a folder or page,
+    # and "Check now", still check.
+    sync_background_checks_enabled: bool = Field(default=True, alias="SYNC_BACKGROUND_CHECKS_ENABLED")
     neon_auth_base_url: str | None = Field(default=None, alias="NEON_AUTH_BASE_URL")
     neon_auth_jwks_url: str | None = Field(default=None, alias="NEON_AUTH_JWKS_URL")
 

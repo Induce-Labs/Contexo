@@ -89,7 +89,7 @@ class Coordinator:
             # Failing to start is better than accepting jobs that nothing would be told about.
             raise ValueError("Event mode requires DISPATCHER_WAKE_URL and DERIVATION_WAKE_URL")
         self.sync = None
-        if scan_imports:
+        if scan_imports and getattr(settings, "sync_background_checks_enabled", True):
             self.sync = wakeup.Drainer(
                 sync_suggestions.tick_and_wait, sync_suggestions.seconds_until_next_check, name="sync-suggestions")
         self.drainer = wakeup.Drainer(self.step, lambda: self.next_due,

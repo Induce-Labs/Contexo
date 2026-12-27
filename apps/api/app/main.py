@@ -120,7 +120,8 @@ def create_app() -> FastAPI:
                 settings, scan_imports=scan_once if settings.provider_integrations_enabled else None).start()
         elif settings.provider_integrations_enabled:
             worker_stop = start_worker()
-            sync_stop = start_background_sync()
+            if settings.sync_background_checks_enabled:
+                sync_stop = start_background_sync()
         if not settings.is_staging:
             worker = asyncio.create_task(_extraction_loop())
         event_listener_stop = None
