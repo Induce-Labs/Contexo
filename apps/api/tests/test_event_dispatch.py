@@ -27,6 +27,7 @@ def test_polling_stays_the_default():
     settings = Settings(_env_file=None)
     assert settings.worker_dispatch_mode == "poll"
     assert settings.worker_recovery_seconds == 600
+    assert settings.sync_background_checks_enabled is True
 
 
 def test_duplicate_wakes_never_create_a_second_loop_and_the_queue_is_drained():
@@ -207,6 +208,17 @@ def test_without_the_migration_recovery_wakes_both():
         {"extraction_next_due": wakeup.UNKNOWN, "derivation_next_due": wakeup.UNKNOWN})
     subject.step()
     assert len(woken) == 2 and subject.next_due == pytest.approx(600, abs=1)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_background_sync_checks_can_be_turned_off_without_stopping_import_scans(enabled):
+    settings = SimpleNamespace(worker_recovery_seconds=600, worker_wake_token=TOKEN, dispatcher_wake_url=None,
+                               derivation_wake_url=None, sync_background_checks_enabled=enabled)
+    scans = []
+    subject = coordinator.Coordinator(settings, scan_imports=lambda: scans.append(1), health=list)
+    subject.step()
+    assert (subject.sync is not None) is enabled
+    assert scans == [1]
 
 
 def test_only_write_requests_nudge(monkeypatch):
