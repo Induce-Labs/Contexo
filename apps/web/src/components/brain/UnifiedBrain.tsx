@@ -316,7 +316,7 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
   const nearby = chosen && home ? visible.filter(n => n.type === "item" && n.id !== selection && n.space_ids?.includes(home.id)).slice(0, 3) : [];
   const zoom = (by: number) => { const cy = graph.current; if (cy) cy.zoom({ level: cy.zoom() * by, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } }); };
 
-  return <section className="relative -mx-5 -mb-8 h-[calc(100dvh-10.5rem)] min-h-[420px] overflow-hidden md:-mx-8 md:h-[calc(100dvh-6rem)]">
+  return <section className="relative -mx-5 -mb-8 h-[calc(100dvh-10.5rem)] min-h-[420px] overflow-hidden md:-mx-8 md:h-[calc(100dvh-1.5rem)]">
     {/* The graph library sets its container to position: relative, so the positioning is on a wrapper. */}
     <div className="absolute inset-0"><div ref={host} aria-label="Interactive knowledge graph" className="h-full w-full" /></div>
     {!data && !error && <div className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-muted">Loading your Brain…</div>}
@@ -324,7 +324,7 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
       {(filter.content_type || filter.kind) && <button className={`${button} pointer-events-auto`} onClick={() => change({ content_type: "", kind: "" })}>Clear filters</button>}</div>}
     {data && !data.counts.spaces && <div className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-muted"><Link href="/spaces" className="pointer-events-auto underline">Create a Space to get started</Link></div>}
 
-    <div className={`pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col items-start gap-2 px-5 md:px-8 ${panel ? "md:pr-[356px]" : ""}`}>
+    <div className={`pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col items-start gap-2 px-5 md:px-8 md:pr-[360px]`}>
       <div className="pointer-events-auto flex w-full flex-wrap items-center gap-2">
         <header className="mr-2"><h1 className="text-2xl font-semibold">Brain</h1>
           <p className="text-xs text-muted">{counts ? summary(counts) : "Your knowledge across every Space"}</p></header>
@@ -364,7 +364,7 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
       <button className={`${button} ${floating}`} aria-pressed={listOpen && !selection} onClick={() => { setListOpen(selection ? true : !listOpen); setSelection(null); }}>List</button>
     </div>
 
-    {panel && <aside className={`absolute inset-x-3 bottom-[8.5rem] z-20 max-h-[55%] overflow-auto rounded-2xl p-5 md:inset-x-auto md:bottom-16 md:right-5 md:top-0 md:max-h-none md:w-[320px] ${floating}`}>
+    {panel && <aside className={`absolute inset-x-3 bottom-[8.5rem] z-20 max-h-[55%] overflow-auto rounded-2xl p-5 md:inset-x-auto md:bottom-16 md:right-5 md:top-16 md:max-h-none md:w-[320px] ${floating}`}>
       <button aria-label="Close panel" className="float-right -mr-2 -mt-2 rounded-lg px-3 py-1 text-xl text-muted hover:bg-accent-soft" onClick={() => { setSelection(null); setListOpen(false); }}>×</button>
       {!selection ? <>
         <h2 className="text-sm font-semibold">On the map ({visible.length})</h2>

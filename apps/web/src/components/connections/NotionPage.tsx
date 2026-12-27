@@ -29,7 +29,7 @@ export function NotionPage({ itemId }: { itemId: string }) {
   const properties = Object.entries(page.properties).filter(([name, value]) => name.toLowerCase() !== "title" && value !== page.title);
   return <main className="w-full max-w-5xl">
     {/* Breadcrumb: where you came from, then each parent page, so you can jump to any level. */}
-    <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-sm text-muted">
+    <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-sm text-muted md:pr-[360px]">
       <Link href={nav.backHref ?? "/categories/texts"} className="hover:text-foreground">{nav.backLabel ?? "Texts"}</Link>
       {(page.ancestors ?? (page.parent ? [page.parent] : [])).map((ancestor) => (
         <span key={ancestor.id} className="flex min-w-0 items-center gap-1.5">
