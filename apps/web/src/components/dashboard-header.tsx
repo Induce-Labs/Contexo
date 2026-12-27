@@ -105,7 +105,8 @@ export function DashboardHeader() {
   const showSearch = ["/recents", "/categories", "/spaces", "/search"].some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
   return (
-    <header className="flex items-center gap-4 pb-6 pt-1">
+    // Without a search box the buttons need no row of their own: they sit in the corner and the page starts beside them.
+    <header className={`flex items-center gap-4 pb-6 pt-1 ${showSearch ? "" : "md:absolute md:right-8 md:top-6 md:z-30 md:p-0"}`}>
       {showSearch ? <form className="relative flex min-w-0 flex-1 items-center" onSubmit={onSearch}>
         <span className="pointer-events-none absolute left-4 z-10 text-muted">
           <SearchIcon className="h-4 w-4" />
