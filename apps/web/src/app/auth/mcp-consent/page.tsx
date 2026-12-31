@@ -78,7 +78,7 @@ export default function McpConsent() {
     <h1 className="text-2xl font-semibold">Authorize MCP access</h1>
     {error && <p role="alert" className="mt-4 text-sm text-[var(--danger)]">{error}</p>}
     {request ? <>
-      <p className="mt-4"><strong>{request.name}</strong> is requesting read access to all your Contexo Spaces, including Spaces you create later.</p>
+      <p className="mt-4"><strong>{request.name}</strong> is requesting read access to all your Contexo Collections, including Collections you create later.</p>
       <p className="mt-2 text-sm text-muted break-all">Redirect destination: {request.redirect}</p>
       <p className="mt-1 text-sm text-muted">Requested identity permissions: {request.scopes}</p>
       <div className="mt-6 flex gap-3">

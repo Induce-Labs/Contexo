@@ -9,7 +9,7 @@ async function SpaceContent({ params }: { params: Promise<{ spaceId: string }> }
 
 export default function SpacePage({ params }: { params: Promise<{ spaceId: string }> }) {
   return (
-    <Suspense fallback={<p className="text-sm text-muted">Loading Space…</p>}>
+    <Suspense fallback={<p className="text-sm text-muted">Loading Collection…</p>}>
       <SpaceContent params={params} />
     </Suspense>
   );

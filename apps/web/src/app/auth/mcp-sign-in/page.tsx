@@ -149,8 +149,8 @@ export default function McpSignIn() {
     <p className="mt-2 text-sm text-muted">Sign in to review what the requesting MCP client can access.</p>
     {existingEmail ? <button type="button" disabled={pending !== null} onClick={() => void useExistingAccount()} className="mt-6 rounded-full bg-ink px-4 py-3 font-semibold text-on-ink disabled:opacity-60">Continue as {existingEmail}</button> : null}
     <form onSubmit={signIn} className="mt-6 flex flex-col gap-4">
-      <label>Email<input name="email" type="email" required autoComplete="email" className="mt-2 block w-full rounded-xl border border-border bg-surface p-3" /></label>
-      <label>Password<input name="password" type="password" required autoComplete="current-password" className="mt-2 block w-full rounded-xl border border-border bg-surface p-3" /></label>
+      <label>Email<input name="email" type="email" required autoComplete="email" className="mt-2 block w-full rounded-full border border-border bg-surface px-4 py-3" /></label>
+      <label>Password<input name="password" type="password" required autoComplete="current-password" className="mt-2 block w-full rounded-full border border-border bg-surface px-4 py-3" /></label>
       {error && <p role="alert" className="text-sm text-[var(--danger)]">{error}</p>}
       <button disabled={pending !== null} className="rounded-full bg-ink px-4 py-3 font-semibold text-on-ink disabled:opacity-60">{pending === "email" ? "Signing in…" : "Sign in"}</button>
     </form>

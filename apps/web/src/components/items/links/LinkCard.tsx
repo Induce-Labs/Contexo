@@ -6,6 +6,7 @@ import type { ItemResponse } from "@/lib/api";
 import { siteIconUrl } from "@/lib/site-icon";
 
 import { itemFormatBadge } from "../item-format-badge";
+import { StackCard } from "../StackCard";
 import {
   displayedReelCaption,
   genericLinkPreview,
@@ -70,7 +71,7 @@ export function LinkLogo({ item, platform, size = "h-[60px] w-[60px]" }: { item:
       ) : platform === "instagram" ? (
         <svg viewBox="0 0 100 100" className="h-full w-full"><defs><radialGradient id={`ig-${item.id}`} cx="30%" cy="107%" r="150%"><stop offset="0" stopColor="#fdf497" /><stop offset=".45" stopColor="#fd5949" /><stop offset=".6" stopColor="#d6249f" /><stop offset=".9" stopColor="#285AEB" /></radialGradient></defs><rect x="6" y="6" width="88" height="88" rx="24" fill={`url(#ig-${item.id})`} /><rect x="24" y="24" width="52" height="52" rx="16" fill="none" stroke="#fff" strokeWidth="7" /><circle cx="50" cy="50" r="12.5" fill="none" stroke="#fff" strokeWidth="7" /><circle cx="67" cy="33" r="4" fill="#fff" /></svg>
       ) : icon ? (
-        <span className="grid h-full w-full place-items-center rounded-[22px] bg-white">
+        <span className="grid h-full w-full place-items-center rounded-xl bg-white">
           {/* eslint-disable-next-line @next/next/no-img-element -- site icon served by our own /api/site-icon route */}
           <img src={icon} alt="" className="h-[58%] w-[58%] object-contain" loading="lazy" referrerPolicy="no-referrer" onError={() => setIconFailed(true)} />
         </span>
@@ -81,7 +82,7 @@ export function LinkLogo({ item, platform, size = "h-[60px] w-[60px]" }: { item:
   );
 }
 
-/** Link card: glossy logo on the left, title, address, then an Open pill and the save date. Kept short so masonry can stack cards under it. */
+/** A saved link: the site's logo, title, address and save date. */
 export function LinkCard({
   item,
   onOpen,
@@ -97,30 +98,13 @@ export function LinkCard({
   // The logo already names the platform, so the card shows when it was saved instead.
   const saved = new Date(item.created_at);
   const date = Number.isNaN(saved.getTime()) ? "" : SAVED_DATE.format(saved);
-  const action = badge === "Video" || badge === "Reel" ? "Watch" : badge === "Profile" ? "View" : "Open";
   return (
-    <li className="flex h-full min-w-0 list-none flex-col">
-      <button
-        type="button"
-        onClick={() => onOpen(item)}
-        className="group grid h-full w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-4 rounded-[22px] border border-border bg-surface px-4 py-4 text-left shadow-[0_22px_40px_-30px_var(--card-shadow)] transition-transform duration-300 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none motion-reduce:hover:translate-y-0"
-      >
-        <LinkLogo item={item} platform={platform} />
-        <span className="grid min-w-0 gap-1">
-          <span className="line-clamp-2 font-display text-[15px] font-bold leading-tight text-foreground">{title}</span>
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="inline-flex shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-bold text-muted-strong">{badge}</span>
-            <span className="truncate text-[11px] text-muted">{shortAddress(item)}</span>
-          </span>
-          <span className="mt-1 flex items-center gap-2 pr-9">
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ink px-2.5 py-1 text-[11px] font-bold text-on-ink shadow-[0_6px_14px_-6px_var(--card-shadow)]">
-              {action}
-              <svg viewBox="0 0 24 24" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden><path d="M7 17 17 7M9 7h8v8" /></svg>
-            </span>
-            {date ? <span className="truncate text-[11px] font-semibold text-muted">{date}</span> : null}
-          </span>
-        </span>
-      </button>
-    </li>
+    <StackCard
+      tone="links"
+      onOpen={() => onOpen(item)}
+      title={title}
+      detail={[badge, shortAddress(item), date].filter(Boolean).join(" · ")}
+      preview={<span className="grid h-full place-items-center"><LinkLogo item={item} platform={platform} /></span>}
+    />
   );
 }

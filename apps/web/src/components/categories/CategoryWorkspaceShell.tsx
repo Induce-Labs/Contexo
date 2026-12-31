@@ -187,7 +187,7 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
 
   return (
     <div className="space-y-5">
-      <section className="rounded-[24px] border border-border bg-surface p-6 shadow-[0_8px_30px_rgba(0,0,0,0.03)]">
+      <section className="rounded-xl border border-border bg-surface p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold tracking-tight text-foreground">Folders</h2>
@@ -199,7 +199,7 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
               aria-label="Create folder"
               disabled={busy}
               onClick={() => setShowCreateFolder(true)}
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-[#111111] shadow-sm transition-opacity hover:opacity-90 disabled:opacity-60"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-ink text-on-ink shadow-sm transition-opacity hover:opacity-90 disabled:opacity-60"
             >
               <PlusIcon className="h-4 w-4" />
             </button>
@@ -225,9 +225,10 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
                 <div key={`${folder.kind}-${folder.id}`} className="relative">
                   <Link
                     href={href}
-                    className="block rounded-[24px] outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-4 focus-visible:ring-offset-background"
+                    className="block rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-4 focus-visible:ring-offset-background"
                   >
                     <FolderCard
+                      action={folder.kind === "user" && folder.name.trim().toLowerCase() !== "general" ? "none" : "open"}
                       tone={tone}
                       name={folder.name}
                       meta={`${folder.itemCount} ${folder.itemCount === 1 ? "item" : "items"}${folder.kind === "source" ? " · system" : ""}`}
@@ -284,7 +285,7 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
             className="absolute inset-0 bg-foreground/30"
             onClick={closeCreateFolder}
           />
-          <div className="relative z-10 w-full max-w-md rounded-[24px] border border-border bg-surface p-6 shadow-[0_20px_60px_rgba(0,0,0,0.12)]">
+          <div className="relative z-10 w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-[0_20px_60px_rgba(0,0,0,0.12)]">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3
@@ -354,7 +355,7 @@ export function CategoryWorkspaceShell({ config }: { config: CategoryWorkspaceCo
                   type="button"
                   disabled={busy || !folderName.trim()}
                   onClick={() => void onCreateFolder()}
-                  className="rounded-full bg-accent px-4 py-2.5 text-sm font-semibold text-[#111111] disabled:opacity-60"
+                  className="rounded-full bg-ink px-4 py-2.5 text-sm font-semibold text-on-ink disabled:opacity-60"
                 >
                   Create
                 </button>

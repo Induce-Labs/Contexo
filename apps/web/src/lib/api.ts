@@ -263,13 +263,13 @@ export async function streamSpaceExtractions(
   if (!response.ok) {
     if (response.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event("contexo-auth-rejected"));
     const payload = await response.json().catch(() => ({})) as ErrorPayload;
-    throw new ApiError(payload.error?.message ?? `Could not open Space updates (${response.status}).`, {
+    throw new ApiError(payload.error?.message ?? `Could not open Collection updates (${response.status}).`, {
       status: response.status,
       code: payload.error?.code ?? "http_error",
       details: payload.error?.details,
     });
   }
-  if (!response.body) throw new Error("The server did not open a Space update stream.");
+  if (!response.body) throw new Error("The server did not open a Collection update stream.");
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();

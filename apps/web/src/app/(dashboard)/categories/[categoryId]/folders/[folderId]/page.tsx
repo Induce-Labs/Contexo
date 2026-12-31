@@ -17,7 +17,7 @@ function FolderPageFallback() {
         <div className="h-10 w-20 animate-pulse rounded-full bg-accent-soft" />
         <div className="h-4 w-48 animate-pulse rounded bg-accent-soft" />
       </div>
-      <div className="h-64 animate-pulse rounded-[24px] border border-border bg-surface" />
+      <div className="h-64 animate-pulse rounded-xl border border-border bg-surface" />
     </div>
   );
 }
@@ -40,8 +40,8 @@ async function FolderPageContent({ params }: FolderPageProps) {
           Back
         </Link>
         <nav className="flex flex-wrap items-center gap-2 text-sm text-muted" aria-label="Breadcrumb">
-          <Link href="/categories" className="hover:text-foreground">
-            Collection
+          <Link href="/recents" className="hover:text-foreground">
+            Added Items
           </Link>
           <span aria-hidden>{">"}</span>
           <Link href={`/categories/${categoryId}`} className="hover:text-foreground">

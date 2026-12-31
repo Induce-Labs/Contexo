@@ -90,13 +90,13 @@ export default function McpGrants() {
           {consentCleared.includes(grant.client_id) ? <p className="mt-2 text-sm text-muted">Saved consent cleared. Start a new connection in the client to approve access again.</p> :
             <button disabled={pending !== null} onClick={() => void update(grant,"revoke")} className="mt-4 rounded-full border border-border px-4 py-2">Clear saved OAuth consent</button>}
         </> : <>
-          {grant.all_spaces ? <p className="mt-3 text-sm text-muted">All current and future Spaces</p> : <ul className="mt-3 space-y-2">{grant.space_ids.map(id => <li key={id} className="flex items-center justify-between gap-4">
-            <span>{spaces.find(space => space.id === id)?.name ?? "Unavailable Space"}</span>
+          {grant.all_spaces ? <p className="mt-3 text-sm text-muted">All current and future Collections</p> : <ul className="mt-3 space-y-2">{grant.space_ids.map(id => <li key={id} className="flex items-center justify-between gap-4">
+            <span>{spaces.find(space => space.id === id)?.name ?? "Unavailable Collection"}</span>
             <button disabled={pending !== null} onClick={() => void update(grant,{ removeSpace: id })} className="text-sm underline">Remove</button>
           </li>)}</ul>}
           {grant.client_id === chatGptClientId && !grant.all_spaces && <div className="mt-4">
-            <p className="text-sm text-muted">Give ChatGPT read access to all current and future Spaces you own.</p>
-            <button disabled={pending !== null} onClick={() => void update(grant,"allow-all")} className="mt-2 rounded-full bg-ink px-4 py-2 text-on-ink">Allow ChatGPT to read all Spaces</button>
+            <p className="text-sm text-muted">Give ChatGPT read access to all current and future Collections you own.</p>
+            <button disabled={pending !== null} onClick={() => void update(grant,"allow-all")} className="mt-2 rounded-full bg-ink px-4 py-2 text-on-ink">Allow ChatGPT to read all Collections</button>
           </div>}
           <button disabled={pending !== null} onClick={() => void update(grant,"revoke")} className="mt-4 rounded-full border border-border px-4 py-2">Disconnect client</button>
         </>}

@@ -1,5 +1,5 @@
-import { RecentsWorkspace } from "@/components/recents-workspace";
+import { AddedItems } from "@/components/added-items";
 
 export default function RecentsPage() {
-  return <RecentsWorkspace />;
+  return <AddedItems />;
 }

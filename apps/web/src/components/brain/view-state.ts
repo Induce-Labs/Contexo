@@ -22,7 +22,7 @@ export function kindOptions(counts: KindCounts | null, selected: string): { valu
 /** The totals line. Kinds of subject this Brain does not have are left out rather than shown as zero. */
 export function summary(counts: KindCounts & { spaces: number; items: number }): string {
   const part = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-  return [part(counts.spaces, "Space"), part(counts.items, "item"),
+  return [part(counts.spaces, "Collection"), part(counts.items, "item"),
     counts.concepts ? part(counts.concepts, "concept") : "", counts.entities ? part(counts.entities, "entity", "entities") : "",
     counts.topics ? part(counts.topics, "topic") : ""].filter(Boolean).join(" · ");
 }
@@ -32,7 +32,7 @@ export function emptyMessage(state: { items: number; filtered: boolean; isolated
   if (state.items > 0) return null;
   if (state.filtered) return "Nothing matches these filters.";
   if (state.isolated) return `No items in ${state.isolated} yet.`;
-  return "No items in your Spaces yet.";
+  return "No items in your Collections yet.";
 }
 
 /** A request that never answers is reported as a failure instead of loading for ever. */

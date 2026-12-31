@@ -32,7 +32,7 @@ test("an empty canvas always says why", () => {
   assert.equal(emptyMessage({ items: 2, filtered: true, isolated: null }), null);
   assert.equal(emptyMessage({ items: 0, filtered: true, isolated: "Work" }), "Nothing matches these filters.");
   assert.equal(emptyMessage({ items: 0, filtered: false, isolated: "Work" }), "No items in Work yet.");
-  assert.equal(emptyMessage({ items: 0, filtered: false, isolated: null }), "No items in your Spaces yet.");
+  assert.equal(emptyMessage({ items: 0, filtered: false, isolated: null }), "No items in your Collections yet.");
 });
 
 test("a details request fails instead of loading for ever", async () => {
@@ -42,8 +42,8 @@ test("a details request fails instead of loading for ever", async () => {
 });
 
 test("the totals line leaves out kinds that do not exist", () => {
-  assert.equal(summary({ spaces: 1, items: 2, concepts: 0, entities: 0, topics: 0 }), "1 Space · 2 items");
-  assert.equal(summary({ spaces: 2, items: 1, concepts: 0, entities: 1, topics: 3 }), "2 Spaces · 1 item · 1 entity · 3 topics");
+  assert.equal(summary({ spaces: 1, items: 2, concepts: 0, entities: 0, topics: 0 }), "1 Collection · 2 items");
+  assert.equal(summary({ spaces: 2, items: 1, concepts: 0, entities: 1, topics: 3 }), "2 Collections · 1 item · 1 entity · 3 topics");
 });
 
 test("AI processing is offered only by an explicit build flag, and every opt-in screen checks it", () => {
