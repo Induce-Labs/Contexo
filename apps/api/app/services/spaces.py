@@ -209,7 +209,10 @@ def add_items(conn: psycopg.Connection, space_id: UUID, user_id: str, item_ids: 
                                FROM extraction_identities WHERE owner_id=%s AND extraction_type=%s AND recipe_key=%s
                                  AND ((reuse_eligible AND %s AND fingerprint_algorithm=%s AND input_fingerprint=%s)
                                    OR (NOT reuse_eligible AND source_item_id=%s AND source_key=%s))
-                               ORDER BY reuse_eligible DESC LIMIT 1""",
+                               ORDER BY reuse_eligible DESC LIMIT 1
+                               -- A worker updates this row before the Space states, so it waits for this
+                               -- transaction and then sees the state row added below.
+                               FOR NO KEY UPDATE""",
                             (item["owner_id"],kind,key,reuse_eligible,FINGERPRINT_ALGORITHM if reuse_eligible else None,
                              reusable_fingerprint,item["id"],source_key))
             extraction = cur.fetchone()

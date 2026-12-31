@@ -77,21 +77,31 @@ _SOURCE = """
     JOIN saved_items i ON (i.owner_id,i.id)=(s.owner_id,s.item_id)
     JOIN content_versions v ON (v.owner_id,v.id)=(r.owner_id,r.content_version_id)
 """
-# A shared result can outlive the item that produced it. Its title, file name and address described that
-# item, so the item reading it now shows its own instead.
-_PRODUCER_GONE = "NOT EXISTS(SELECT 1 FROM saved_items o WHERE o.id=r.item_id)"
-_URL = f"""CASE WHEN {_PRODUCER_GONE} THEN i.source_url
+# Identical files share one result, produced by whichever item was processed. Its IDs, title, file name and
+# address describe that item, so unless that item is filed in a Space this request is reading (or it is the
+# item being read), the reader shows its own instead. A deleted producer is filed nowhere.
+_PRODUCER_HIDDEN = """(r.item_id IS DISTINCT FROM s.item_id AND NOT EXISTS(SELECT 1 FROM space_saved_items pm
+    WHERE (pm.owner_id,pm.item_id)=(r.owner_id,r.item_id) AND pm.space_id=ANY(%(spaces)s::uuid[])))"""
+# The reader's own version of the shared input.
+_OWN_VERSION = """FROM extraction_input_bindings own JOIN content_versions ov
+        ON (ov.owner_id,ov.item_id,ov.id)=(own.owner_id,own.item_id,own.content_version_id)
+    WHERE (own.owner_id,own.extraction_id,own.item_id)=(r.owner_id,r.extraction_id,s.item_id)
+    ORDER BY ov.version_no DESC LIMIT 1"""
+_URL = f"""CASE WHEN {_PRODUCER_HIDDEN} THEN i.source_url
     ELSE coalesce(r.normalized_content#>>'{{source,original_url}}',v.source_url,i.source_url) END"""
 _PUBLISHED = """coalesce(c.source_locator->>'published_at',
         r.normalized_content#>>'{source,metadata,published_at}', r.data#>>'{source,published_at}')"""
 _META = f"""
     s.chunk_id,s.item_id,c.chunk_set_id,c.parent_chunk_id,c.ordinal,c.content_sha256,
-    r.content_version_id,CASE WHEN {_PRODUCER_GONE} THEN s.item_id ELSE r.item_id END AS extracted_item_id,
+    CASE WHEN {_PRODUCER_HIDDEN} THEN (SELECT ov.id {_OWN_VERSION}) ELSE r.content_version_id END AS content_version_id,
+    CASE WHEN {_PRODUCER_HIDDEN} THEN s.item_id ELSE r.item_id END AS extracted_item_id,
     r.provenance_status,x.extraction_type,
-    left(CASE WHEN {_PRODUCER_GONE} THEN i.title
+    left(CASE WHEN {_PRODUCER_HIDDEN} THEN i.title
          ELSE coalesce(r.normalized_content#>>'{{source,title}}',r.data#>>'{{source,title}}',i.title) END,350) AS title,
-    left({_URL},2048) AS source_url,v.input_manifest_id,
-    left(CASE WHEN {_PRODUCER_GONE} THEN (SELECT a.metadata->>'original_filename' FROM uploaded_assets a
+    left({_URL},2048) AS source_url,
+    CASE WHEN {_PRODUCER_HIDDEN} THEN (SELECT ov.input_manifest_id {_OWN_VERSION}) ELSE v.input_manifest_id END
+        AS input_manifest_id,
+    left(CASE WHEN {_PRODUCER_HIDDEN} THEN (SELECT a.metadata->>'original_filename' FROM uploaded_assets a
               WHERE a.item_id=i.id LIMIT 1)
          ELSE coalesce(r.filename,r.data#>>'{{document,filename}}') END,350) AS filename,
     left(coalesce(r.normalized_content#>>'{{source,metadata,author}}',r.data#>>'{{source,author}}',
