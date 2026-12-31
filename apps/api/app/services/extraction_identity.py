@@ -8,17 +8,18 @@ and immutable object references have been verified locally.
 from __future__ import annotations
 
 import hashlib
-import importlib.metadata
 import json
-import subprocess
 from collections.abc import Mapping, Sequence
-from pathlib import Path
-import shutil
 from typing import Any
 
 
 FINGERPRINT_ALGORITHM = "sha256-canonical-json-v1"
 RECIPE_KEY_ALGORITHM = "sha256-canonical-json-v1"
+# Version of local file processing. The API writes the recipe but another service may read the file, so this is
+# declared here and never detected from the machine that happens to run this code. Raise it when a change can
+# alter the extracted result: document_extraction.py, the parser pins in requirements.txt, or the Tesseract or
+# Poppler version on the processor. Identical files then stop sharing results made by the previous version.
+LOCAL_PROCESSING_VERSION = "1"
 
 
 def canonical_json_bytes(value: Any) -> bytes:
@@ -84,7 +85,7 @@ def recipe_for_input(extraction_type: str, source_url: str | None) -> dict[str, 
                 "image_no_text_result": "nothing_to_extract",
             },
             limits={"max_upload_bytes": 25_000_000, "ocr_page_timeout_seconds": 180},
-            model_versions=_local_runtime_versions(),
+            model_versions={"local_processing": LOCAL_PROCESSING_VERSION},
         )
 
     from urllib.parse import urlparse
@@ -196,27 +197,6 @@ def input_fingerprint(
 def is_reuse_eligible(*, provenance_status: str, fingerprint: str | None, recipe: str | None) -> bool:
     """Unknown or provider-unverified inputs must never enter reuse lookup."""
     return provenance_status == "verified" and bool(fingerprint) and bool(recipe)
-
-
-def _local_runtime_versions() -> dict[str, str]:
-    versions: dict[str, str] = {}
-    for package in ("pypdf", "pdfplumber", "olefile"):
-        try:
-            versions[package] = importlib.metadata.version(package)
-        except importlib.metadata.PackageNotFoundError:
-            versions[package] = "unavailable"
-    configured = __import__("os").environ.get("TESSERACT_CMD", "").strip().strip('"')
-    executable = configured if configured and Path(configured).is_file() else shutil.which(configured or "tesseract")
-    if executable:
-        try:
-            result = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=2, check=False)
-            versions["tesseract"] = result.stdout.splitlines()[0].strip() if result.returncode == 0 and result.stdout else "unavailable"
-        except (OSError, subprocess.TimeoutExpired):
-            versions["tesseract"] = "unavailable"
-    else:
-        versions["tesseract"] = "unavailable"
-    versions["local_parser_recipe"] = "document-structure-v3"
-    return versions
 
 
 def recipe_supports_safe_reuse(manifest: Mapping[str, Any]) -> bool:

@@ -1,10 +1,25 @@
+import shutil
+import subprocess
+import tomllib
+from pathlib import Path
+
+import pytest
+
 from app.services.extraction_identity import (
     FINGERPRINT_ALGORITHM,
+    LOCAL_PROCESSING_VERSION,
     build_recipe_manifest,
     input_fingerprint,
     is_reuse_eligible,
+    recipe_for_input,
     recipe_key,
+    recipe_supports_safe_reuse,
 )
+
+API = Path(__file__).resolve().parents[1]
+# The parser versions each processing version stands for. Changing a pin means raising LOCAL_PROCESSING_VERSION
+# and adding its entry here.
+PARSERS = {"1": {"pypdf==6.21.4", "pdfplumber==0.11.11", "olefile==0.47"}}
 
 
 def _verified_objects():
@@ -101,3 +116,21 @@ def test_unverified_or_incomplete_inputs_never_get_reusable_fingerprint():
     assert not is_reuse_eligible(provenance_status="verified", fingerprint=None, recipe="known")
     assert is_reuse_eligible(provenance_status="verified", fingerprint="known", recipe="known")
     assert FINGERPRINT_ALGORITHM == "sha256-canonical-json-v1"
+
+
+@pytest.mark.parametrize("extraction_type", ["document", "image"])
+def test_local_recipe_does_not_depend_on_the_machine_that_writes_it(monkeypatch, extraction_type):
+    """The API writes the recipe and has no Tesseract; another service reads the file."""
+    def not_allowed(*_args, **_kwargs):
+        raise AssertionError("the recipe must not inspect this machine")
+    monkeypatch.setattr(shutil, "which", not_allowed)
+    monkeypatch.setattr(subprocess, "run", not_allowed)
+    manifest = recipe_for_input(extraction_type, None)
+    assert manifest["model_versions"] == {"local_processing": LOCAL_PROCESSING_VERSION}
+    assert recipe_supports_safe_reuse(manifest)
+
+
+def test_parser_pins_match_the_processing_version():
+    expected = PARSERS[LOCAL_PROCESSING_VERSION]
+    assert expected <= set((API / "requirements.txt").read_text(encoding="utf-8").split())
+    assert expected <= set(tomllib.loads((API / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"])
