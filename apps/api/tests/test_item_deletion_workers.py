@@ -73,6 +73,34 @@ def env():
         admin.close()
 
 
+def attest_finished_input(env, monkeypatch):
+    """The real processor reports which stored object it read; 083 requires it before sharing a result."""
+    real = scoped_extraction.query
+
+    def query(dsn, statement, params=None, *args, **kwargs):
+        if "finish_job" in statement:
+            stored = env["admin"].execute(
+                "SELECT j.content_version_id,o.content_hash,o.byte_size FROM extraction_jobs j "
+                "JOIN content_versions v ON v.id=j.content_version_id "
+                "JOIN input_objects o ON o.manifest_id=v.input_manifest_id AND o.ordinal=0 WHERE j.id=%s",
+                (params[0],)).fetchone()
+            if stored:
+                params = [with_input_reference(value, stored) for value in params]
+        return real(dsn, statement, params, *args, **kwargs)
+
+    monkeypatch.setattr(scoped_extraction, "query", query)
+
+
+def with_input_reference(value, stored):
+    if not (isinstance(value, Jsonb) and isinstance(value.obj, dict)):
+        return value
+    document = dict(value.obj.get("document", {}))
+    document["metadata"] = {**document.get("metadata", {}), "input_reference": {
+        "content_version_id": str(stored["content_version_id"]), "sha256": stored["content_hash"],
+        "byte_size": stored["byte_size"]}}
+    return Jsonb({**value.obj, "document": document})
+
+
 def drop_pooled_connections():
     """Pooled connections belong to this module's throwaway logins, which are terminated when it ends."""
     with db._idle_lock:
@@ -87,6 +115,7 @@ def isolated(env, monkeypatch):
                         "DATABASE_WORKER_URL": env["worker"], "RLS_ENABLED": "true", "OPENROUTER_API_KEY": "",
                         "OPENAI_API_KEY": "", "ANYAPI_API_KEY": "fake-key-never-sent"}.items():
         monkeypatch.setenv(name, value)
+    attest_finished_input(env, monkeypatch)
     config.get_settings.cache_clear()
 
     def no_network(*_args, **_kwargs):
@@ -888,7 +917,8 @@ def test_current_and_pinned_results_are_kept_and_unreachable_ones_are_not(env, u
     admin.execute(pin, (own["id"], own["content_version_id"], second))
     user.delete(first)
     kept = {r["id"] for r in user.rows("extraction_results", "owner_id", user.id)}
-    assert kept == {newer, own["id"]} and not kept & {unreachable, result["id"]}
+    # The survivor's head still points at the result it shared, so that one stays reachable too.
+    assert kept == {newer, own["id"], result["id"]} and unreachable not in kept
     user.delete(second)
     user.nothing_left()
 

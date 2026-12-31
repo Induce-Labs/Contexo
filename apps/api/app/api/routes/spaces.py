@@ -3,6 +3,7 @@ import json
 import time
 from uuid import UUID
 
+import psycopg
 from fastapi import APIRouter, Depends, Query, Response
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
@@ -65,7 +66,15 @@ def _provenance_warning(status: str | None) -> str | None:
 
 @router.post("/{space_id}/items", status_code=204)
 def add_items(space_id: UUID,payload: AddSpaceItemsRequest,user: AuthenticatedUser=Depends(get_current_user)) -> Response:
-    with get_connection() as conn: service.add_items(conn,space_id,user.user_id,payload.item_ids); conn.commit()
+    # A worker finishing one of these items can deadlock with this request. A deadlocked transaction is
+    # rolled back whole and adding is idempotent, so it is safe to run again.
+    for attempt in range(3):
+        try:
+            with get_connection() as conn: service.add_items(conn,space_id,user.user_id,payload.item_ids); conn.commit()
+            break
+        except psycopg.errors.DeadlockDetected:
+            if attempt == 2:
+                raise
     space_events.publish(str(space_id))
     return Response(status_code=204)
 
@@ -97,7 +106,7 @@ def _space_extraction_status(space_id: UUID, user_id: str) -> dict:
             cur.execute("""SELECT si.item_id,i.title,e.id AS extraction_id,e.extraction_type,
                            sx.status,sx.stage,sx.posts_total,sx.posts_completed,sx.reels_total,sx.reels_completed,
                            sx.pages_total,sx.pages_completed,r.data #>> '{extraction,message}' AS message,
-                           COALESCE(r.item_id=si.item_id,false) AS has_extracted_content,
+                           r.id IS NOT NULL AS has_extracted_content,
                            d.status AS indexing_status,d.stage AS indexing_stage,d.last_error AS indexing_error,
                            sx.last_error,sx.extracted_at,sx.updated_at
                            FROM space_item_extraction_states sx JOIN space_saved_items si ON si.space_id=sx.space_id AND si.item_id=sx.item_id
@@ -132,7 +141,8 @@ def get_extraction_content(space_id: UUID, item_id: UUID, user: AuthenticatedUse
                FROM space_item_extraction_states sx
                JOIN space_saved_items si ON (si.space_id,si.item_id)=(sx.space_id,sx.item_id)
                JOIN extraction_identities e ON (e.owner_id,e.id)=(sx.owner_id,sx.extraction_id)
-               JOIN extraction_results r ON (r.owner_id,r.extraction_id,r.item_id)=(sx.owner_id,e.id,sx.item_id)
+               -- Identical files share a result, so it may have been produced by another copy.
+               JOIN extraction_results r ON (r.owner_id,r.extraction_id)=(sx.owner_id,e.id)
                  AND r.id=coalesce(sx.pinned_result_id,e.current_result_id)
                WHERE sx.space_id=%s AND sx.item_id=%s""",
             (space_id, item_id),
@@ -223,7 +233,7 @@ def retry_indexing(space_id: UUID, item_id: UUID, user: AuthenticatedUser = Depe
                 JOIN space_saved_items m ON (m.owner_id,m.space_id,m.item_id)=(sx.owner_id,sx.space_id,sx.item_id)
                 JOIN extraction_identities e ON (e.owner_id,e.id)=(sx.owner_id,sx.extraction_id)
                 JOIN content_derivation_jobs d ON (d.owner_id,d.result_id)=(sx.owner_id,coalesce(sx.pinned_result_id,e.current_result_id))
-                WHERE sx.space_id=%s AND sx.item_id=%s AND d.item_id=sx.item_id""", (space_id,item_id))
+                WHERE sx.space_id=%s AND sx.item_id=%s""", (space_id,item_id))
             job=cur.fetchone()
             if not job:
                 raise NotFoundError("Indexing is unavailable for this Space item.")

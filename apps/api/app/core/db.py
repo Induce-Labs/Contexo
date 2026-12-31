@@ -188,6 +188,13 @@ def get_connection() -> Iterator[psycopg.Connection]:
                             _authorize_hosted_subject(cur,subject,settings)
                         else:
                             cur.execute("SELECT register_current_app_user()")
+                        # Both of those lock the account row, and workers need it for foreign-key checks.
+                        # Holding it for the whole request deadlocks against them, so commit now and bind
+                        # the subject again: these settings last only for one transaction.
+                        conn.commit()
+                        cur.execute("SELECT set_config('app.auth_subject', %s, true)", (subject,))
+                        if settings.is_staging:
+                            cur.execute("SELECT set_config('contexo.extraction_mode', 'scoped', true)")
         elif subject:
             # No RLS locally, but owner-checking functions (e.g. record_verified_uploaded_input for uploads) still read it.
             with conn.cursor() as cur:

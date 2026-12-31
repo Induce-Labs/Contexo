@@ -1,6 +1,8 @@
 from contextlib import contextmanager
 from uuid import uuid4
 
+import pytest
+
 from app.integrations.types import RateLimited, RevokedAccess
 from app.services import sync_worker
 
@@ -74,3 +76,42 @@ def test_worker_preserves_provider_retry_delay_and_marks_revocation(monkeypatch)
     adapter.error = RevokedAccess()
     assert sync_worker.run_once({"notion": adapter}, connection_factory=database)
     assert failures[-1]["retryable"] is False
+
+
+@pytest.mark.parametrize("staging", [False, True])
+def test_request_connection_releases_the_account_lock_before_the_callers_queries(monkeypatch, staging):
+    from types import SimpleNamespace
+    from app.core import db
+
+    events = []
+
+    class Cursor:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def execute(self, sql, params=None): events.append(sql)
+
+    class Pooled:
+        closed = broken = False
+        info = SimpleNamespace(transaction_status=None)
+        def cursor(self): return Cursor()
+        @contextmanager
+        def pipeline(self): yield
+        def commit(self): events.append("COMMIT")
+        def close(self): pass
+
+    monkeypatch.setattr(db, "_checkout", Pooled)
+    monkeypatch.setattr(db, "get_settings", lambda: SimpleNamespace(rls_enabled=True, database_api_url="x",
+        is_staging=staging, self_hosted_auth=False, permits_staging_subject=lambda subject: False))
+    monkeypatch.setattr(db, "_authorize_hosted_subject", lambda cur, subject, settings: cur.execute("AUTHORIZE"))
+    token = db.set_auth_subject("subject")
+    try:
+        with db.get_connection():
+            events.append("CALLER")
+    finally:
+        db.reset_auth_subject(token)
+    locked = events.index("AUTHORIZE" if staging else "SELECT register_current_app_user()")
+    assert events[locked + 1] == "COMMIT"
+    again = ["SELECT set_config('app.auth_subject', %s, true)"]
+    if staging:
+        again.append("SELECT set_config('contexo.extraction_mode', 'scoped', true)")
+    assert events[locked + 2:] == again + ["CALLER", "COMMIT"]

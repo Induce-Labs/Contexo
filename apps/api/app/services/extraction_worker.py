@@ -503,6 +503,25 @@ def run_once() -> bool:
                             (final_status,partial_error,pages_processed,pages_processed,duration_ms,extraction_id,
                              owner_id,item_id,owner_id,item_id,kind,kind,input_binding_id))
                 affected_space_ids = [str(row[0]) for row in cur.fetchall()]
+                # Identical files share one extraction and one job. The other copies are waiting on this result too.
+                if provenance_status == "verified":
+                    cur.execute("""UPDATE item_extraction_heads h SET successful_extraction_id=%s,
+                                   successful_binding_id=h.desired_binding_id,successful_result_id=%s,updated_at=now()
+                                   FROM extraction_input_bindings b, extraction_identities e
+                                   WHERE b.owner_id=h.owner_id AND b.id=h.desired_binding_id AND b.extraction_id=%s
+                                     AND e.owner_id=b.owner_id AND e.id=b.extraction_id AND e.reuse_eligible
+                                     AND h.owner_id=%s AND h.item_id<>%s""",
+                                (extraction_id,result_id,extraction_id,owner_id,item_id))
+                    cur.execute("""UPDATE space_item_extraction_states s SET status=%s,last_error=%s,stage='completed',
+                                   pages_total=%s,pages_completed=%s,duration_ms=%s,extracted_at=now(),updated_at=now()
+                                   WHERE s.extraction_id=%s AND s.owner_id=%s AND s.item_id<>%s
+                                     AND s.status IN ('pending','running') AND s.selection_mode='follow_latest'
+                                     AND EXISTS(SELECT 1 FROM extraction_identities e WHERE e.owner_id=s.owner_id
+                                       AND e.id=s.extraction_id AND e.reuse_eligible)
+                                   RETURNING space_id""",
+                                (final_status,partial_error,pages_processed,pages_processed,duration_ms,
+                                 extraction_id,owner_id,item_id))
+                    affected_space_ids += [str(row[0]) for row in cur.fetchall()]
                 cur.execute("UPDATE extraction_jobs SET status='completed',lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE id=%s AND lease_token=%s", (job_id, lease))
                 cur.execute("""UPDATE extraction_job_attempts SET status=%s,lease_token=NULL,lease_expires_at=NULL,
                                finished_at=now(),error_code=%s,error_detail=%s WHERE id=%s AND lease_token=%s""",
@@ -521,6 +540,12 @@ def run_once() -> bool:
                                RETURNING space_id""",
                             (error,duration_ms,extraction_id,owner_id,item_id,owner_id,item_id,input_binding_id))
                 affected_space_ids = [str(row[0]) for row in cur.fetchall()]
+                cur.execute("""UPDATE space_item_extraction_states s SET status='failed',last_error=%s,duration_ms=%s,updated_at=now()
+                               WHERE s.extraction_id=%s AND s.owner_id=%s AND s.item_id<>%s
+                                 AND s.status IN ('pending','running') AND s.selection_mode='follow_latest'
+                               RETURNING space_id""",
+                            (error,duration_ms,extraction_id,owner_id,item_id))
+                affected_space_ids += [str(row[0]) for row in cur.fetchall()]
                 cur.execute("UPDATE extraction_jobs SET status=CASE WHEN attempts>=5 OR %s=false THEN 'dead' ELSE 'pending' END,available_at=now()+make_interval(secs=>least(3600,power(2,attempts)::int*30)),lease_token=NULL,lease_expires_at=NULL,last_error=%s,updated_at=now() WHERE id=%s AND lease_token=%s", (retryable,error,job_id,lease))
                 cur.execute("""UPDATE extraction_job_attempts SET status='failed',lease_token=NULL,lease_expires_at=NULL,
                                finished_at=now(),error_code=%s,error_detail=%s WHERE id=%s AND lease_token=%s""",
