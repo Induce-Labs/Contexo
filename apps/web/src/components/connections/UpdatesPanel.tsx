@@ -75,14 +75,14 @@ export function UpdatesPanel({ folderId, itemId }: { folderId?: string; itemId?:
   }
   const source = pending[0]?.provider === "google_drive" ? "Drive" : "Notion";
   return (
-    <section ref={panel} aria-labelledby={`updates-${scopeKey}`} className="cx-glow relative mt-6 overflow-hidden rounded-[22px] border border-border bg-surface p-5 shadow-[0_22px_40px_-30px_var(--card-shadow)]" style={{ "--c": "var(--accent)" } as React.CSSProperties}>
+    <section ref={panel} aria-labelledby={`updates-${scopeKey}`} className="cx-glow relative mt-6 overflow-hidden rounded-xl border border-border bg-surface p-5" style={{ "--c": "var(--accent)" } as React.CSSProperties}>
       <div className="relative flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id={`updates-${scopeKey}`} className="text-base font-semibold">{pending.length ? `${pending.length} ${pending.length === 1 ? "update" : "updates"} from ${source}` : "Updates"}</h2>
           <p className="text-xs text-muted">{checking ? "Checking again…" : "Added or changed since you imported."}</p>
         </div>
         {pending.length > 1 ? (
-          <button type="button" disabled={working.size > 0} onClick={() => void act("import", pending.map((item) => item.id), "all")} className="rounded-full bg-accent px-3.5 py-1.5 text-xs font-semibold text-[#111111] disabled:opacity-50">
+          <button type="button" disabled={working.size > 0} onClick={() => void act("import", pending.map((item) => item.id), "all")} className="rounded-full bg-ink px-3.5 py-1.5 text-xs font-semibold text-on-ink disabled:opacity-50">
             {working.has("all") ? "Importing…" : "Import all"}
           </button>
         ) : null}
@@ -95,7 +95,7 @@ export function UpdatesPanel({ folderId, itemId }: { folderId?: string; itemId?:
               <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${item.change === "new" ? "bg-ink text-on-ink" : "bg-accent-soft text-foreground"}`}>
                 {item.change === "new" ? "New" : `Updated in ${source}`}
               </span>
-              <button type="button" disabled={working.has("all") || working.has(item.id) || working.has(`ignore-${item.id}`)} onClick={() => void act("import", [item.id], item.id)} className="shrink-0 rounded-full bg-accent px-3 py-1 text-xs font-semibold text-[#111111] disabled:opacity-50">
+              <button type="button" disabled={working.has("all") || working.has(item.id) || working.has(`ignore-${item.id}`)} onClick={() => void act("import", [item.id], item.id)} className="shrink-0 rounded-full bg-ink px-3 py-1 text-xs font-semibold text-on-ink disabled:opacity-50">
                 {working.has(item.id) ? "Importing…" : item.change === "new" ? "Import" : "Update"}
               </button>
               <button type="button" disabled={working.has("all") || working.has(item.id) || working.has(`ignore-${item.id}`)} onClick={() => void act("ignore", [item.id], `ignore-${item.id}`)} className="shrink-0 rounded-full border border-border px-3 py-1 text-xs font-semibold text-muted hover:text-foreground disabled:opacity-50">

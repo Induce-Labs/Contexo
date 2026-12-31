@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 
+import { GridListSwitch } from "@/components/ui/ViewSwitch";
+
 const STORAGE_KEY = "contexo.categoryView";
 export const CATEGORY_VIEW_EVENT = "contexo:category-view";
 
@@ -24,25 +26,5 @@ export function CategoryViewToggle() {
     window.dispatchEvent(new CustomEvent(CATEGORY_VIEW_EVENT, { detail: next }));
   }
 
-  return (
-    <div
-      className="inline-flex rounded-full bg-accent-soft p-1"
-      role="group"
-      aria-label="Category view"
-    >
-      {(["grid", "list"] as const).map((mode) => (
-        <button
-          key={mode}
-          type="button"
-          onClick={() => selectView(mode)}
-          className={`rounded-full px-4 py-2 text-xs font-semibold capitalize transition-colors ${
-            view === mode ? "bg-accent text-[#111111]" : "text-muted-strong hover:text-foreground"
-          }`}
-          aria-pressed={view === mode}
-        >
-          {mode}
-        </button>
-      ))}
-    </div>
-  );
+  return <GridListSwitch label="Category view" view={view} onChange={selectView} />;
 }

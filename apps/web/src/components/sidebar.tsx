@@ -9,17 +9,17 @@ import { SidebarNav, SidebarNavFallback } from "@/components/sidebar-nav";
 export function Sidebar() {
   return (
     <aside className="flex h-full w-full flex-col">
-      <div className="px-5 pb-8 pt-6">
-        <Link href="/categories" className="flex items-center gap-2.5 text-foreground">
+      <div className="px-5 pb-7 pt-5">
+        <Link href="/recents" className="flex items-center gap-2.5 text-foreground">
           <Image
             src="/logo-mark.png"
             alt="Contexo"
-            width={32}
-            height={32}
-            className="h-8 w-8 object-contain"
+            width={30}
+            height={30}
+            className="h-[30px] w-[30px] object-contain"
             priority
           />
-          <span className="text-[15px] font-extrabold tracking-[0.04em]">CONTEXO</span>
+          <span className="text-[15px] font-bold tracking-[0.04em]">CONTEXO</span>
         </Link>
       </div>
       <Suspense fallback={<SidebarNavFallback />}>

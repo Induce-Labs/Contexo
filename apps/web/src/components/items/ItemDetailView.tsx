@@ -83,7 +83,7 @@ export function ItemDetailView({ itemId }: { itemId: string }) {
             </span>
           ))}
         </p>
-      ) : <p className="mt-2 text-sm text-muted">Not in a Space.{item.content_type === "text" ? "" : " Search looks inside files and web pages only after you add them to one."} <Link className="underline" href="/spaces">Go to Spaces</Link></p>}
+      ) : <p className="mt-2 text-sm text-muted">Not in a Collection.{item.content_type === "text" ? "" : " Search looks inside files and web pages only after you add them to one."} <Link className="underline" href="/spaces">Go to Collections</Link></p>}
 
       <div className="mt-4 flex flex-wrap gap-2">
         {detail.has_file ? <button type="button" className={button} onClick={() => void download()}>Download file</button> : null}

@@ -18,6 +18,7 @@ export function SignOutButton() {
     <form action={action}>
       <button
         type="submit"
+        role="menuitem"
         disabled={pending}
         className="w-full rounded-xl px-3 py-2 text-left text-sm font-medium text-muted-strong hover:bg-accent-soft hover:text-foreground disabled:opacity-60"
       >

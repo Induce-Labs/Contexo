@@ -62,7 +62,7 @@ export function ConfirmDialog({
           }
         }}
       />
-      <div className="relative z-10 w-full max-w-md rounded-[24px] border border-border bg-surface p-6 shadow-[0_20px_60px_rgba(0,0,0,0.12)]">
+      <div className="relative z-10 w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-[0_20px_60px_rgba(0,0,0,0.12)]">
         <h3 id={titleId} className="text-lg font-semibold tracking-tight text-foreground">
           {title}
         </h3>
@@ -83,7 +83,7 @@ export function ConfirmDialog({
             type="button"
             disabled={busy}
             onClick={onConfirm}
-            className="h-10 rounded-full bg-accent px-4 text-sm font-semibold text-[#111111] shadow-sm transition-opacity hover:opacity-90 disabled:opacity-60"
+            className="h-10 rounded-full bg-ink px-4 text-sm font-semibold text-on-ink shadow-sm transition-opacity hover:opacity-90 disabled:opacity-60"
           >
             {busy ? "Deleting…" : confirmLabel}
           </button>

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { getApiBaseUrl } from "@/lib/api";
 
 const clients = [
@@ -39,22 +40,19 @@ export default function McpPage() {
   }
 
   return (
-    <div className="max-w-5xl space-y-6">
-      <header>
-        <h1 className="font-display text-[40px] font-bold leading-none text-foreground">MCP</h1>
-        <p className="mt-3 text-sm text-muted">Connect ChatGPT or Claude to read your saved Contexo Spaces.</p>
-      </header>
-      <section className="rounded-[24px] border border-border bg-surface p-5 sm:p-6" aria-label="MCP server">
-        <h2 className="text-lg font-semibold">Server URL</h2>
-        <div className="mt-3 flex flex-wrap items-center gap-3">
-          <code className="min-w-0 flex-1 break-all rounded-xl border border-border px-3 py-2 text-sm">{server}</code>
-          <button type="button" onClick={() => void copy(server, "Server URL")} className="rounded-full bg-ink px-4 py-2 text-sm font-semibold text-on-ink">Copy URL</button>
+    <div className="w-full space-y-3">
+      <PageHeader title="MCP" description="Connect ChatGPT or Claude to read your saved Contexo Collections." />
+      <section className="rounded-xl bg-[#111111] p-5 text-white dark:border dark:border-border" aria-label="MCP server">
+        <h2 className="text-[13px] font-medium text-white/60">Server URL</h2>
+        <div className="mt-1 flex flex-wrap items-center gap-3">
+          <code className="min-w-0 flex-1 break-all text-sm">{server}</code>
+          <button type="button" onClick={() => void copy(server, "Server URL")} className="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-[#111111]">Copy URL</button>
         </div>
-        <p role="status" className="mt-2 min-h-5 text-sm text-muted">{status}</p>
+        <p role="status" className="min-h-5 text-sm text-white/60">{status}</p>
       </section>
       <div className="grid gap-4 md:grid-cols-2">
         {clients.map(({ name, steps, help }) => (
-          <section key={name} className="flex flex-col rounded-[24px] border border-border bg-surface p-5 sm:p-6">
+          <section key={name} className="flex flex-col rounded-xl border border-border bg-surface p-5 sm:p-6">
             <h2 className="text-lg font-semibold">{name}</h2>
             <ol className="mb-5 mt-3 list-decimal space-y-2 pl-5 text-sm text-muted-strong">
               {steps.map(step => <li key={step}>{step}</li>)}

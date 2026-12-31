@@ -224,8 +224,8 @@ export function ItemActionsMenu({
                   {downloading ? "Downloading…" : "Download"}
                 </button>
               ) : null}
-              {onAddToSpace ? <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); setOpen(false); onAddToSpace(); }} className="block w-full px-3 py-2 text-left text-sm font-medium text-foreground hover:bg-accent-soft/50">Add to Space</button> : null}
-              {onRemoveFromSpace ? <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); setOpen(false); onRemoveFromSpace(); }} className="block w-full px-3 py-2 text-left text-sm font-medium text-foreground hover:bg-accent-soft/50">Remove from Space</button> : null}
+              {onAddToSpace ? <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); setOpen(false); onAddToSpace(); }} className="block w-full px-3 py-2 text-left text-sm font-medium text-foreground hover:bg-accent-soft/50">Add to Collection</button> : null}
+              {onRemoveFromSpace ? <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); setOpen(false); onRemoveFromSpace(); }} className="block w-full px-3 py-2 text-left text-sm font-medium text-foreground hover:bg-accent-soft/50">Remove from Collection</button> : null}
               <button
                 type="button"
                 role="menuitem"
@@ -248,12 +248,8 @@ export function ItemActionsMenu({
   );
 }
 
-/** Bottom offset (px) that centres the 28px dots on each card type's bottom row. */
-export function menuBottomFor(contentType: string | null | undefined): number {
-  if (contentType === "image") return 17; // Open bar
-  if (contentType === "text") return 7; // date line
-  return 13; // link and file cards: Open/View pill
-}
+/** Bottom offset (px) that centres the 28px dots on an item card's title and detail lines. */
+export const CARD_MENU_BOTTOM = 16;
 
 /** Folder cards: centred on the date line of the frosted front. */
-export const FOLDER_MENU_BOTTOM = 4;
+export const FOLDER_MENU_BOTTOM = 18;

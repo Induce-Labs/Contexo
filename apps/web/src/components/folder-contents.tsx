@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
-import { ItemActionsMenu, menuBottomFor } from "@/components/items/ItemActionsMenu";
+import { ItemActionsMenu, CARD_MENU_BOTTOM } from "@/components/items/ItemActionsMenu";
 import { ItemCardRouter } from "@/components/items/ItemCardRouter";
 import { ItemRow } from "@/components/items/ItemRow";
 import { imageDownloadUrl, filenameFromUrl } from "@/components/items/images/ImageCard";
@@ -346,7 +346,7 @@ export function FolderContents({
   }
 
   return (
-    <section className="rounded-[24px] border border-border bg-surface p-6 shadow-[0_8px_30px_rgba(0,0,0,0.03)]">
+    <section className="rounded-xl border border-border bg-surface p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold tracking-tight text-foreground">{folderName}</h2>
@@ -406,7 +406,7 @@ export function FolderContents({
             <div
               key={item.id}
               onContextMenu={(event) => { event.preventDefault(); setContextItem(item.id); }}
-              className={`relative min-w-0 rounded-[26px] ${selectedIds.has(item.id) ? "ring-2 ring-ink ring-offset-2 ring-offset-background" : ""}`}
+              className={`relative min-w-0 rounded-xl ${selectedIds.has(item.id) ? "ring-2 ring-ink ring-offset-2 ring-offset-background" : ""}`}
             >
               {contextItem === item.id && <ChooseSpacesDialog itemId={item.id} onClose={() => setContextItem(null)} onAdded={setStatus} />}
               {view === "list" ? <ItemRow item={item} onOpen={(item) => void openItem(item)} /> : <ItemCardRouter
@@ -446,8 +446,7 @@ export function FolderContents({
                 onRemove={() => setPendingDelete({ kind: "item", item })}
                 onDownload={() => void onDownloadImage(item)}
                 inRow={view === "list"}
-                bottom={menuBottomFor(item.content_type)}
-                onMedia={item.content_type === "image" && view !== "list"}
+                bottom={CARD_MENU_BOTTOM}
                 onAddToSpace={() => setContextItem(item.id)}
               />
             </div>

@@ -49,11 +49,11 @@ export function SearchResults() {
           Search
         </h1>
         <p className="mt-3 text-sm text-muted">
-          {query ? `Results for “${query}”` : "Search titles, sites, saved text, and documents in your Spaces."}
+          {query ? `Results for “${query}”` : "Search titles, sites, saved text, and documents in your Collections."}
         </p>
         <p className="mt-1 text-xs text-muted">
           Text inside files and web pages is searched only for items you have added to a{" "}
-          <Link href="/spaces" className="underline">Space</Link>.
+          <Link href="/spaces" className="underline">Collection</Link>.
         </p>
       </header>
 

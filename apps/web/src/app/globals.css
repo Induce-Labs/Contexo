@@ -1,77 +1,87 @@
 @import "tailwindcss";
 
-/* Contexo "Candy on lavender wash": pastel format colours, glassy folders, ink accents. */
+/* Contexo: white surfaces, hairline borders, ink buttons, one pastel colour per format. */
 :root {
-  --background: #f4f2fc;
-  --foreground: #1d1a33;
-  --sidebar: #ffffffb3;
-  --muted: #6b6788;
-  --muted-strong: #4a4668;
-  --border: #e4def5;
+  --background: #ffffff;
+  --foreground: #111111;
+  --sidebar: #ffffff;
+  --muted: #6f6f78;
+  --muted-strong: #52525b;
+  --border: #eaeaea;
   --surface: #ffffff;
-  --accent: #e3dcff;
-  --accent-soft: #efeaff;
-  --ink: #1d1a33;
-  --on-ink: #f4f2fc;
-  --glass: #ffffffd9;
+  --accent: #f4f4f5;
+  --accent-soft: #f4f4f5;
+  --ink: #111111;
+  --on-ink: #ffffff;
+  --glass: #ffffff;
   --paper: #ffffff;
-  --paper-line: #e7e3f3;
-  --card-shadow: #1d1a3333;
-  --sticker-fg: #1d1a33;
+  --paper-line: #eaeaea;
+  --card-shadow: #1111111a;
+  --sticker-fg: #111111;
   --danger: #c83737;
   --front-hi: #ffffff73;
   --front-edge: #ffffffb3;
   /* One colour per format; folders, cards, chips and stickers all share these. */
   --fmt-links: #ffb38f;
   --fmt-images: #8fbaff;
-  --fmt-texts: #86dcae;
+  --fmt-texts: #d6d6de;
   --fmt-pdfs: #bf9dff;
   --fmt-notion: #ffd166;
   --fmt-drive: #ff9ec0;
   --fmt-telegram: #8fd3f7;
   /* Notion subpage: a page that lives inside another page (top-level Notion pages use --fmt-notion). */
   --fmt-subpage: #b4c1ff;
+  --tint-links: #ffedd5;
+  --tint-images: #dbeafe;
+  --tint-texts: #efeff3;
+  --tint-pdfs: #efe7fe;
+  --tint-drive: #fce7f3;
+  --tint-notion: #fdf3cf;
   --card-links: var(--fmt-links);
   --card-images: var(--fmt-images);
   --card-texts: var(--fmt-texts);
   --card-pdfs: var(--fmt-pdfs);
   --folder: var(--fmt-pdfs);
   --notch-fill: #ffffff;
-  --wash: radial-gradient(60% 70% at 8% 0%, #e6e0ff 0%, transparent 60%),
-    radial-gradient(50% 60% at 100% 10%, #d9e9ff 0%, transparent 60%),
-    radial-gradient(60% 60% at 70% 100%, #fbe1ef 0%, transparent 60%);
+  --wash: none;
 }
 
-/* Quiet dark: solid deep-ink surfaces, no colour wash, deeper format colours that keep light text readable. */
+/* Quiet dark: solid near-black surfaces, no colour wash, deeper format colours that keep light text readable. */
 .dark {
-  --background: #16151d;
-  --foreground: #ecebf3;
-  --sidebar: #1a1922;
-  --muted: #9a97ad;
-  --muted-strong: #c4c2d3;
-  --border: #2a2834;
-  --surface: #1f1e28;
-  --accent: #d9d1ff;
-  --accent-soft: #262335;
-  --ink: #ecebf3;
-  --on-ink: #16151d;
-  --glass: #1f1e28;
-  --paper: #2a2934;
-  --paper-line: #393745;
+  --background: #0f0f11;
+  --foreground: #ededee;
+  --sidebar: #0f0f11;
+  --muted: #9b9ba3;
+  --muted-strong: #c5c5cc;
+  --border: #29292e;
+  --surface: #18181b;
+  --accent: #242428;
+  --accent-soft: #242428;
+  --ink: #ededee;
+  --on-ink: #0f0f11;
+  --glass: #18181b;
+  --paper: #242428;
+  --paper-line: #34343a;
   --card-shadow: #00000066;
-  --sticker-fg: #ecebf3;
+  --sticker-fg: #ededee;
   --danger: #f07a7a;
   --front-hi: #ffffff12;
   --front-edge: #ffffff1f;
   --fmt-links: #8a5a46;
   --fmt-images: #4b6694;
-  --fmt-texts: #3f7a5f;
+  --fmt-texts: #57565f;
   --fmt-pdfs: #67589a;
   --fmt-notion: #8a7434;
   --fmt-drive: #8a4e66;
   --fmt-telegram: #2f6f8f;
   --fmt-subpage: #4a5394;
-  --notch-fill: #16151d;
+  --notch-fill: #0f0f11;
+  --tint-links: #4a3226;
+  --tint-images: #25344f;
+  --tint-texts: #2c2c33;
+  --tint-pdfs: #342c52;
+  --tint-drive: #46293a;
+  --tint-notion: #463c1c;
   --wash: none;
 }
 
@@ -109,109 +119,41 @@ body {
 
 h1 {
   font-family: var(--font-body-face), ui-sans-serif, sans-serif;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
 }
 
-/* ---------- Folder card: coloured back, papers peeking, frosted front ---------- */
+/* ---------- Folder card: artwork behind, frosted front, a button in the corner ---------- */
 .cx-folder {
   position: relative;
   display: block;
-  aspect-ratio: 1.38 / 1;
+  aspect-ratio: 340 / 264;
   max-width: 100%;
-  isolation: isolate;
-  border-radius: 24px;
+  color: var(--foreground);
 }
-.cx-folder-back {
+.cx-folder-back, .cx-folder-front { transition: transform 0.25s ease; }
+.cx-folder:hover .cx-folder-back, a:focus-visible .cx-folder-back { transform: translateY(-4px); }
+.cx-folder:hover .cx-folder-front, a:focus-visible .cx-folder-front { transform: translateY(6px); }
+.cx-folder-label {
   position: absolute;
-  inset: 10% 0 0 0;
-  border-radius: 6px 22px 22px 22px;
-  background: var(--c);
-}
-.cx-folder-back::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: -13%;
-  width: 40%;
-  height: 16%;
-  background: var(--c);
-  border-radius: 14px 14px 0 0;
-  clip-path: polygon(0 0, 78% 0, 100% 100%, 0 100%);
-}
-.cx-paper {
-  position: absolute;
-  top: 18%;
-  width: 38%;
-  height: 46%;
-  border-radius: 12px;
-  background: var(--paper);
-  box-shadow: 0 6px 16px -6px var(--card-shadow);
-  padding: 7px;
-  display: grid;
-  gap: 4px;
-  align-content: start;
-  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.cx-paper b {
-  font-size: 9px;
-  font-weight: 700;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.cx-paper i {
-  display: block;
-  height: 4px;
-  border-radius: 3px;
-  background: var(--paper-line);
-}
-.cx-paper i:last-child {
-  width: 70%;
-}
-.cx-paper-1 { left: 9%; transform: rotate(-7deg); }
-.cx-paper-2 { left: 31%; top: 13%; z-index: 1; }
-.cx-paper-3 { right: 8%; transform: rotate(6deg); }
-.cx-folder:hover .cx-paper-1, a:focus-visible .cx-paper-1 { transform: translateY(-12px) rotate(-10deg); }
-.cx-folder:hover .cx-paper-2, a:focus-visible .cx-paper-2 { transform: translateY(-16px); }
-.cx-folder:hover .cx-paper-3, a:focus-visible .cx-paper-3 { transform: translateY(-10px) rotate(9deg); }
-.cx-folder-front {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 58%;
-  z-index: 2;
-  border-radius: 20px 20px 22px 22px;
-  /* right padding leaves room for the ••• menu in the corner */
-  padding: 10px 44px 11px 14px;
+  left: 9%;
+  right: 29%;
+  bottom: 9%;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
   gap: 2px;
-  background: linear-gradient(170deg, var(--front-hi) 0%, color-mix(in srgb, var(--c) 82%, transparent) 55%);
-  border-top: 1.5px solid var(--front-edge);
-  backdrop-filter: blur(14px) saturate(140%);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  color: var(--foreground);
 }
-
-/* Rotated sticker glyph that names a format (↗, Aa, PDF, N…) */
-.cx-sticker {
+.cx-folder-btn {
   position: absolute;
-  z-index: 3;
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
+  right: 7.6%;
+  bottom: 9%;
   display: grid;
   place-items: center;
-  font: 800 10px var(--font-body-face), sans-serif;
-  background: var(--surface);
-  color: var(--foreground);
-  box-shadow: 0 6px 14px -6px var(--card-shadow);
-  transform: rotate(6deg);
+  width: 17%;
+  aspect-ratio: 1;
+  border-radius: 30%;
+  background: var(--ink);
+  color: var(--on-ink);
 }
-.cx-folder .cx-sticker { right: 12px; bottom: calc(58% - 13px); }
 
 /* Soft format-coloured glow in the corner of note and file cards */
 .cx-glow::before {
@@ -245,10 +187,8 @@ h1 {
 .group:hover .cx-logo, .group:focus-visible .cx-logo { transform: rotate(-3deg) scale(1.04); }
 
 @media (prefers-reduced-motion: reduce) {
-  .cx-paper, .cx-logo { transition: none; }
-  .cx-folder:hover .cx-paper-1, a:focus-visible .cx-paper-1 { transform: rotate(-7deg); }
-  .cx-folder:hover .cx-paper-2, a:focus-visible .cx-paper-2 { transform: none; }
-  .cx-folder:hover .cx-paper-3, a:focus-visible .cx-paper-3 { transform: rotate(6deg); }
+  .cx-logo, .cx-folder-back, .cx-folder-front { transition: none; }
+  .cx-folder:hover .cx-folder-back, .cx-folder:hover .cx-folder-front { transform: none; }
   .group:hover .cx-logo { transform: rotate(-9deg); }
 }
 
@@ -332,3 +272,184 @@ h1 {
   gap: 20px;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
 }
+
+/* The Brain map keeps its own colours and backdrop, only while it is the page on screen. */
+.cx-brain-canvas {
+  --foreground: #1d1a33;
+  --muted: #6b6788;
+  --border: #e4def5;
+  --surface: #ffffff;
+  --accent: #e3dcff;
+}
+div:has(> main > [data-full-bleed]:not([style*="display: none"])) {
+  background-color: #ffffff;
+  background-image: radial-gradient(#dcdce3 1.2px, transparent 1.4px);
+  background-size: 22px 22px;
+}
+.dark .cx-brain-canvas {
+  --foreground: #ecebf3;
+  --muted: #9a97ad;
+  --border: #2a2834;
+  --surface: #1f1e28;
+  --accent: #d9d1ff;
+}
+.dark div:has(> main > [data-full-bleed]:not([style*="display: none"])) { background-color: #0f0f11; background-image: radial-gradient(#2c2b37 1.2px, transparent 1.4px); }
+
+/* Switching theme: the new one sweeps over the old along a diagonal, top right to bottom left. */
+.theme-wipe::view-transition-old(root),
+.theme-wipe::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+.theme-wipe::view-transition-new(root) { animation: theme-wipe 0.7s cubic-bezier(0.65, 0, 0.35, 1) both; }
+@keyframes theme-wipe {
+  from { clip-path: polygon(100% 0, 100% 0, 100% 0); }
+  to { clip-path: polygon(-100% 0, 100% 0, 100% 200%); }
+}
+
+/* The clear button in search boxes: the text colour (black, or light in dark mode) instead of the browser's blue. */
+input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+  background-color: var(--foreground);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 3l8 8M11 3l-8 8' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 3l8 8M11 3l-8 8' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* ---------- Item card: a front sheet over two fanned colour sheets ---------- */
+.cx-stack { position: relative; isolation: isolate; height: 100%; }
+.cx-stack-sheet {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 14px;
+  transition: transform 0.4s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+.cx-stack-sheet-1 { background: linear-gradient(135deg, var(--a), var(--b)); transform: rotate(-3deg); }
+.cx-stack-sheet-2 { background: linear-gradient(135deg, var(--b), var(--c)); transform: rotate(2deg); }
+.cx-stack-front { position: relative; height: 100%; transition: transform 0.4s cubic-bezier(0.3, 1.4, 0.5, 1); }
+.cx-stack:hover .cx-stack-sheet-1, .cx-stack:focus-within .cx-stack-sheet-1 { transform: rotate(-6deg) translate(-4px, -2px); }
+.cx-stack:hover .cx-stack-sheet-2, .cx-stack:focus-within .cx-stack-sheet-2 { transform: rotate(5deg) translate(4px, -2px); }
+.cx-stack:hover .cx-stack-front, .cx-stack:focus-within .cx-stack-front { transform: translateY(-4px); }
+@media (prefers-reduced-motion: reduce) {
+  .cx-stack-sheet, .cx-stack-front { transition: none; }
+}
+
+/* ---------- Dropdowns and checkboxes ---------- */
+/* Unlayered on purpose, so the room for the arrow wins over each select's own padding. */
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 2.5rem;
+  padding-right: 2.75rem;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a93' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 1rem center;
+  background-size: 14px;
+}
+input[type="checkbox"], input[type="radio"] { accent-color: var(--ink); }
+
+/* Where the browser allows it, the open list is styled too; elsewhere it stays the system's own. */
+@supports (appearance: base-select) {
+  select, select::picker(select) { appearance: base-select; }
+  select {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding-right: 1rem;
+    background-image: none;
+    white-space: nowrap;
+  }
+  select::picker-icon {
+    content: "";
+    width: 14px;
+    height: 14px;
+    flex: none;
+    background: currentColor;
+    opacity: 0.6;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+    transition: rotate 0.25s ease;
+  }
+  select:open::picker-icon { rotate: 180deg; }
+  select::picker(select) {
+    min-width: max(anchor-size(width), 11rem);
+    margin-block: 6px;
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--surface);
+    color: var(--foreground);
+    box-shadow: 0 14px 34px rgb(0 0 0 / 0.14);
+    opacity: 0;
+    translate: 0 -6px;
+    transition: opacity 0.18s ease, translate 0.18s ease, overlay 0.18s allow-discrete, display 0.18s allow-discrete;
+  }
+  select:open::picker(select) { opacity: 1; translate: 0; }
+  @starting-style { select:open::picker(select) { opacity: 0; translate: 0 -6px; } }
+  select option {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 2.25rem;
+    padding: 0.4rem 0.75rem;
+    border-radius: 10px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  select option::checkmark { order: 1; margin-left: auto; }
+  select option:hover, select option:focus-visible { background: var(--accent-soft); outline: none; }
+  select option:checked { font-weight: 600; }
+}
+@media (prefers-reduced-motion: reduce) {
+  select::picker-icon, select::picker(select) { transition: none; }
+}
+
+/* ---------- Buttons: hand cursor and hover, everywhere ---------- */
+button:not(:disabled), summary, select:not(:disabled), [role="button"]:not([aria-disabled="true"]),
+input[type="checkbox"]:not(:disabled), input[type="radio"]:not(:disabled), input[type="submit"]:not(:disabled),
+label:has(input[type="checkbox"]:not(:disabled), input[type="radio"]:not(:disabled)) { cursor: pointer; }
+button:disabled { cursor: default; }
+
+@media (hover: hover) {
+  button, a.rounded-full, select { transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease, opacity 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease; }
+  /* A see-through tint laid over whatever colour the button already has. The view switches glide their own. */
+  :is(button, a.rounded-full, summary, [role="button"]):where(.border, .rounded-full, .rounded-lg, .rounded-xl, [class*="rounded-["]):not(:disabled, [aria-pressed="true"], .h-8[aria-pressed], .bg-ink, .bg-foreground, .cx-stack-front):hover {
+    background-image: linear-gradient(color-mix(in srgb, var(--foreground) 7%, transparent), color-mix(in srgb, var(--foreground) 7%, transparent));
+  }
+  :is(button, a).bg-ink:not(:disabled):hover, :is(button, a).bg-foreground:not(:disabled):hover { opacity: 0.84; box-shadow: 0 4px 14px rgb(0 0 0 / 0.16); }
+  button.underline:not(:disabled):hover { opacity: 0.65; }
+  button.border-b-2:not(:disabled):hover { color: var(--foreground); }
+}
+
+/* ---------- Gliding highlight in dropdowns and menus, as in the sidebar ---------- */
+/* The hovered row becomes the anchor and one highlight slides to it. Browsers without anchor positioning
+   keep the plain hover colour. */
+@supports (anchor-name: --a) and (anchor-scope: all) {
+  [role="menu"], select::picker(select) { anchor-scope: --glide; }
+  [role="menuitem"]:is(:hover, :focus-visible), select option:is(:hover, :focus-visible) { anchor-name: --glide; }
+  [role="menu"] [role="menuitem"]:is(:hover, :focus-visible), select option:is(:hover, :focus-visible) { background: transparent; }
+  [role="menu"]::before, select option:last-child::after {
+    content: "";
+    position: absolute;
+    position-anchor: --glide;
+    top: anchor(top);
+    left: anchor(left);
+    width: anchor-size(width);
+    height: anchor-size(height);
+    z-index: -1;
+    border-radius: 10px;
+    background: var(--accent-soft);
+    pointer-events: none;
+    opacity: 0;
+    transition: top 0.35s cubic-bezier(.3, 1.25, .5, 1), height 0.2s ease, opacity 0.2s ease;
+  }
+  [role="menu"] { isolation: isolate; }
+  [role="menu"]:has([role="menuitem"]:is(:hover, :focus-visible))::before,
+  select:has(option:is(:hover, :focus-visible)) option:last-child::after { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [role="menu"]::before, select option:last-child::after { transition: none; }
+}
+

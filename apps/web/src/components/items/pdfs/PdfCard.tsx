@@ -1,5 +1,7 @@
 import type { ItemResponse } from "@/lib/api";
 
+import { StackCard } from "../StackCard";
+
 type FileKind = { label: string; name: string; color: string; glyph: "lines" | "grid" | "slides" | "word" | "zip" | "code" };
 
 const KINDS: Record<string, FileKind> = {
@@ -62,7 +64,7 @@ export function Glyph({ kind }: { kind: FileKind["glyph"] }) {
   return <svg {...common}><path d="M5 7h14M5 12h9M5 17h11" /></svg>;
 }
 
-/** PDFs and other files: a coloured file-type icon (like the link card's logo), title, type and size, Open pill + date. */
+/** PDFs and other files: the coloured file-type icon, title, type, size and date. */
 export function PdfCard({
   item,
   onOpen,
@@ -75,30 +77,21 @@ export function PdfCard({
   const saved = new Date(item.created_at);
   const date = Number.isNaN(saved.getTime()) ? "" : SAVED_DATE.format(saved);
   return (
-    <li className="flex h-full min-w-0 list-none flex-col">
-      <button
-        type="button"
-        onClick={() => onOpen(item)}
-        className="group grid h-full w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-4 rounded-[22px] border border-border bg-surface px-4 py-4 text-left shadow-[0_22px_40px_-30px_var(--card-shadow)] transition-transform duration-300 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none motion-reduce:hover:translate-y-0"
-      >
-        <span className="cx-file ml-1" style={{ "--k": kind.color } as React.CSSProperties} aria-hidden>
-          <span className="cx-file-page">
-            <Glyph kind={kind.glyph} />
-            <b>{kind.label}</b>
-          </span>
-        </span>
-        <span className="grid min-w-0 gap-1">
-          <span className="line-clamp-2 break-words font-display text-[15px] font-bold leading-tight text-foreground">{item.title || item.source_domain || "Untitled file"}</span>
-          <span className="truncate text-[11px] text-muted">{kind.name}{size ? ` · ${size}` : ""}</span>
-          <span className="mt-1 flex items-center gap-2 pr-9">
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ink px-2.5 py-1 text-[11px] font-bold text-on-ink shadow-[0_6px_14px_-6px_var(--card-shadow)]">
-              Open
-              <svg viewBox="0 0 24 24" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden><path d="M7 17 17 7M9 7h8v8" /></svg>
+    <StackCard
+      tone="pdfs"
+      onOpen={() => onOpen(item)}
+      title={item.title || item.source_domain || "Untitled file"}
+      detail={[kind.name, size, date].filter(Boolean).join(" · ")}
+      preview={
+        <span className="grid h-full place-items-center" aria-hidden>
+          <span className="cx-file" style={{ "--k": kind.color } as React.CSSProperties}>
+            <span className="cx-file-page">
+              <Glyph kind={kind.glyph} />
+              <b>{kind.label}</b>
             </span>
-            {date ? <span className="truncate text-[11px] font-semibold text-muted">{date}</span> : null}
           </span>
         </span>
-      </button>
-    </li>
+      }
+    />
   );
 }

@@ -40,8 +40,22 @@ export function setTheme(theme: ThemeMode): void {
 
 export function toggleTheme(): ThemeMode {
   const next: ThemeMode = document.documentElement.classList.contains("dark") ? "light" : "dark";
-  setTheme(next);
+  wipeTo(() => setTheme(next));
   return next;
+}
+
+/** Runs a theme change as a diagonal wipe from the top right, or at once where that isn't possible or wanted. */
+function wipeTo(change: () => void): void {
+  if (!document.startViewTransition || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    change();
+    return;
+  }
+  const root = document.documentElement;
+  root.classList.add("theme-wipe");
+  const transition = document.startViewTransition(change);
+  // The browser drops the animation if another starts or the page is hidden; the theme still changes.
+  transition.ready.catch(() => {});
+  void transition.finished.finally(() => root.classList.remove("theme-wipe"));
 }
 
 export function getActiveTheme(): ThemeMode {

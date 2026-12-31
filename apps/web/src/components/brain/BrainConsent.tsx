@@ -50,7 +50,7 @@ export function BrainConsent() {
   return <section className="w-full max-w-2xl">
     <p className="text-sm"><Link href="/brain" className="underline">← Brain</Link></p>
     <h1 className="mt-2 text-3xl font-semibold">AI processing for Brain</h1>
-    <p className="mt-2 text-sm text-muted">Brain already shows your Spaces and saved items. This setting is only about using AI to find topics in them.</p>
+    <p className="mt-2 text-sm text-muted">Brain already shows your Collections and saved items. This setting is only about using AI to find topics in them.</p>
     {error && <p role="alert" className="mt-4 text-sm text-danger">{error}</p>}
     {!state ? !error && <p className="mt-4 text-sm text-muted">Loading…</p> : <>
       <div className={card}>
@@ -67,7 +67,7 @@ export function BrainConsent() {
       <div className={card}>
         <h2 className="font-semibold">What is processed</h2>
         <ul className="mt-2 list-disc space-y-1 pl-5">
-          <li>Only items you have put in a Space. Items outside a Space are never processed.</li>
+          <li>Only items you have put in a Collection. Items outside a Collection are never processed.</li>
           <li>The text extracted from the item, up to about 24,000 characters. Long documents are sampled. Text read from images and files counts as extracted text.</li>
           <li>Only content extracted after you turn this on. Nothing is processed retroactively. An older item is included only if it is extracted again.</li>
         </ul>

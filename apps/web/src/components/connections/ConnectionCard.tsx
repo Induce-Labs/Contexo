@@ -34,20 +34,7 @@ export function TelegramLogo({ className }: { className?: string }) {
   );
 }
 
-/**
- * Connection card: a soft corner highlight in the service's colour and its logo large,
- * faint and blurred behind the content, so the card says which service it is at a glance.
- */
-export function ConnectionCard({ tone, logo, children }: { tone: "drive" | "notion" | "telegram"; logo: ReactNode; children: ReactNode }) {
-  return (
-    <section
-      className="cx-glow relative flex h-full min-w-0 flex-col overflow-hidden rounded-[26px] border border-border bg-surface p-6 shadow-[0_22px_40px_-30px_var(--card-shadow)]"
-      style={{ "--c": `var(--fmt-${tone})` } as React.CSSProperties}
-    >
-      <span className="pointer-events-none absolute -bottom-10 -right-10 h-56 w-56 rotate-[-12deg] opacity-[0.09] blur-[2px]" aria-hidden>
-        {logo}
-      </span>
-      <div className="relative flex flex-1 flex-col">{children}</div>
-    </section>
-  );
+/** Connection card: one hairline box per service. */
+export function ConnectionCard({ children }: { tone: "drive" | "notion" | "telegram"; logo: ReactNode; children: ReactNode }) {
+  return <section className="flex min-w-0 flex-col rounded-xl border border-border bg-surface p-5">{children}</section>;
 }

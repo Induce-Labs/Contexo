@@ -9,7 +9,7 @@ import { getActiveTheme, toggleTheme, type ThemeMode } from "@/lib/theme";
 import { UpdatesBell } from "@/components/connections/UpdatesBell";
 
 const SEARCH_DEBOUNCE_MS = 250;
-const DEFAULT_RETURN_PATH = "/categories";
+const DEFAULT_RETURN_PATH = "/recents";
 
 function currentLocationHref(pathname: string, searchParams: URLSearchParams): string {
   const query = searchParams.toString();
@@ -106,7 +106,7 @@ export function DashboardHeader() {
 
   return (
     // Without a search box the buttons need no row of their own: they sit in the corner and the page starts beside them.
-    <header className={`flex items-center gap-4 pb-6 pt-1 ${showSearch ? "" : "md:absolute md:right-8 md:top-6 md:z-30 md:p-0"}`}>
+    <header className={`flex items-center gap-3 pb-6 pt-1 ${showSearch ? "mx-auto w-full max-w-[1208px]" : "md:absolute md:right-8 md:top-6 md:z-30 md:p-0"}`}>
       {showSearch ? <form className="relative flex min-w-0 flex-1 items-center" onSubmit={onSearch}>
         <span className="pointer-events-none absolute left-4 z-10 text-muted">
           <SearchIcon className="h-4 w-4" />
@@ -117,7 +117,7 @@ export function DashboardHeader() {
           onChange={(event) => onQueryChange(event.target.value)}
           placeholder="Search your saved items"
           aria-label="Search your saved items"
-          className="h-12 w-full rounded-full border border-border bg-glass pl-11 pr-4 text-sm text-foreground outline-none backdrop-blur-xl placeholder:text-muted focus:border-foreground/30"
+          className="h-11 w-full rounded-full border border-border bg-glass pl-11 pr-4 text-[15px] text-foreground outline-none backdrop-blur-xl placeholder:text-muted focus:border-foreground/30"
         />
       </form> : <div className="flex-1" />}
 

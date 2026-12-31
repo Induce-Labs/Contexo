@@ -78,16 +78,16 @@ export function TelegramConnection() {
   return (
     <ConnectionCard tone="telegram" logo={<TelegramLogo className="h-full w-full" />}>
       <div className="flex items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2.5 font-display text-xl font-bold"><TelegramLogo className="h-6 w-6" />Telegram</h2>
+        <h2 className="flex items-center gap-2.5 text-[17px] font-semibold tracking-[-0.015em]"><TelegramLogo className="h-6 w-6" />Telegram</h2>
         <span className="rounded-full bg-accent-soft px-3 py-1 text-xs text-muted">{label}</span>
       </div>
       <p className="mt-3 text-sm text-muted">
         {status?.connected
-          ? `Connected as ${status.display_name ?? "your Telegram account"}. Send messages to @${status.bot_username}, then save each one or add it to a Space in Telegram.`
+          ? `Connected as ${status.display_name ?? "your Telegram account"}. Send messages to @${status.bot_username}, then save each one or add it to a Collection in Telegram.`
           : "Send texts, links, photos and files to the Contexo bot. Nothing is saved until you tap a button for that message."}
       </p>
       {status?.configured && !status.connected && (
-        <button type="button" disabled={busy} onClick={() => void connect()} className="mt-5 self-start rounded-full bg-accent px-4 py-2.5 text-sm font-semibold text-[#111111] disabled:opacity-50">
+        <button type="button" disabled={busy} onClick={() => void connect()} className="mt-5 self-start rounded-full bg-ink px-4 py-2.5 text-sm font-semibold text-on-ink disabled:opacity-50">
           {busy ? "Getting code…" : waiting ? "Get a new link" : "Connect Telegram"}
         </button>
       )}
@@ -107,7 +107,7 @@ export function TelegramConnection() {
         </div>
       )}
       {status?.connected && (
-        <div className="mt-auto pt-6">
+        <div className="mt-4">
           <button type="button" disabled={busy} onClick={() => void disconnect()} className="inline-flex items-center rounded-full border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--danger)] transition-colors hover:bg-[color-mix(in_srgb,var(--danger)_18%,transparent)] disabled:opacity-50">Disconnect Telegram</button>
         </div>
       )}

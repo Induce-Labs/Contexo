@@ -14,10 +14,10 @@ import { layoutBrain } from "./layout";
 import { ChooseSpacesDialog } from "@/components/spaces/ChooseSpacesDialog";
 import { emptyMessage, kindOptions, summary, withTimeout, type KindCounts } from "./view-state";
 
-const button = "rounded-xl border border-border bg-surface px-3 py-2 text-sm hover:bg-accent-soft disabled:opacity-50 aria-pressed:bg-accent-soft";
-const primary = "rounded-xl bg-ink px-4 py-2 text-sm font-semibold text-on-ink disabled:opacity-50";
-const floating = "border border-border bg-surface shadow-[0_8px_24px_rgba(29,26,51,0.10)]";
-const contentTypes = ["link", "image", "text", "pdf"];
+const button = "rounded-full border border-border bg-surface px-4 py-2 text-sm font-medium hover:bg-accent-soft disabled:opacity-50 aria-pressed:bg-accent-soft";
+const primary = "rounded-full bg-ink px-4 py-2 text-sm font-semibold text-on-ink disabled:opacity-50";
+const tool = "min-w-9 rounded-full px-3 py-1.5 text-sm font-medium hover:bg-accent-soft aria-pressed:bg-accent-soft";
+const floating = "border border-border bg-surface shadow-[0_2px_8px_rgba(17,17,17,0.06)]";
 // One colour per Space, carried by its hub, its lines and the items only it holds. All read on both themes.
 const spaceColors = ["#6d5ef0", "#0f9d8f", "#d6457f", "#3d9a47", "#b8860b", "#2f7fe0", "#e0631c", "#9b59b6"];
 const message = (e: unknown) => e instanceof Error ? e.message : "Something went wrong.";
@@ -116,8 +116,10 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
         { selector: "node[type = 'region']", style: { width: "data(size)", height: "data(size)", shape: "ellipse", "background-color": color("--accent"), "background-opacity": 0.06, "border-width": 1, "border-style": "dashed", "font-size": "data(font)", "text-valign": "top", "text-margin-y": -6, "text-max-width": "data(size)", "min-zoomed-font-size": 0, "z-index-compare": "manual", "z-index": 0, events: "no" } },
         { selector: "edge", style: { width: 1, "line-color": color("--muted"), opacity: 0.45, "curve-style": "haystack" } },
         { selector: "edge[tint]", style: { width: 1.5, "line-color": "data(tint)", opacity: 0.55 } },
+        // Subjects stay off the map unless their kind is chosen, or one is opened from the card or list.
+        { selector: "node[?off]", style: { display: "none" } },
         { selector: ".muted", style: { opacity: 0.12 } },
-        { selector: ".active", style: { "border-color": color("--foreground"), "border-width": 3, "min-zoomed-font-size": 0 } },
+        { selector: ".active", style: { display: "element", "border-color": color("--foreground"), "border-width": 3, "min-zoomed-font-size": 0 } },
         { selector: ".hidden", style: { display: "none" } },
       ] as cytoscape.StylesheetJson;
     };
@@ -155,7 +157,8 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
       ...shown.nodes.filter(n => n.type !== "space").map(n => {
         const shared = (n.space_ids?.length ?? 0) > 1;
         const tint = n.type === "item" && !shared && n.space_ids?.length ? tints.get(`space:${n.space_ids[0]}`) : undefined;
-        return { group: "nodes" as const, data: { ...n, shared: n.type === "item" && shared, ...(tint && { tint }) }, position: { ...positions.get(n.id)! } };
+        const off = n.type !== "item" && filter.kind !== n.type;
+        return { group: "nodes" as const, data: { ...n, off, shared: n.type === "item" && shared, ...(tint && { tint }) }, position: { ...positions.get(n.id)! } };
       }),
       ...shown.edges.map(e => ({ group: "edges" as const, data: { ...e, ...(tints.has(e.target) && { tint: tints.get(e.target) }) } })),
     ];
@@ -179,7 +182,7 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
       const hub = cy.destroyed() ? null : cy.getElementById(`space:${fit.space}`);
       if (hub?.length) cy.stop(true).animate(framed(cy, fit.mode === "isolate" ? cy.elements(":visible") : hub.closedNeighborhood()), { duration: 300 });
     });
-  }, [shown]);
+  }, [shown, filter.kind]);
 
   useEffect(() => {
     const cy = graph.current;
@@ -194,6 +197,16 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
         outside.addClass(focus.mode === "isolate" ? "hidden" : "muted");
         outside.connectedEdges().addClass(focus.mode === "isolate" ? "hidden" : "muted");
       }
+      // What a search found stays lit and comes into view until the search is changed or cleared.
+      if (matches?.length && !selection) {
+        const ids = new Set(matches.map(n => n.id));
+        const hits = cy.nodes().filter(n => ids.has(n.id()));
+        if (hits.length) {
+          cy.elements().addClass("muted");
+          hits.removeClass("muted").addClass("active");
+          cy.stop(true).animate(framed(cy, hits.closedNeighborhood()), { duration: 300 });
+        }
+      }
       const node = selection ? cy.getElementById(selection) : null;
       if (node?.length) {
         const around = node.closedNeighborhood();
@@ -202,7 +215,7 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
         node.addClass("active");
       }
     });
-  }, [shown, focus, selection]);
+  }, [shown, focus, selection, matches]);
 
   useEffect(() => {
     if (!selection) return;
@@ -316,59 +329,62 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
   const nearby = chosen && home ? visible.filter(n => n.type === "item" && n.id !== selection && n.space_ids?.includes(home.id)).slice(0, 3) : [];
   const zoom = (by: number) => { const cy = graph.current; if (cy) cy.zoom({ level: cy.zoom() * by, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } }); };
 
-  return <section className="relative -mx-5 -mb-8 h-[calc(100dvh-10.5rem)] min-h-[420px] overflow-hidden md:-mx-8 md:h-[calc(100dvh-1.5rem)]">
+  return <section data-full-bleed className="relative -mx-5 -mb-8 h-[calc(100dvh-10.5rem)] min-h-[420px] overflow-hidden md:-mx-8 md:h-[calc(100dvh-1.5rem)]">
     {/* The graph library sets its container to position: relative, so the positioning is on a wrapper. */}
-    <div className="absolute inset-0"><div ref={host} aria-label="Interactive knowledge graph" className="h-full w-full" /></div>
+    <div className="cx-brain-canvas absolute inset-0"><div ref={host} aria-label="Interactive knowledge graph" className="h-full w-full" /></div>
     {!data && !error && <div className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-muted">Loading your Brain…</div>}
     {empty && <div className="pointer-events-none absolute inset-x-0 top-1/3 flex flex-col items-center gap-2 px-4 text-center text-sm text-muted" role="status"><p>{empty}</p>
       {(filter.content_type || filter.kind) && <button className={`${button} pointer-events-auto`} onClick={() => change({ content_type: "", kind: "" })}>Clear filters</button>}</div>}
-    {data && !data.counts.spaces && <div className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-muted"><Link href="/spaces" className="pointer-events-auto underline">Create a Space to get started</Link></div>}
+    {data && !data.counts.spaces && <div className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-muted"><Link href="/spaces" className="pointer-events-auto underline">Create a collection to get started</Link></div>}
 
     <div className={`pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col items-start gap-2 px-5 md:px-8 md:pr-[360px]`}>
       <div className="pointer-events-auto flex w-full flex-wrap items-center gap-2">
         <header className="mr-2"><h1 className="text-2xl font-semibold">Brain</h1>
-          <p className="text-xs text-muted">{counts ? summary(counts) : "Your knowledge across every Space"}</p></header>
-        <form className="flex min-w-52 max-w-md flex-1 gap-2" onSubmit={e => { e.preventDefault(); if (query.trim()) void run(async token => setMatches((await searchUnifiedBrain(token, { q: query.trim(), ...filter })).nodes.filter(n => n.type !== "space"))); }}>
-          <input aria-label="Search Brain" className="min-w-0 flex-1 rounded-xl border border-border bg-surface px-4 text-sm" placeholder={subjects ? "Find an item or subject…" : "Find an item by title or site…"} value={query} onChange={e => { setQuery(e.target.value); setMatches(null); }} />
-          <button className={button} disabled={busy}>Search</button></form>
-        <select aria-label="Content type" className={button} value={filter.content_type} onChange={e => change({ content_type: e.target.value })}><option value="">All content</option>{contentTypes.map(t => <option key={t} value={t}>{t}</option>)}</select>
-        {kinds.length > 0 && <select aria-label="Node kind" className={button} value={filter.kind} onChange={e => change({ kind: e.target.value })}>{kinds.map(k => <option key={k.value} value={k.value}>{k.label}</option>)}</select>}
-        <button className={button} disabled={busy} onClick={() => { setSelection(null); setListOpen(false); setFocus(null); setQuery(""); setMatches(null); setUnfiled(null); setFilter({ content_type: "", kind: "" }); fitted.current = ""; setRefresh(v => v + 1); }}>Reset</button>
+          <p className="text-xs text-muted">{counts ? summary(counts) : "Your knowledge across every Collection"}</p></header>
+        <form className={`flex h-11 min-w-52 max-w-md flex-1 items-center gap-1 rounded-full p-1 focus-within:ring-2 focus-within:ring-ink ${floating}`} onSubmit={e => { e.preventDefault(); if (query.trim()) void run(async token => {
+            const q = query.trim().toLowerCase();
+            const found = (await searchUnifiedBrain(token, { q: query.trim(), ...filter })).nodes.filter(n => n.type !== "space");
+            setSelection(null); setFocus(null);
+            setMatches([...spaces.filter(n => n.label.toLowerCase().includes(q)), ...found]);
+          }); }}>
+          <input aria-label="Search Brain" className="h-full min-w-0 flex-1 bg-transparent px-3 text-sm outline-none" placeholder={subjects ? "Find an item or subject…" : "Find an item by title or site…"} value={query} onChange={e => { setQuery(e.target.value); setMatches(null); }} />
+          <button className={`${primary} h-full !py-0`} disabled={busy}>Search</button></form>
+        <button className={`${button} h-11`} disabled={busy} onClick={() => { setSelection(null); setListOpen(false); setFocus(null); setQuery(""); setMatches(null); setUnfiled(null); setFilter({ content_type: "", kind: "" }); fitted.current = ""; setRefresh(v => v + 1); }}>Reset</button>
         {brainAiOffered && <Link href="/brain/settings" className="text-sm underline">AI processing</Link>}
       </div>
-      {matches && <div className={`pointer-events-auto max-h-56 w-full max-w-md overflow-auto rounded-xl p-2 text-sm ${floating}`} aria-live="polite">{matches.length ? matches.map(n => <button key={n.id} className="block w-full rounded-lg px-3 py-2 text-left hover:bg-accent-soft" onClick={() => { select(n); setMatches(null); }}>{n.label} <span className="text-muted">· {n.type === "item" ? n.content_type : n.type}</span></button>) : <p className="p-2 text-muted">No matches in your Spaces. This looks at titles and sites; to look inside documents, use <Link href="/search" className="underline">Search</Link>.</p>}</div>}
-      {unfiled && <p className="text-xs text-muted">Search finds text inside documents only for items in a Space.</p>}
+      {matches && <div className={`pointer-events-auto max-h-56 w-full max-w-md overflow-auto rounded-xl p-2 text-sm ${floating}`} aria-live="polite">{matches.length ? matches.map(n => <button key={n.id} className="block w-full rounded-lg px-3 py-2 text-left hover:bg-accent-soft" onClick={() => { if (n.type === "space") { setFocus({ space: n.space_id!, mode: "highlight" }); pendingFit.current = { space: n.space_id!, mode: "highlight" }; setData(c => c && { ...c }); } else select(n); setMatches(null); }}>{n.label} <span className="text-muted">· {n.type === "item" ? n.content_type : n.type === "space" ? "collection" : n.type}</span></button>) : <p className="p-2 text-muted">No matches in your Collections. This looks at titles and sites; to look inside documents, use <Link href="/search" className="underline">Search</Link>.</p>}</div>}
+      {unfiled && <p className="text-xs text-muted">Search finds text inside documents only for items in a Collection.</p>}
       {focus && paging && <p className="pointer-events-auto flex flex-wrap items-center gap-2 text-sm text-muted" aria-live="polite">
         Showing {Math.min(loaded, paging.total)} of {count(paging.total, "item")} in {spaces.find(s => s.space_id === focus.space)?.label}
         {paging.expanded && paging.cursor && <button className={button} disabled={busy} onClick={() => loadSpace(focus.space, paging.cursor, focus.mode)}>Load more</button>}
       </p>}
-      {data?.truncated && !focus && <p className="text-xs text-muted">Each Space starts with its newest items. Choose a Space to load older ones.</p>}
+      {data?.truncated && !focus && <p className="text-xs text-muted">Each Collection starts with its newest items. Choose a Collection to load older ones.</p>}
       {error && <p role="alert" className={`pointer-events-auto rounded-xl px-3 py-2 text-sm text-danger ${floating}`}>{error} <button className="underline" onClick={() => setRefresh(v => v + 1)}>Retry</button></p>}
     </div>
 
     <div className="pointer-events-none absolute bottom-3 left-5 right-5 z-10 md:left-8 md:right-[300px]">
-      {spaces.length > 0 && <div className={`pointer-events-auto flex w-fit max-w-full gap-1 overflow-x-auto rounded-2xl p-1.5 text-sm ${floating}`} aria-label="Spaces">
-        {spaces.map(s => { const on = focus?.space === s.space_id; return <span key={s.id} className={`flex shrink-0 items-center rounded-xl ${on ? "bg-accent-soft" : ""}`}>
-          <button className="flex items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 font-semibold hover:bg-accent-soft" aria-pressed={on && focus?.mode === "highlight"} onClick={() => highlight(s.space_id!, "highlight")}>{dot(colourOf(s.space_id!))}{s.label} <span className="font-normal text-muted">{s.item_count}</span></button>
+      {spaces.length > 0 && <div className={`pointer-events-auto flex w-fit max-w-full gap-1 overflow-x-auto rounded-full p-1.5 text-sm ${floating}`} aria-label="Collections">
+        {spaces.map(s => { const on = focus?.space === s.space_id; return <span key={s.id} className={`flex shrink-0 items-center rounded-full ${on ? "bg-accent-soft" : ""}`}>
+          <button className="flex items-center gap-2 whitespace-nowrap rounded-full px-3 py-1.5 font-medium hover:bg-accent-soft" aria-pressed={on && focus?.mode === "highlight"} onClick={() => highlight(s.space_id!, "highlight")}>{dot(colourOf(s.space_id!))}{s.label} <span className="font-normal text-muted">{s.item_count}</span></button>
           {on && <button className="mr-1 rounded-lg border border-border px-2 py-1 text-xs text-muted aria-pressed:bg-surface aria-pressed:text-foreground" aria-label={`Show only ${s.label}`} aria-pressed={focus?.mode === "isolate"} onClick={() => highlight(s.space_id!, "isolate")}>only</button>}
         </span>; })}
-        {counts && counts.unfiled > 0 && <button className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 font-semibold text-muted hover:bg-accent-soft aria-pressed:bg-accent-soft" aria-pressed={unfiled !== null} disabled={busy} onClick={() => { if (unfiled) setUnfiled(null); else void run(async token => setUnfiled(await fetchUnfiledBrain(token, { content_type: filter.content_type }))); }}>{dot()}Not in a Space {counts.unfiled}</button>}
+        {counts && counts.unfiled > 0 && <button className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 font-semibold text-muted hover:bg-accent-soft aria-pressed:bg-accent-soft" aria-pressed={unfiled !== null} disabled={busy} onClick={() => { if (unfiled) setUnfiled(null); else void run(async token => setUnfiled(await fetchUnfiledBrain(token, { content_type: filter.content_type }))); }}>{dot()}Not in a Collection {counts.unfiled}</button>}
         {unfiled?.cursor && <button className="shrink-0 whitespace-nowrap rounded-xl px-3 py-2 underline" disabled={busy} onClick={() => void run(async token => { const next = await fetchUnfiledBrain(token, { content_type: filter.content_type, cursor: unfiled.cursor }); setUnfiled(u => u && merge(u, next, next.cursor)); })}>More unfiled</button>}
       </div>}
     </div>
 
-    <div className="absolute bottom-20 right-5 z-10 flex gap-1.5 md:bottom-3">
-      <button aria-label="Zoom in" className={`${button} ${floating}`} onClick={() => zoom(1.3)}>+</button>
-      <button aria-label="Zoom out" className={`${button} ${floating}`} onClick={() => zoom(1 / 1.3)}>−</button>
-      <button className={`${button} ${floating}`} onClick={() => { const cy = graph.current; if (cy) cy.viewport(framed(cy, cy.elements(":visible"))); }}>Fit</button>
-      <button className={`${button} ${floating}`} aria-pressed={listOpen && !selection} onClick={() => { setListOpen(selection ? true : !listOpen); setSelection(null); }}>List</button>
+    <div className={`absolute bottom-20 right-5 z-10 flex gap-0.5 rounded-full p-1.5 md:bottom-3 ${floating}`}>
+      <button aria-label="Zoom in" className={tool} onClick={() => zoom(1.3)}>+</button>
+      <button aria-label="Zoom out" className={tool} onClick={() => zoom(1 / 1.3)}>−</button>
+      <button className={tool} onClick={() => { const cy = graph.current; if (cy) cy.viewport(framed(cy, cy.elements(":visible"))); }}>Fit</button>
+      <button className={tool} aria-pressed={listOpen && !selection} onClick={() => { setListOpen(selection ? true : !listOpen); setSelection(null); }}>List</button>
     </div>
 
     {panel && <aside className={`absolute inset-x-3 bottom-[8.5rem] z-20 max-h-[55%] overflow-auto rounded-2xl p-5 md:inset-x-auto md:bottom-16 md:right-5 md:top-16 md:max-h-none md:w-[320px] ${floating}`}>
       <button aria-label="Close panel" className="float-right -mr-2 -mt-2 rounded-lg px-3 py-1 text-xl text-muted hover:bg-accent-soft" onClick={() => { setSelection(null); setListOpen(false); }}>×</button>
       {!selection ? <>
         <h2 className="text-sm font-semibold">On the map ({visible.length})</h2>
-        <p className="mt-2 text-sm text-muted">Each large circle is a Space, linked to its items. Hollow circles are in more than one Space.</p>
+        <p className="mt-2 text-sm text-muted">Each large circle is a Collection, linked to its items. Hollow circles are in more than one Collection.</p>
         <div className="mt-3">{visible.slice(0, 300).map(n => <button key={n.id} className="block w-full truncate rounded-lg px-2 py-1.5 text-left text-sm hover:bg-accent-soft" onClick={() => jump(n)}>{n.label} <span className="text-muted">· {n.type === "item" ? n.content_type : n.type}</span></button>)}
           {visible.length > 300 && <p className="px-2 py-1 text-xs text-muted">Use search to find the rest.</p>}</div>
       </>
@@ -378,7 +394,7 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
             {preview?.node === selection && <img src={preview.url} alt={current.label} className="clear-both mb-3 max-h-44 w-full rounded-xl bg-accent-soft object-contain" />}
             <p className="text-xs font-semibold uppercase text-muted">{current.type === "item" ? current.content_type : current.type}</p>
             <h2 className="mt-1 break-words text-lg font-semibold">{current.label}</h2>
-            <div className="mt-2 flex flex-wrap gap-1.5">{current.spaces.length ? current.spaces.map(s => <Link key={s.id} href={`/spaces/${s.id}`} className="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1 text-xs font-semibold">{dot(colourOf(s.id))}{s.name}</Link>) : <span className="text-sm text-muted">Not in a Space</span>}</div>
+            <div className="mt-2 flex flex-wrap gap-1.5">{current.spaces.length ? current.spaces.map(s => <Link key={s.id} href={`/spaces/${s.id}`} className="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1 text-xs font-semibold">{dot(colourOf(s.id))}{s.name}</Link>) : <span className="text-sm text-muted">Not in a Collection</span>}</div>
             {current.type === "topic" && <p className="mt-2 text-xs text-muted">An early, untyped subject from one source. It is never merged with others.</p>}
             {current.description && <p className="mt-3 break-words text-sm">{current.description}</p>}
             {current.selections?.map(entry => <div key={entry.spaces.map(s => s.id).join()} className="mt-3">
@@ -390,7 +406,7 @@ export function UnifiedBrain({ initialSpace }: { initialSpace?: string }) {
             {web(current.source_url) ? <a className="mt-3 block text-sm underline" href={web(current.source_url)!} target="_blank" rel="noopener noreferrer">Open original ↗</a>
               : current.has_file && <button className={`${primary} mt-3`} onClick={() => void run(async token => { const file = web((await fetchUploadedFileUrl(token, current.item_id!)).url); if (file) window.open(file, "_blank", "noopener,noreferrer"); })}>Open file ↗</button>}
             {current.type === "item" && <div className="relative mt-3">
-              <button className={button} onClick={() => { setNotice(null); setAddingFor(selection); }}>Add to Space</button>
+              <button className={button} onClick={() => { setNotice(null); setAddingFor(selection); }}>Add to Collection</button>
               {addingFor === selection && <ChooseSpacesDialog itemId={current.item_id!} onClose={() => setAddingFor(null)} onAdded={added => { setNotice({ node: selection, text: added }); setRefresh(v => v + 1); setAttempt(v => v + 1); }} />}
               {notice?.node === selection && <p className="mt-2 text-xs text-muted" role="status">{notice.text}</p>}
               {addingFor === selection && <div className="h-56" />}

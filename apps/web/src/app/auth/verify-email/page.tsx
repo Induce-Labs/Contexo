@@ -98,14 +98,14 @@ function ManagedVerifyEmailPage() {
       {email ? (
         <>
           <p className="text-sm text-muted">Verify {email} to continue to Contexo.</p>
-          <button type="button" onClick={sendCode} disabled={pending} className="rounded-xl border border-border px-4 py-2 text-sm font-semibold">
+          <button type="button" onClick={sendCode} disabled={pending} className="rounded-full border border-border px-4 py-2 text-sm font-semibold">
             {sent ? "Resend code" : "Send verification code"}
           </button>
           {sent ? <p role="status" className="text-sm text-muted">Code sent. Check your inbox and spam folder.</p> : null}
           <form onSubmit={verify} className="flex flex-col gap-3">
             <label className="flex flex-col gap-1.5 text-sm">
               Verification code
-              <input name="code" inputMode="numeric" autoComplete="one-time-code" required className="rounded-xl border border-border bg-surface px-3 py-2" />
+              <input name="code" inputMode="numeric" autoComplete="one-time-code" required className="rounded-full border border-border bg-surface px-4 py-2" />
             </label>
             <button disabled={pending} className="rounded-full bg-ink px-4 py-2.5 text-sm font-semibold text-on-ink disabled:opacity-60">
               Verify and continue

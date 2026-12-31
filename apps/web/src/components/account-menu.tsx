@@ -91,7 +91,7 @@ export function AccountMenu() {
         aria-expanded={open}
         aria-haspopup="menu"
       >
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-semibold text-[#111111]">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-ink text-sm font-semibold text-on-ink">
           {initialFor(account)}
         </span>
         <span className="hidden min-w-0 truncate text-sm font-medium sm:block">{label}</span>

@@ -7,8 +7,8 @@ import { ImportJobs } from "@/components/connections/ImportJobs";
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="grid h-dvh min-h-0 grid-cols-1 overflow-hidden md:grid-cols-[232px_minmax(0,1fr)]">
-      <div className="hidden h-full min-h-0 border-r border-border bg-sidebar backdrop-blur-xl md:block">
+    <div className="grid h-dvh min-h-0 grid-cols-1 overflow-hidden md:grid-cols-[220px_minmax(0,1fr)]">
+      <div className="hidden h-full min-h-0 border-r border-border bg-sidebar md:block">
         <Sidebar />
       </div>
 
@@ -18,7 +18,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           <Suspense fallback={<div className="h-12 w-full rounded-full border border-border bg-surface" />}>
             <DashboardHeader />
           </Suspense>
-          <main className="flex-1">
+          <main className="mx-auto w-full max-w-[1208px] flex-1 has-[>[data-full-bleed]:not([style*=none])]:max-w-none">
             <Suspense fallback={<div className="text-sm text-muted">Loading…</div>}>
               {children}
             </Suspense>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { STACK_FRONT, StackContent, StackSheets, stackStyle } from "@/components/items/StackCard";
 import { usePathname } from "next/navigation";
 import { navContext } from "@/lib/nav-context";
 import { apiGet } from "@/lib/api";
@@ -51,7 +52,7 @@ export function NotionPage({ itemId }: { itemId: string }) {
     </section>}
     {page.blocks.some(block => block.type !== "child_page") ? (
       // Notebook sheet: 32px ruled lines with a margin line; every text row sits on a line.
-      <article className="relative mt-8 overflow-hidden rounded-[22px] border border-border bg-surface py-8 pl-14 pr-8 text-[15px] leading-8 text-foreground shadow-[0_22px_40px_-30px_var(--card-shadow)] [background-image:repeating-linear-gradient(to_bottom,transparent_0_31px,var(--paper-line)_31px_32px)] [background-position:0_32px] [background-repeat:repeat-x]">
+      <article className="relative mt-8 overflow-hidden rounded-xl border border-border bg-surface py-8 pl-14 pr-8 text-[15px] leading-8 text-foreground [background-image:repeating-linear-gradient(to_bottom,transparent_0_31px,var(--paper-line)_31px_32px)] [background-position:0_32px] [background-repeat:repeat-x]">
         <span className="absolute inset-y-0 left-10 w-px bg-[color-mix(in_srgb,var(--fmt-drive)_70%,transparent)]" aria-hidden />
         <Blocks blocks={page.blocks} source={page.source_url} pages={page.children} base={base} />
       </article>
@@ -61,21 +62,20 @@ export function NotionPage({ itemId }: { itemId: string }) {
 
 const SAVED_DATE = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "2-digit" });
 
-/** Same box as a note card, in the subpage colour, so a page's subpages read like the contents of a folder. */
+/** Same card as a note, in Notion's colour, so a page's subpages read like the contents of a folder. */
 function SubpageCard({ child, href }: { child: Page["children"][number]; href: string }) {
   const created = child.created_at ? new Date(child.created_at) : null;
+  const date = created && !Number.isNaN(created.getTime()) ? SAVED_DATE.format(created) : "";
   return (
-    <Link
-      href={href}
-      style={{ "--c": "var(--fmt-subpage)" } as React.CSSProperties}
-      className="cx-glow relative flex min-h-[150px] flex-col gap-1.5 overflow-hidden rounded-[22px] border border-border bg-surface px-4 pb-3.5 pt-4 shadow-[0_22px_40px_-30px_var(--card-shadow)] transition-transform duration-300 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none motion-reduce:hover:translate-y-0"
-    >
-      <span className="relative line-clamp-2 pr-8 font-display text-base font-bold leading-tight text-foreground">{child.title || "Untitled"}</span>
-      {child.snippet && child.snippet !== child.title ? <span className="cx-fade relative max-h-16 overflow-hidden text-xs leading-relaxed text-foreground/70">{child.snippet}</span> : null}
-      <span className="relative mt-auto pt-1.5 text-[10px] font-extrabold uppercase tracking-[0.06em] text-muted">
-        Subpage{created && !Number.isNaN(created.getTime()) ? ` · ${SAVED_DATE.format(created)}` : ""}
-      </span>
-      <span className="absolute right-3.5 top-3.5 grid h-6 w-6 rotate-6 place-items-center rounded-[8px] font-display text-[10px] font-extrabold shadow-[0_6px_12px_-6px_var(--card-shadow)]" style={{ background: "var(--c)", color: "var(--sticker-fg)" }} aria-hidden>N</span>
-    </Link>
+    <div className="cx-stack" style={stackStyle("notion")}>
+      <StackSheets />
+      <Link href={href} className={STACK_FRONT}>
+        <StackContent
+          title={child.title || "Untitled"}
+          detail={["Subpage", date].filter(Boolean).join(" · ")}
+          preview={<span className="cx-fade block h-full overflow-hidden px-2.5 py-2 text-xs leading-relaxed text-foreground/70">{child.snippet || child.title}</span>}
+        />
+      </Link>
+    </div>
   );
 }
