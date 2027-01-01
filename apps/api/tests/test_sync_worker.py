@@ -35,7 +35,8 @@ def test_worker_commits_cursor_and_completion_together(monkeypatch):
     adapter = Adapter()
     assert sync_worker.run_once({"notion": adapter}, connection_factory=database)
     assert adapter.applied[0][2] == ["batch"]
-    assert conn.commits == 2
+    # One more with RLS: registering the account is committed before anything is applied.
+    assert conn.commits == 2 + bool(sync_worker.get_settings().rls_enabled)
     if sync_worker.get_settings().rls_enabled:
         assert adapter.applied[0][1]["user_id"] == "test-owner"
         assert any("set_config('app.auth_subject'" in args[0] and args[1] == ("test-owner",) for args in conn.statements)
@@ -52,7 +53,7 @@ def test_worker_rolls_back_when_lease_expires_after_apply(monkeypatch):
     adapter = Adapter()
     assert sync_worker.run_once({"notion": adapter}, connection_factory=database)
     assert conn.rollbacks == 1
-    assert conn.commits == 1
+    assert conn.commits == 1 + bool(sync_worker.get_settings().rls_enabled)
 
 
 def test_empty_adapter_registry_does_not_claim_jobs():

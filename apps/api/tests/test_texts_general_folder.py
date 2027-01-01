@@ -28,6 +28,9 @@ class _FakeCursor:
     def execute(self, sql: str, params: tuple | list | None = None) -> None:
         query = " ".join(sql.split())
         params = tuple(params or ())
+        if "pg_advisory_xact_lock" in query:
+            self._result = None
+            return
         if "FROM collection_folders" in query and "WHERE id = %s" in query and "COUNT" not in query:
             folder_id = params[0]
             for folder in self.conn.folders:
