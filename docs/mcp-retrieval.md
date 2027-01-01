@@ -76,3 +76,9 @@ The reproducible harness is `apps/api/scripts/verify_phase7_mcp.py`.
 
 Public hosting and native OAuth-only connectors have not been verified.
 The tested client uses a manually provisioned, Space-scoped bearer token.
+
+## What is eligible for retrieval
+
+Content is returned only for members of a granted Collection whose selected extraction result has a `completed` indexing job. Saved items in no Collection, and items only inside a folder linked to a Collection, are not visible.
+
+`list_space_sources` also lists members that are not indexed, with their title, type and URL and `searchable: false`. Partial extraction results are indexed and returned, marked `partially_extracted`. A Collection showing a failed refresh can still serve its earlier indexed result.

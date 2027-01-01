@@ -10,6 +10,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.errors import NotFoundError
+from app.services import pipeline_status
 from app.services.embeddings import EmbeddingConfig, request_embeddings
 
 _MCP_SEMANTIC_FALLBACK_THRESHOLD = 0.32
@@ -94,7 +95,7 @@ _PUBLISHED = """coalesce(c.source_locator->>'published_at',
 _META = f"""
     s.chunk_id,s.item_id,c.chunk_set_id,c.parent_chunk_id,c.ordinal,c.content_sha256,
     CASE WHEN {_PRODUCER_HIDDEN} THEN (SELECT ov.id {_OWN_VERSION}) ELSE r.content_version_id END AS content_version_id,
-    CASE WHEN {_PRODUCER_HIDDEN} THEN s.item_id ELSE r.item_id END AS extracted_item_id,
+    r.outcome,CASE WHEN {_PRODUCER_HIDDEN} THEN s.item_id ELSE r.item_id END AS extracted_item_id,
     r.provenance_status,x.extraction_type,
     left(CASE WHEN {_PRODUCER_HIDDEN} THEN i.title
          ELSE coalesce(r.normalized_content#>>'{{source,title}}',r.data#>>'{{source,title}}',i.title) END,350) AS title,
@@ -169,6 +170,7 @@ def _evidence(row):
     return {"evidence_id":row["chunk_id"],"item_id":row["item_id"],"content_version_id":row["content_version_id"],
             "extracted_item_id":row["extracted_item_id"],"source":source,"locator":locator,"passage":row["passage"],
             "passage_truncated":row["truncated"],"provenance":row["provenance_status"],
+            "extraction_status":"partially_extracted" if row.get("outcome")=="partial" else "extracted",
             "evidence_kind":"source_passage","context_available":True,
             "missing_metadata":[k for k in ("title","author","published_at") if not source[k]]}
 
@@ -240,6 +242,20 @@ def search_granted_spaces(conn,user_id,space_ids,request,settings,config):
     return _search(conn,_scope(conn,user_id,space_ids,allow_all=True),request,settings,config)
 
 
+def _source_state(row):
+    extraction=row.get("extraction") or []
+    if not extraction and not pipeline_status.extractable(row["content_type"],has_url=bool(row.get("has_url")),
+            has_saved_text=bool(row.get("has_saved_text")),has_file=bool(row.get("has_file"))):
+        extraction=["nothing_to_extract"]
+    state={"status":pipeline_status.source_status(row["searchable"],bool(row.get("partial")),extraction,
+                                                  row.get("indexing") or [])}
+    if not row["searchable"]:
+        state["label"]="Not searchable"
+    elif row.get("partial"):
+        state["label"]="Partially extracted"
+    return state
+
+
 def list_space_sources(conn,user_id,space_ids,limit=50,offset=0):
     """List saved Space membership independently of extraction or relevance."""
     params=_scope(conn,user_id,space_ids,allow_all=True)
@@ -253,15 +269,34 @@ def list_space_sources(conn,user_id,space_ids,limit=50,offset=0):
     ), indexed AS (
       SELECT DISTINCT s.owner_id,c.item_id FROM authorized_spaces s
       CROSS JOIN LATERAL public.space_indexed_children(s.owner_id,s.id) c
+    ), processing AS (
+      SELECT sx.owner_id,sx.item_id,
+        array_agg(CASE WHEN sx.status IN ('failed','pending') AND EXISTS(SELECT 1 FROM extraction_jobs j
+            WHERE j.extraction_id=sx.extraction_id AND j.status='pending' AND j.attempts>0)
+          THEN 'retrying' ELSE sx.status END) AS extraction,
+        array_agg(CASE WHEN d.status='pending' AND d.attempts>0 THEN 'retrying' ELSE d.status END) AS indexing,
+        bool_or(r.outcome='partial') AS partial
+      FROM authorized_spaces s
+      JOIN space_item_extraction_states sx ON (sx.owner_id,sx.space_id)=(s.owner_id,s.id)
+      LEFT JOIN extraction_identities e ON (e.owner_id,e.id)=(sx.owner_id,sx.extraction_id)
+      LEFT JOIN extraction_results r ON (r.owner_id,r.extraction_id)=(sx.owner_id,sx.extraction_id)
+        AND r.id=coalesce(sx.pinned_result_id,e.current_result_id)
+      LEFT JOIN content_derivation_jobs d ON (d.owner_id,d.result_id)=(r.owner_id,r.id)
+      GROUP BY sx.owner_id,sx.item_id
     )
-    SELECT i.id,i.title,i.content_type,i.source_url,m.space_ids,
+    SELECT i.id,i.title,i.content_type,i.source_url,m.space_ids,p.extraction,p.indexing,p.partial,
+      (i.source_url IS NOT NULL) AS has_url,
+      EXISTS(SELECT 1 FROM content_versions v WHERE v.owner_id=i.owner_id AND v.item_id=i.id
+        AND btrim(coalesce(v.capture_metadata->>'text',''))<>'') AS has_saved_text,
+      EXISTS(SELECT 1 FROM uploaded_assets a WHERE a.owner_id=i.owner_id AND a.item_id=i.id) AS has_file,
       EXISTS(SELECT 1 FROM indexed x WHERE (x.owner_id,x.item_id)=(i.owner_id,i.id)) AS searchable
     FROM memberships m JOIN saved_items i ON (i.owner_id,i.id)=(m.owner_id,m.item_id)
+    LEFT JOIN processing p ON (p.owner_id,p.item_id)=(i.owner_id,i.id)
     WHERE i.user_id=%(user)s ORDER BY i.created_at DESC,i.id
     LIMIT %(limit)s OFFSET %(offset)s""",params).fetchall()
     result={"status":"ok","sources":[{"item_id":row["id"],"title":(row["title"] or "Untitled")[:350],
         "content_type":row["content_type"],"url":_safe_url(row["source_url"]),
-        "space_ids":row["space_ids"],"searchable":row["searchable"]} for row in rows[:limit]],
+        "space_ids":row["space_ids"],"searchable":row["searchable"],**_source_state(row)} for row in rows[:limit]],
         "spaces":[{"space_id":space_id,"name":name} for space_id,name in params["spaces_by_id"].items()]}
     if len(rows)>limit:
         result["next_offset"]=offset+limit
@@ -519,7 +554,8 @@ def source_details(conn,user_id,space_ids,item_id):
     if not row:
         raise NotFoundError("Source is unavailable in the selected Spaces")
     details=_evidence(row)
-    return {key:details[key] for key in ("item_id","content_version_id","extracted_item_id","source","provenance","missing_metadata")}
+    return {key:details[key] for key in ("item_id","content_version_id","extracted_item_id","source","provenance","extraction_status",
+                                       "missing_metadata")}
 
 
 def read_space_source(conn,user_id,space_id,item_id,offset,config):
