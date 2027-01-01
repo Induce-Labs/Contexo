@@ -52,6 +52,9 @@ def run_once(adapters: dict[str, SyncAdapter], *, connection_factory: Callable =
                 with conn.cursor() as cur:
                     cur.execute("SELECT set_config('app.auth_subject', %s, true)", (account["user_id"],))
                     cur.execute("SELECT register_current_app_user()")
+                    # Release the account-row lock before applying, then bind the subject again.
+                    conn.commit()
+                    cur.execute("SELECT set_config('app.auth_subject', %s, true)", (account["user_id"],))
             if not sync_queue.lock_lease(conn, job_id=job["id"], lease_token=job["lease_token"]):
                 conn.rollback()
                 return True

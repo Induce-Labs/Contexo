@@ -394,7 +394,7 @@ def run_once() -> bool:
     except AnyAPIRequestError as exc:
         result, success, error, failed_sku = None, False, exc.code, exc.sku
         document_text = None
-        retryable = exc.code not in {"source_content_unavailable","source_http_400","source_http_403","source_http_404","source_http_410","provider_http_400","provider_http_404","provider_http_422"}
+        retryable = exc.code not in {"source_content_unavailable","unsupported_source_content_type","source_http_400","source_http_403","source_http_404","source_http_410","provider_http_400","provider_http_404","provider_http_422"}
     except AppError as exc:
         result, success, error, failed_sku, document_text = None, False, exc.message[:1000], "image.provider", None
         retryable = exc.status_code >= 500 or exc.status_code == 429

@@ -101,22 +101,26 @@ def _ensure_general_folder_for_category(
 ) -> dict[str, Any]:
     """Return the user's root General folder for a category, creating it if needed."""
     with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT id, user_id, category_id, parent_folder_id, name, created_at, updated_at
-            FROM collection_folders
-            WHERE user_id = %s
-              AND category_id = %s
-              AND parent_folder_id IS NULL
-              AND lower(name) = lower(%s)
-            ORDER BY created_at ASC
-            LIMIT 1
-            """,
-            (user_id, category_id, GENERAL_FOLDER_NAME),
-        )
-        existing = cur.fetchone()
-        if existing:
-            return existing
+        for locked in (False, True):
+            if locked:
+                # Only when it is missing: two first visits at once must not both create it.
+                cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"general-folder:{user_id}:{category_id}",))
+            cur.execute(
+                """
+                SELECT id, user_id, category_id, parent_folder_id, name, created_at, updated_at
+                FROM collection_folders
+                WHERE user_id = %s
+                  AND category_id = %s
+                  AND parent_folder_id IS NULL
+                  AND lower(name) = lower(%s)
+                ORDER BY created_at ASC
+                LIMIT 1
+                """,
+                (user_id, category_id, GENERAL_FOLDER_NAME),
+            )
+            existing = cur.fetchone()
+            if existing:
+                return existing
         cur.execute(
             """
             INSERT INTO collection_folders (user_id, category_id, parent_folder_id, name)

@@ -165,6 +165,12 @@ def create_item_for_user(
     )
     indexed_text = _clean_indexed_text(indexed_text)
     with conn.cursor() as cur:
+        # The duplicate checks below are check-then-insert, so two saves of the same text or page must not overlap.
+        # Keyed on what is being saved: an import holds this until it commits, and must not block other saves.
+        duplicate_text = extracted_text if classification.content_type == "text" else None
+        if duplicate_text or source_url:
+            key = json.dumps(["item-save", str(user_id), source_url or "", duplicate_text or ""])
+            cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))
         if classification.content_type == "text" and extracted_text:
             cur.execute(
                 """

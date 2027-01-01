@@ -417,6 +417,10 @@ def extract_document(raw: bytes, *, filename: str, mime_type: str, progress: Pro
         progress(stage="extracting_text")
         try:
             from pypdf import PdfReader
+            from pypdf.errors import PyPdfError
+        except ImportError as exc:
+            raise ExtractionError("PDF extraction requires the pypdf package to be installed.") from exc
+        try:
             reader = PdfReader(io.BytesIO(raw), strict=False)
             if reader.is_encrypted:
                 raise ExtractionError("Password-protected PDFs are not supported yet.")
@@ -444,12 +448,19 @@ def extract_document(raw: bytes, *, filename: str, mime_type: str, progress: Pro
             if scanned_pages:
                 progress(stage="running_ocr", pages_completed=0, pages_total=page_count)
                 native_pages = page_count - len(scanned_pages)
-                ocr_content, ocr_meta = _ocr_pdf_pages(raw, filename, scanned_pages, page_count, native_pages, progress)
+                try:
+                    ocr_content, ocr_meta = _ocr_pdf_pages(raw, filename, scanned_pages, page_count, native_pages, progress)
+                except ExtractionError:
+                    # OCR tools are missing. Keep the pages that have a text layer and report the rest.
+                    if not content:
+                        raise
+                    ocr_content, ocr_meta = [], {"ocr_failed_pages": scanned_pages, "ocr_unavailable": True}
                 content.extend(ocr_content)
                 metadata.update(ocr_meta)
             content.sort(key=lambda block: block.get("page",0))
-        except ImportError as exc:
-            raise ExtractionError("PDF extraction requires the pypdf package to be installed.") from exc
+        except PyPdfError as exc:
+            # A damaged file stays damaged, so this must not be retried.
+            raise ExtractionError("This PDF is damaged and could not be read.") from exc
     elif ext in {".txt", ".md"}:
         content = _split_text(raw.decode("utf-8-sig", errors="replace"))
     elif ext in {".html", ".htm"}:
@@ -487,7 +498,9 @@ def extract_document(raw: bytes, *, filename: str, mime_type: str, progress: Pro
                      "metadata": metadata},
         "content": content,
         "extraction": {"status": "partially_completed" if failed_pages else "completed", "pages_processed": max(0, total - len(failed_pages)), "content_blocks": len(content),
-                       "error": f"OCR failed on {len(failed_pages)} scanned page(s)." if failed_pages else None,
+                       "error": (f"OCR is not installed on the server, so {len(failed_pages)} page(s) without text were not read."
+                                 if metadata.get("ocr_unavailable") else
+                                 f"OCR failed on {len(failed_pages)} scanned page(s)." if failed_pages else None),
                        "message": "Nothing to extract: no readable text was detected in this image." if image_without_text else None,
                        "engine": "tesseract+local-parsers" if metadata.get("ocr_engine") else "local-parsers", "completed_at": now},
     }
