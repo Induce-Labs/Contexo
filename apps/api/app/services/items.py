@@ -346,6 +346,13 @@ def _remove_items(conn: psycopg.Connection, item_ids: list[UUID], user_id: str) 
         for attempt in range(3):
             try:
                 with conn.transaction():
+                    # Two deletes of items sharing an extraction must take turns from the start: the first can hand
+                    # a new job to the survivor, and the second has to see it when it locks jobs, or a worker
+                    # takes that job and the two deadlock.
+                    cur.execute("""SELECT pg_advisory_xact_lock(hashtextextended('purge-extraction:' || q.id::text, 0))
+                                   FROM (SELECT extraction_id AS id FROM extraction_input_bindings WHERE item_id = ANY(%s)
+                                         UNION SELECT id FROM extraction_identities WHERE source_item_id = ANY(%s)
+                                         ORDER BY id) q""", (item_ids, item_ids))
                     # The function derives the owner from the authenticated subject, and ignores other ids.
                     cur.execute("SELECT purge_saved_items(ARRAY(SELECT id FROM saved_items "
                                 "WHERE id = ANY(%s) AND user_id = %s)) AS removed", (item_ids, user_id))

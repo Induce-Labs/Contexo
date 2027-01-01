@@ -1231,6 +1231,64 @@ def test_many_deletes_racing_live_workers(env, user, monkeypatch):
     user.nothing_left()
 
 
+def test_deleting_both_shared_copies_at_once_cannot_deadlock_a_worker(env, user, monkeypatch):
+    """The second delete must see the job the first one hands to it before a worker can take that job."""
+    first, second = user.upload("first.pdf"), user.upload("second.pdf")
+    user.file(first)
+    user.file(second)
+    fake_document_reader(monkeypatch)
+    env["admin"].execute("UPDATE extraction_jobs SET processing_mode='legacy' WHERE owner_id=%s", (user.id,))
+    errors, claimed = [], []
+
+    def run(action):
+        def guarded():
+            try:
+                action()
+            except Exception as exc:
+                errors.append(repr(exc))
+        thread = threading.Thread(target=guarded, daemon=True)
+        thread.start()
+        return thread
+
+    def wait_for_lock_waiters(count):
+        deadline = time.monotonic() + 20
+        while env["admin"].execute("SELECT count(*) AS n FROM pg_stat_activity "
+                                   "WHERE datname=current_database() AND wait_event_type='Lock'").fetchone()["n"] < count:
+            assert time.monotonic() < deadline, errors
+            time.sleep(0.05)
+
+    deadlocks = []
+    real_remove = items._remove_items
+
+    def watched(*args, **kwargs):
+        try:
+            return real_remove(*args, **kwargs)
+        except psycopg.errors.DeadlockDetected as exc:
+            deadlocks.append(exc)
+            raise
+    monkeypatch.setattr(items, "_remove_items", watched)
+
+    # Pauses the second delete just before it removes its Space membership.
+    with psycopg.connect(env["owner"]) as pause:
+        pause.execute("SELECT 1 FROM space_saved_items WHERE item_id=%s FOR UPDATE", (second,))
+        with user.api() as earlier:
+            assert items.delete_items_for_user(earlier, item_ids=[first], user_id=user.subject) == 1
+            deleting = run(lambda: user.delete(second))
+            wait_for_lock_waiters(1)
+        time.sleep(0.5)  # the first delete has committed; the second runs on to the paused row
+        wait_for_lock_waiters(1)
+        working = run(lambda: claimed.append(extraction_worker.run_once()))
+        working.join(5)
+        worker_waited = working.is_alive()
+        pause.rollback()
+    deleting.join(30)
+    working.join(30)
+
+    assert not errors and not deadlocks, (errors, deadlocks)
+    assert not worker_waited, "the worker took the handed-over job while the second delete still needed it"
+    user.nothing_left()
+
+
 # ---- re-extraction, retries, costs and authorization after deletion ----------
 
 NEW_TEXT = "Synthetic lighthouse maintenance record listing lantern repairs, keeper rotations and harbour inspections."
