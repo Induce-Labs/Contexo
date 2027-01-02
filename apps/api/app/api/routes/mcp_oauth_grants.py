@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.auth import AuthenticatedUser, get_current_user
@@ -36,11 +36,14 @@ def require_enabled():
 
 
 @router.get("")
-def list_grants(user: AuthenticatedUser = Depends(get_current_user)):
+def list_grants(client_id: str | None = Query(default=None, max_length=2048),
+                user: AuthenticatedUser = Depends(get_current_user)):
     require_enabled()
     with get_connection() as conn:
+        # client_id finds one app's grant however many the account has.
         return {"items": conn.execute("""SELECT client_id,space_ids,all_spaces,updated_at,revoked_at
-            FROM mcp_oauth_space_grants ORDER BY updated_at DESC LIMIT 100""").fetchall()}
+            FROM mcp_oauth_space_grants WHERE %(client_id)s::text IS NULL OR client_id=%(client_id)s
+            ORDER BY updated_at DESC LIMIT 100""", {"client_id": client_id}).fetchall()}
 
 
 @router.post("")

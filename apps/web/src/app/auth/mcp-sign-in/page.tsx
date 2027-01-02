@@ -3,21 +3,12 @@
 import { FormEvent, useEffect, useState } from "react";
 import { authClient, usesAuthPrototype } from "@/lib/auth/client";
 import { signedOAuthQuery } from "@/lib/auth/signed-oauth-query";
+import { coliftClientId } from "@/lib/auth/colift-client";
+import { googleSignInError } from "@/lib/auth/google-sign-in-error";
 
-function googleSignInError(code?: string | null) {
-  switch (code) {
-    case "access_denied":
-      return "Google sign-in was cancelled.";
-    case "state_mismatch":
-    case "state_not_found":
-    case "invalid_signature":
-      return "This authorization request is no longer valid. Start a fresh connection from your MCP client.";
-    case "account_not_linked":
-    case "account_already_linked":
-      return "Use the Google account already linked to your Contexo account.";
-    default:
-      return "Google sign-in failed. If your Contexo account is shown above, you can continue with it.";
-  }
+/** coLift's people see its name; AI apps' sign-ins stay Contexo's. Read from the address, before any render. */
+function product() {
+  return new URLSearchParams(window.location.search).get("client_id") === coliftClientId ? "coLift" : "Contexo";
 }
 
 async function continueAuthorization() {
@@ -46,13 +37,15 @@ export default function McpSignIn() {
   const [error, setError] = useState("");
   const [pending, setPending] = useState<"email" | "google" | "continue" | null>(null);
   const [existingEmail, setExistingEmail] = useState<string | null>(null);
+  const [forColift, setForColift] = useState(false);
 
   useEffect(() => {
     void (async () => {
       const params = new URLSearchParams(window.location.search);
       const oauthError = params.get("error");
+      setForColift(params.get("client_id") === coliftClientId);
       const { data } = await authClient.getSession();
-      if (oauthError) setError(googleSignInError(oauthError));
+      if (oauthError) setError(googleSignInError(oauthError, product()));
       if (data?.user) {
         if (usesAuthPrototype) {
           const prompts = (params.get("prompt") ?? "").split(" ");
@@ -125,9 +118,9 @@ export default function McpSignIn() {
           }),
         });
         const result = await response.json() as { url?: string; code?: string; error?: string };
-        if (!response.ok || !result.url) throw new Error(googleSignInError(result.code ?? result.error));
+        if (!response.ok || !result.url) throw new Error(googleSignInError(result.code ?? result.error, product()));
         const destination = new URL(result.url);
-        if (destination.origin !== "https://accounts.google.com") throw new Error(googleSignInError());
+        if (destination.origin !== "https://accounts.google.com") throw new Error(googleSignInError(null, product()));
         window.location.assign(destination.href);
         return;
       }
@@ -138,15 +131,15 @@ export default function McpSignIn() {
       });
       if (error) setError(error.message || "Google sign-in failed. Please try again.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : googleSignInError());
+      setError(err instanceof Error ? err.message : googleSignInError(null, product()));
     } finally {
       setPending(null);
     }
   }
 
   return <main className="mx-auto flex min-h-full max-w-md flex-col justify-center px-6 py-12">
-    <h1 className="text-2xl font-semibold">Sign in to Contexo</h1>
-    <p className="mt-2 text-sm text-muted">Sign in to review what the requesting MCP client can access.</p>
+    <h1 className="text-2xl font-semibold">{forColift ? "Sign in to coLift" : "Sign in to Contexo"}</h1>
+    <p className="mt-2 text-sm text-muted">{forColift ? "Use your coLift account, the same one you use for your saved memory." : "Sign in to review what the requesting MCP client can access."}</p>
     {existingEmail ? <button type="button" disabled={pending !== null} onClick={() => void useExistingAccount()} className="mt-6 rounded-full bg-ink px-4 py-3 font-semibold text-on-ink disabled:opacity-60">Continue as {existingEmail}</button> : null}
     <form onSubmit={signIn} className="mt-6 flex flex-col gap-4">
       <label>Email<input name="email" type="email" required autoComplete="email" className="mt-2 block w-full rounded-full border border-border bg-surface px-4 py-3" /></label>
