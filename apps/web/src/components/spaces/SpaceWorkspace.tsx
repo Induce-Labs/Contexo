@@ -13,6 +13,7 @@ import { ItemRow } from "@/components/items/ItemRow";
 import { GridListSwitch } from "@/components/ui/ViewSwitch";
 import { fetchSpaceFolders, removeFolderFromSpace, type SpaceFolder, fetchSpace, fetchSpaceItems, fetchSpaceExtractionContent, streamSpaceExtractions, refreshSpaceExtraction, retrySpaceIndexing, updateSpace, deleteSpace, removeItemFromSpace, fetchUploadedFileUrl, type ItemResponse, type SpaceResponse, type SpaceExtraction, type SpaceExtractionContent } from "@/lib/api";
 import { getAccessJwt } from "@/lib/auth/access-token";
+import { extractionErrorMessage } from "@/lib/extraction-error";
 
 const emptyEnrichment: ItemCardEnrichment = { reelCaptions:{},reelCovers:{},profilePhotos:{},linkedInPhotos:{},xAvatars:{},brokenCovers:{},markCoverBroken:()=>{},markProfileThumbBad:()=>{} };
 
@@ -84,7 +85,7 @@ function ExtractionProgressCard({x,title,onRetry,spaceId}:{x:SpaceExtraction;tit
         <Step state={extractionState} label={x.status==="completed"?"Extracted":label} pct={pct} progressLabel={`${title} extraction`} />
         <Step state={indexingState} label={indexingLabel} />
       </div>
-      {x.last_error&&<p className="mt-2 text-xs text-red-600">{x.last_error}</p>}
+      {x.last_error&&<p className="mt-2 text-xs text-red-600">{extractionErrorMessage(x.last_error)}</p>}
       {x.indexing_status==="dead"&&<p className="mt-2 text-xs text-red-600">Indexing failed. Retry indexing to continue from the saved extraction.</p>}
       <dialog ref={dialog} aria-label={`Extracted text for ${title}`} className="m-auto max-h-[80vh] w-[min(90vw,44rem)] overflow-auto rounded-xl border border-border bg-surface p-5 text-foreground backdrop:bg-black/60">
         <div className="flex items-start justify-between gap-4">
