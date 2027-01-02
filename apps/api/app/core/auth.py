@@ -132,7 +132,57 @@ def _public_key_for_token(token: str) -> Ed25519PublicKey:
 _JWT_CLOCK_SKEW_LEEWAY_SECONDS = 60
 
 
+def _rest_oauth_claims(token: str) -> dict[str, Any] | None:
+    """Claims of an app's OAuth token for this API, or None when the token is another kind.
+
+    The issuer also signs tokens for AI apps, so the app named in the token must be allowed too.
+    """
+    settings = get_settings()
+    resource = settings.rest_oauth_audience
+    if not resource:
+        return None
+    try:
+        audience = jwt.decode(token, options={"verify_signature": False}).get("aud")
+    except jwt.PyJWTError:
+        return None
+    if resource not in (audience if isinstance(audience, list) else [audience]):
+        return None
+    try:
+        claims = jwt.decode(
+            token,
+            key=_public_key_for_token(token),
+            algorithms=["EdDSA"],
+            issuer=settings.neon_auth_base_url,
+            audience=resource,
+            leeway=_JWT_CLOCK_SKEW_LEEWAY_SECONDS,
+            options={"require": ["iss", "aud", "exp", "sub"]},
+        )
+    except jwt.PyJWTError as exc:
+        logger.warning("jwt_verification_failed", error_type=type(exc).__name__)
+        raise UnauthorizedError("Invalid or expired access token") from exc
+    allowed = {item.strip() for item in settings.rest_oauth_client_ids.split(",") if item.strip()}
+    if (claims.get("azp") or claims.get("client_id")) not in allowed:
+        raise UnauthorizedError("This app is not allowed to use the API")
+    return claims
+
+
+def _user_from_claims(claims: dict[str, Any]) -> AuthenticatedUser:
+    user_id = claims.get("sub") or claims.get("id")
+    if not user_id:
+        raise UnauthorizedError("Token is missing subject")
+
+    return AuthenticatedUser(
+        user_id=str(user_id),
+        email=claims.get("email"),
+        name=claims.get("name"),
+        claims=claims,
+    )
+
+
 def verify_access_token(token: str) -> AuthenticatedUser:
+    app_claims = _rest_oauth_claims(token)
+    if app_claims is not None:
+        return _user_from_claims(app_claims)
     origin = _auth_origin()
     settings = get_settings()
     self_hosted = settings.self_hosted_auth
@@ -157,16 +207,7 @@ def verify_access_token(token: str) -> AuthenticatedUser:
         logger.warning("jwt_verification_failed", error_type=type(exc).__name__)
         raise UnauthorizedError("Invalid or expired access token") from exc
 
-    user_id = claims.get("sub") or claims.get("id")
-    if not user_id:
-        raise UnauthorizedError("Token is missing subject")
-
-    return AuthenticatedUser(
-        user_id=str(user_id),
-        email=claims.get("email"),
-        name=claims.get("name"),
-        claims=claims,
-    )
+    return _user_from_claims(claims)
 
 
 async def get_current_user(

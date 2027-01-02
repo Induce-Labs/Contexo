@@ -28,7 +28,8 @@ function makePrototype() {
   const pool = new Pool({ connectionString: databaseUrl, max: 2 });
   const db = new Kysely({ dialect: new PostgresDialect({ pool }) });
   const database = { db, type: "postgres", schemaName: "contexo_auth_prototype" } as const;
-  const options = prototypeOptions({ baseURL: liveOrigin, resource: liveMcpResource, database, secret, google: { clientId, clientSecret } });
+  const options = prototypeOptions({ baseURL: liveOrigin, resource: liveMcpResource,
+    restResource: process.env.CONTEXO_REST_OAUTH_AUDIENCE || undefined, database, secret, google: { clientId, clientSecret } });
   return betterAuth({ ...options, plugins: [...options.plugins, nextCookies()] });
 }
 

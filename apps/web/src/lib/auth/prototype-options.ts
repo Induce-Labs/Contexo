@@ -18,12 +18,15 @@ const stagingOAuthClients = new Set([
 export function prototypeOptions({
   baseURL = stagingPublicOrigin,
   resource = stagingMcpResource,
+  restResource,
   database,
   secret,
   google,
 }: {
   baseURL?: string;
   resource?: string;
+  /** The REST API, for first-party apps. Only clients linked to it in the database can ask for it. */
+  restResource?: string;
   database: BetterAuthOptions["database"];
   secret: string;
   google: { clientId: string; clientSecret: string };
@@ -70,7 +73,7 @@ export function prototypeOptions({
         selectAccount: { page: "/auth/mcp-sign-in", shouldRedirect: () => true },
         scopes: ["openid", "profile", "email", "offline_access"],
         grantTypes: ["authorization_code", "refresh_token"],
-        resources: [resource],
+        resources: restResource ? [resource, restResource] : [resource],
         allowDynamicClientRegistration: false,
       }),
       cimd({

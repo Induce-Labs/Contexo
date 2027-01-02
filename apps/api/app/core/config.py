@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     neon_auth_base_url: str | None = Field(default=None, alias="NEON_AUTH_BASE_URL")
     neon_auth_jwks_url: str | None = Field(default=None, alias="NEON_AUTH_JWKS_URL")
 
+    # First-party apps (coLift) calling the REST API with OAuth access tokens. Off while unset.
+    rest_oauth_audience: str | None = Field(default=None, alias="REST_OAUTH_AUDIENCE")
+    rest_oauth_client_ids: str = Field(default="", alias="REST_OAUTH_CLIENT_IDS")
+
     @property
     def self_hosted_auth(self) -> bool:
         return self.neon_auth_base_url == "https://contexo-seven.vercel.app/api/auth-prototype"

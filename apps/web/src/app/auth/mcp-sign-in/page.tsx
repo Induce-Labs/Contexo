@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { authClient, usesAuthPrototype } from "@/lib/auth/client";
 import { signedOAuthQuery } from "@/lib/auth/signed-oauth-query";
+import { coliftClientId } from "@/lib/auth/colift-client";
 
 function googleSignInError(code?: string | null) {
   switch (code) {
@@ -46,11 +47,13 @@ export default function McpSignIn() {
   const [error, setError] = useState("");
   const [pending, setPending] = useState<"email" | "google" | "continue" | null>(null);
   const [existingEmail, setExistingEmail] = useState<string | null>(null);
+  const [forColift, setForColift] = useState(false);
 
   useEffect(() => {
     void (async () => {
       const params = new URLSearchParams(window.location.search);
       const oauthError = params.get("error");
+      setForColift(params.get("client_id") === coliftClientId);
       const { data } = await authClient.getSession();
       if (oauthError) setError(googleSignInError(oauthError));
       if (data?.user) {
@@ -145,8 +148,8 @@ export default function McpSignIn() {
   }
 
   return <main className="mx-auto flex min-h-full max-w-md flex-col justify-center px-6 py-12">
-    <h1 className="text-2xl font-semibold">Sign in to Contexo</h1>
-    <p className="mt-2 text-sm text-muted">Sign in to review what the requesting MCP client can access.</p>
+    <h1 className="text-2xl font-semibold">{forColift ? "Sign in to coLift" : "Sign in to Contexo"}</h1>
+    <p className="mt-2 text-sm text-muted">{forColift ? "Use your coLift account, the same one you use for your saved memory." : "Sign in to review what the requesting MCP client can access."}</p>
     {existingEmail ? <button type="button" disabled={pending !== null} onClick={() => void useExistingAccount()} className="mt-6 rounded-full bg-ink px-4 py-3 font-semibold text-on-ink disabled:opacity-60">Continue as {existingEmail}</button> : null}
     <form onSubmit={signIn} className="mt-6 flex flex-col gap-4">
       <label>Email<input name="email" type="email" required autoComplete="email" className="mt-2 block w-full rounded-full border border-border bg-surface px-4 py-3" /></label>
