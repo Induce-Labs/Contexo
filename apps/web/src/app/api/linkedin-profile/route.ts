@@ -1,19 +1,12 @@
-import https from "node:https";
-
 import { NextResponse } from "next/server";
 
+import { fetchPublic, underDomain } from "@/lib/server/public-fetch";
+import { withSession } from "@/lib/server/require-session";
+
 const SLUG = /^[A-Za-z0-9_-]{2,100}$/;
-const MAX_REDIRECTS = 3;
 
-function isLinkedInHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return host === "linkedin.com" || host.endsWith(".linkedin.com");
-}
-
-function isAllowedPhotoHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return host === "media.licdn.com" || host.endsWith(".licdn.com") || isLinkedInHost(host);
-}
+const isLinkedInHost = underDomain("linkedin.com");
+const isAllowedPhotoHost = underDomain("licdn.com", "linkedin.com");
 
 function decodeEntities(value: string): string {
   return value
@@ -62,61 +55,7 @@ function profileName(html: string, slug: string): string {
   return slug.replace(/-/g, " ");
 }
 
-/**
- * LinkedIn answers bots with status 999. Node fetch rejects that status
- * (`init["status"] must be in the range of 200 to 599`) before the body can be read.
- */
-function requestHtml(url: string, redirectsLeft: number): Promise<{ status: number; html: string }> {
-  return new Promise((resolve, reject) => {
-    const req = https.get(
-      url,
-      {
-        headers: {
-          Accept: "text/html",
-          "Accept-Language": "en-US,en;q=0.9",
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        },
-      },
-      (res) => {
-        const status = res.statusCode ?? 0;
-        const location = res.headers.location;
-        if (status >= 300 && status < 400 && location && redirectsLeft > 0) {
-          let next: URL;
-          try {
-            next = new URL(location, url);
-          } catch {
-            reject(new Error(`LinkedIn redirected to an invalid URL: ${location}`));
-            return;
-          }
-          if (!isLinkedInHost(next.hostname)) {
-            reject(
-              new Error(
-                `LinkedIn profile left linkedin.com and ended on ${next.hostname}.`,
-              ),
-            );
-            return;
-          }
-          res.resume();
-          void requestHtml(next.toString(), redirectsLeft - 1).then(resolve, reject);
-          return;
-        }
-
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => {
-          chunks.push(chunk);
-        });
-        res.on("end", () => {
-          resolve({ status, html: Buffer.concat(chunks).toString("utf8") });
-        });
-        res.on("error", reject);
-      },
-    );
-    req.on("error", reject);
-  });
-}
-
-export async function GET(request: Request): Promise<Response> {
+export const GET = withSession(async (request) => {
   const slug = new URL(request.url).searchParams.get("slug")?.trim() ?? "";
   if (!SLUG.test(slug)) {
     return NextResponse.json(
@@ -132,12 +71,23 @@ export async function GET(request: Request): Promise<Response> {
 
   const pageUrl = `https://www.linkedin.com/in/${slug}/`;
   try {
-    const { status, html } = await requestHtml(pageUrl, MAX_REDIRECTS);
+    const response = await fetchPublic(new URL(pageUrl), {
+      allowHost: isLinkedInHost,
+      maxBytes: 4 * 1024 * 1024,
+      headers: {
+        Accept: "text/html",
+        "Accept-Language": "en-US,en;q=0.9",
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      },
+    });
+    const { status } = response;
+    const html = response.body.toString("utf8");
     // 999 (and similar bot walls) are expected. Do not throw into the folder UI.
     if (status === 999 || status < 200 || status >= 400) {
       console.warn(
         JSON.stringify({
-          event: "linkedin_profile_blocked",
+          event: status === 404 ? "linkedin_profile_not_found" : "linkedin_profile_blocked",
           slug,
           status,
           htmlLength: html.length,
@@ -166,4 +116,4 @@ export async function GET(request: Request): Promise<Response> {
       { headers: { "Cache-Control": "private, max-age=300" } },
     );
   }
-}
+});

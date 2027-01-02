@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 
+import { fetchPublic } from "@/lib/server/public-fetch";
+import { withSession } from "@/lib/server/require-session";
+
 const HANDLE = /^[A-Za-z0-9_]{1,15}$/;
 
 function largerAvatar(url: string): string {
@@ -33,27 +36,15 @@ async function fetchAvatar(handle: string): Promise<string> {
 
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
-      const response = await fetch(endpoint, {
-        redirect: "follow",
-        headers: { Accept: "application/json" },
+      const response = await fetchPublic(new URL(endpoint), {
+        allowHost: (host) => host === "api.fxtwitter.com",
+        maxBytes: 1024 * 1024,
+        headers: { Accept: "application/json", "User-Agent": "Contexo/1.0" },
       });
-      let finalHost = "";
-      try {
-        finalHost = new URL(response.url).hostname;
-      } catch {
-        finalHost = "";
+      if (response.status < 200 || response.status >= 300) {
+        throw new Error(`X profile lookup for @${handle} failed with status ${response.status}.`);
       }
-      if (finalHost !== "api.fxtwitter.com") {
-        throw new Error(
-          `X profile lookup for @${handle} left api.fxtwitter.com and ended on ${finalHost || "an unknown host"}.`,
-        );
-      }
-      const body = await response.text();
-      if (!response.ok) {
-        throw new Error(
-          `X profile lookup for @${handle} failed with status ${response.status}: ${body.slice(0, 200)}`,
-        );
-      }
+      const body = response.body.toString("utf8");
       let parsed: unknown;
       try {
         parsed = JSON.parse(body);
@@ -84,7 +75,7 @@ async function fetchAvatar(handle: string): Promise<string> {
   throw lastError ?? new Error(`X profile lookup failed for @${handle}.`);
 }
 
-export async function GET(request: Request): Promise<Response> {
+export const GET = withSession(async (request) => {
   const handle = new URL(request.url).searchParams.get("handle")?.trim() ?? "";
   if (!HANDLE.test(handle)) {
     return NextResponse.json(
@@ -104,11 +95,11 @@ export async function GET(request: Request): Promise<Response> {
       { username: `@${handle}`, photo },
       { headers: { "Cache-Control": "private, max-age=3600" } },
     );
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "X profile lookup failed.";
+  } catch {
+    const message = `X profile photo lookup failed for @${handle}.`;
     return NextResponse.json(
       { error: { code: "profile_unavailable", message } },
       { status: 502 },
     );
   }
-}
+});

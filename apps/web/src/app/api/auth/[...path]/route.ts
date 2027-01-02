@@ -1,3 +1,7 @@
 import { auth } from "@/lib/auth/server";
+import { limitManagedSignIn } from "@/lib/auth/sign-in-limit";
 
-export const { GET, POST, PUT, PATCH, DELETE } = auth.handler();
+const handlers = auth.handler();
+
+export const { GET, PUT, PATCH, DELETE } = handlers;
+export const POST = limitManagedSignIn(handlers.POST);
