@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 
+import { fetchPublic, underDomain } from "@/lib/server/public-fetch";
+import { withSession } from "@/lib/server/require-session";
+
 const HANDLE = /^(?!.*\.\.)(?!\.)(?!.*\.$)[A-Za-z0-9._]{1,30}$/;
 const RESERVED = new Set([
   "p",
@@ -16,21 +19,8 @@ const RESERVED = new Set([
   "web",
 ]);
 
-function isInstagramHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return host === "instagram.com" || host.endsWith(".instagram.com");
-}
-
-function isAllowedPhotoHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return (
-    host === "cdninstagram.com" ||
-    host.endsWith(".cdninstagram.com") ||
-    host === "fbcdn.net" ||
-    host.endsWith(".fbcdn.net") ||
-    isInstagramHost(host)
-  );
-}
+const isInstagramHost = underDomain("instagram.com");
+const isAllowedPhotoHost = underDomain("cdninstagram.com", "fbcdn.net", "instagram.com");
 
 function decodeEntities(value: string): string {
   return value
@@ -112,8 +102,9 @@ async function fetchProfile(handle: string): Promise<{ username: string; photo: 
 
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
-      const response = await fetch(pageUrl, {
-        redirect: "follow",
+      const response = await fetchPublic(new URL(pageUrl), {
+        allowHost: isInstagramHost,
+        maxBytes: 4 * 1024 * 1024,
         headers: {
           Accept: "text/html",
           "Accept-Language": "en-US,en;q=0.9",
@@ -121,23 +112,10 @@ async function fetchProfile(handle: string): Promise<{ username: string; photo: 
             "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
         },
       });
-      let finalHost = "";
-      try {
-        finalHost = new URL(response.url).hostname;
-      } catch {
-        finalHost = "";
+      if (response.status < 200 || response.status >= 300) {
+        throw new Error(`Instagram profile ${handle} failed with status ${response.status}.`);
       }
-      if (!isInstagramHost(finalHost)) {
-        throw new Error(
-          `Instagram profile ${handle} left instagram.com and ended on ${finalHost || "an unknown host"}.`,
-        );
-      }
-      const html = await response.text();
-      if (!response.ok) {
-        throw new Error(
-          `Instagram profile ${handle} failed with status ${response.status}: ${html.slice(0, 200)}`,
-        );
-      }
+      const html = response.body.toString("utf8");
       return { username: `@${handle}`, photo: profilePhoto(html) };
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error));
@@ -155,7 +133,7 @@ async function fetchProfile(handle: string): Promise<{ username: string; photo: 
   throw lastError ?? new Error(`Instagram profile lookup failed for ${handle}.`);
 }
 
-export async function GET(request: Request): Promise<Response> {
+export const GET = withSession(async (request) => {
   const handle = new URL(request.url).searchParams.get("handle")?.trim() ?? "";
   if (!HANDLE.test(handle) || RESERVED.has(handle.toLowerCase())) {
     return NextResponse.json(
@@ -174,11 +152,11 @@ export async function GET(request: Request): Promise<Response> {
     return NextResponse.json(profile, {
       headers: { "Cache-Control": "private, max-age=3600" },
     });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Instagram profile lookup failed.";
+  } catch {
+    const message = `Instagram profile lookup failed for @${handle}.`;
     return NextResponse.json(
       { error: { code: "profile_unavailable", message } },
       { status: 502 },
     );
   }
-}
+});

@@ -1,38 +1,26 @@
 import { NextResponse } from "next/server";
 
+import { assertAllowedUrl, fetchPublic, type PublicResponse, underDomain } from "@/lib/server/public-fetch";
+import { withSession } from "@/lib/server/require-session";
+
 const MAX_BYTES = 8 * 1024 * 1024;
 
-function isAllowedImageHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return (
-    host === "cdninstagram.com" ||
-    host.endsWith(".cdninstagram.com") ||
-    host === "fbcdn.net" ||
-    host.endsWith(".fbcdn.net") ||
-    host === "instagram.com" ||
-    host.endsWith(".instagram.com") ||
-    host === "media.licdn.com" ||
-    host.endsWith(".licdn.com")
-  );
-}
+const isAllowedImageHost = underDomain("cdninstagram.com", "fbcdn.net", "instagram.com", "licdn.com");
 
 function parseTarget(raw: string | null): URL | null {
   if (!raw) {
     return null;
   }
-  let parsed: URL;
   try {
-    parsed = new URL(raw);
+    const parsed = new URL(raw);
+    assertAllowedUrl(parsed, isAllowedImageHost);
+    return parsed;
   } catch {
     return null;
   }
-  if (parsed.protocol !== "https:" || !isAllowedImageHost(parsed.hostname)) {
-    return null;
-  }
-  return parsed;
 }
 
-export async function GET(request: Request): Promise<Response> {
+export const GET = withSession(async (request) => {
   const target = parseTarget(new URL(request.url).searchParams.get("url"));
   if (!target) {
     return NextResponse.json(
@@ -46,9 +34,13 @@ export async function GET(request: Request): Promise<Response> {
     );
   }
 
-  const fetchImage = (url: URL) =>
-    fetch(url.toString(), {
-      redirect: "manual",
+  let upstream: PublicResponse;
+  try {
+    upstream = await fetchPublic(target, {
+      allowHost: isAllowedImageHost,
+      maxBytes: MAX_BYTES,
+      maxRedirects: 1,
+      timeoutMs: 20_000,
       headers: {
         Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
         Referer: "https://www.instagram.com/",
@@ -56,39 +48,14 @@ export async function GET(request: Request): Promise<Response> {
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
       },
     });
-
-  let upstream: Response;
-  try {
-    upstream = await fetchImage(target);
-    if (upstream.status >= 300 && upstream.status < 400) {
-      const next = parseTarget(upstream.headers.get("location"));
-      if (!next) {
-        return NextResponse.json(
-          {
-            error: {
-              code: "upstream_redirect",
-              message: `Image host redirected away from an allowed CDN (${upstream.status}).`,
-            },
-          },
-          { status: 502 },
-        );
-      }
-      upstream = await fetchImage(next);
-    }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Upstream fetch failed";
+  } catch {
     return NextResponse.json(
-      {
-        error: {
-          code: "upstream_fetch_failed",
-          message: `Could not fetch image from ${target.hostname}: ${message}`,
-        },
-      },
+      { error: { code: "upstream_fetch_failed", message: "Could not fetch that image." } },
       { status: 502 },
     );
   }
 
-  if (!upstream.ok || !upstream.body) {
+  if (upstream.status < 200 || upstream.status >= 300) {
     return NextResponse.json(
       {
         error: {
@@ -100,8 +67,9 @@ export async function GET(request: Request): Promise<Response> {
     );
   }
 
-  const contentType = upstream.headers.get("content-type") || "";
-  if (!contentType.toLowerCase().startsWith("image/")) {
+  const contentType = upstream.contentType.split(";")[0].trim().toLowerCase();
+  // SVG can carry scripts, and this response is served from our own address.
+  if (!contentType.startsWith("image/") || contentType.includes("svg")) {
     return NextResponse.json(
       {
         error: {
@@ -113,49 +81,19 @@ export async function GET(request: Request): Promise<Response> {
     );
   }
 
-  const reader = upstream.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      if (!value) {
-        continue;
-      }
-      total += value.byteLength;
-      if (total > MAX_BYTES) {
-        await reader.cancel();
-        return NextResponse.json(
-          { error: { code: "too_large", message: "Image is larger than 8 MB." } },
-          { status: 413 },
-        );
-      }
-      chunks.push(value);
-    }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed while reading image bytes";
+  if (upstream.truncated) {
     return NextResponse.json(
-      { error: { code: "upstream_read_failed", message } },
-      { status: 502 },
+      { error: { code: "too_large", message: "Image is larger than 8 MB." } },
+      { status: 413 },
     );
   }
 
-  const body = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  return new Response(body, {
+  return new Response(new Uint8Array(upstream.body), {
     status: 200,
     headers: {
-      "Content-Type": contentType.split(";")[0] || "image/jpeg",
+      "Content-Type": contentType,
       "Cache-Control": "private, max-age=3600",
       "X-Content-Type-Options": "nosniff",
     },
   });
-}
+});

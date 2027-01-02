@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 
+import { fetchPublic, underDomain } from "@/lib/server/public-fetch";
+import { withSession } from "@/lib/server/require-session";
+
 const SHORTCODE = /^[A-Za-z0-9_-]{1,40}$/;
 const MAX_TITLE = 180;
 
@@ -14,21 +17,8 @@ function cleanTitle(value: unknown): string | null {
   return text.length > MAX_TITLE ? `${text.slice(0, MAX_TITLE - 3)}...` : text;
 }
 
-function isInstagramHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return host === "instagram.com" || host.endsWith(".instagram.com");
-}
-
-function isAllowedThumbHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return (
-    host === "cdninstagram.com" ||
-    host.endsWith(".cdninstagram.com") ||
-    host === "fbcdn.net" ||
-    host.endsWith(".fbcdn.net") ||
-    isInstagramHost(host)
-  );
-}
+const isInstagramHost = underDomain("instagram.com");
+const isAllowedThumbHost = underDomain("cdninstagram.com", "fbcdn.net", "instagram.com");
 
 function cleanThumbnail(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 4000) {
@@ -54,31 +44,19 @@ async function fetchOembed(code: string): Promise<{ title: string; thumbnailUrl:
 
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
-      const response = await fetch(endpoint, {
-        redirect: "follow",
+      const response = await fetchPublic(new URL(endpoint), {
+        allowHost: isInstagramHost,
+        maxBytes: 1024 * 1024,
         headers: {
           Accept: "application/json",
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         },
       });
-      let finalHost = "";
-      try {
-        finalHost = new URL(response.url).hostname;
-      } catch {
-        finalHost = "";
+      if (response.status < 200 || response.status >= 300) {
+        throw new Error(`Instagram oEmbed for reel ${code} failed with status ${response.status}.`);
       }
-      if (!isInstagramHost(finalHost)) {
-        throw new Error(
-          `Instagram oEmbed for reel ${code} left instagram.com and ended on ${finalHost || "an unknown host"}.`,
-        );
-      }
-      const body = await response.text();
-      if (!response.ok) {
-        throw new Error(
-          `Instagram oEmbed for reel ${code} failed with status ${response.status}: ${body.slice(0, 300)}`,
-        );
-      }
+      const body = response.body.toString("utf8");
       let parsed: unknown;
       try {
         parsed = JSON.parse(body);
@@ -107,7 +85,7 @@ async function fetchOembed(code: string): Promise<{ title: string; thumbnailUrl:
   throw lastError ?? new Error(`Instagram oEmbed for reel ${code} failed.`);
 }
 
-export async function GET(request: Request): Promise<Response> {
+export const GET = withSession(async (request) => {
   const code = new URL(request.url).searchParams.get("code")?.trim() ?? "";
   if (!SHORTCODE.test(code)) {
     return NextResponse.json(
@@ -127,11 +105,11 @@ export async function GET(request: Request): Promise<Response> {
       { title, thumbnail_url: thumbnailUrl },
       { headers: { "Cache-Control": "private, max-age=3600" } },
     );
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Instagram reel title lookup failed.";
+  } catch {
+    const message = `Instagram reel lookup failed for ${code}.`;
     return NextResponse.json(
       { error: { code: "reel_title_unavailable", message } },
       { status: 502 },
     );
   }
-}
+});
