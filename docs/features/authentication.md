@@ -60,6 +60,12 @@ Trusted domain for local: `http://localhost:3000` on the **development** branch.
 - Google shared provider configured for identity only; Drive must use a separate connection flow later
 - Production checklist (custom SMTP, disable localhost, custom Google OAuth client) not completed
 
+### Request protection
+
+- **Signing keys** (`apps/api/app/core/signing_keys.py`): unknown key IDs cannot trigger a download each time; there is at most one every 10 seconds. Known keys are refreshed hourly and keep working for up to 6 hours if the sign-in service is unreachable, so a key withdrawn during an outage stays trusted that long.
+- **Password attempts** (`apps/web/src/lib/auth/sign-in-limit.ts`): for 15 minutes, 5 wrong passwords per account from one address and 30 per address, for both the form and the HTTP endpoint. Counts are kept in each server process's memory: a restart clears them, and on serverless hosting each instance counts separately, so also limit these paths in the host's firewall.
+- **Preview routes** (`site-icon`, `image-proxy` and the profile lookups under `apps/web/src/app/api`): signed-in people only. They fetch through `lib/server/public-fetch.ts`, which allows only `https` on the default port and connects only to a checked public address, including after a redirect. A sign-out can take a minute to be noticed here.
+
 ## Known limitations
 
 - Production Auth hardening (todo “Managed Better Auth production readiness”) deferred

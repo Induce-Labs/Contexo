@@ -5,6 +5,7 @@ import { Kysely, PostgresDialect } from "kysely";
 import { Pool } from "pg";
 
 import { prototypeOptions } from "./prototype-options";
+import { signInLimitHooks } from "./sign-in-limit";
 
 const liveOrigin = "https://contexo-seven.vercel.app";
 const developmentEndpoint = /^ep-holy-bonus-bi23et19(?:-pooler)?\.c-5\.ap-southeast-1\.aws\.neon\.tech$/;
@@ -29,7 +30,7 @@ function makePrototype() {
   const db = new Kysely({ dialect: new PostgresDialect({ pool }) });
   const database = { db, type: "postgres", schemaName: "contexo_auth_prototype" } as const;
   const options = prototypeOptions({ baseURL: liveOrigin, resource: liveMcpResource, database, secret, google: { clientId, clientSecret } });
-  return betterAuth({ ...options, plugins: [...options.plugins, nextCookies()] });
+  return betterAuth({ ...options, hooks: signInLimitHooks(), plugins: [...options.plugins, nextCookies()] });
 }
 
 let auth: ReturnType<typeof makePrototype> | undefined;
