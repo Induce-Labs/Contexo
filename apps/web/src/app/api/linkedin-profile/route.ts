@@ -87,7 +87,7 @@ export const GET = withSession(async (request) => {
     if (status === 999 || status < 200 || status >= 400) {
       console.warn(
         JSON.stringify({
-          event: "linkedin_profile_blocked",
+          event: status === 404 ? "linkedin_profile_not_found" : "linkedin_profile_blocked",
           slug,
           status,
           htmlLength: html.length,

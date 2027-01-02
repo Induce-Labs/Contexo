@@ -17,7 +17,7 @@ function* linkTags(html: string): Generator<string> {
 }
 
 function attr(tag: string, name: string): string | null {
-  const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, "i"));
+  const match = tag.match(new RegExp(`(?<![\\w:.-])${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, "i"));
   return match?.[2] ?? match?.[3] ?? null;
 }
 

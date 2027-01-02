@@ -115,14 +115,28 @@ function requestOnce(url: URL, options: Options, signal: AbortSignal) {
   });
 }
 
+/** The only caller headers that follow a redirect to another origin. Anything else may be meant for one site. */
+function headersForAnotherOrigin(headers: Record<string, string> = {}): Record<string, string> {
+  return Object.fromEntries(Object.entries(headers).filter(([name, value]) => {
+    const key = name.toLowerCase();
+    if (key === "accept" || key === "accept-language" || key === "user-agent") return true;
+    // A referrer that names only a site carries no path or token.
+    return key === "referer" && URL.canParse(value) && `${new URL(value).origin}/` === value;
+  }));
+}
+
 export async function fetchPublic(start: URL, options: Options): Promise<PublicResponse> {
   const signal = AbortSignal.timeout(options.timeoutMs ?? 8000);
   let url = start;
+  let headers = options.headers;
   for (let hop = 0; hop <= (options.maxRedirects ?? 3); hop += 1) {
     assertAllowedUrl(url, options.allowHost);
-    const { location, response } = await requestOnce(url, options, signal);
+    const { location, response } = await requestOnce(url, { ...options, headers }, signal);
     if (!location) return response;
-    url = new URL(location, url);
+    const next = new URL(location, url);
+    // Once dropped, a header stays dropped, even if a later redirect comes back.
+    if (next.origin !== url.origin) headers = headersForAnotherOrigin(headers);
+    url = next;
   }
   throw new Error("The site redirected too many times.");
 }
@@ -131,6 +145,9 @@ export async function fetchPublic(start: URL, options: Options): Promise<PublicR
 export function underDomain(...domains: string[]): (hostname: string) => boolean {
   return (hostname) => {
     const host = hostname.toLowerCase();
-    return domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
+    return domains.some((domain) => {
+      const name = domain.toLowerCase();
+      return host === name || host.endsWith(`.${name}`);
+    });
   };
 }

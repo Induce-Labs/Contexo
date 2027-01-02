@@ -9,7 +9,7 @@ const CACHE_LIMIT = 1000;
 const recent = new Map<string, { until: number; signedIn: Promise<boolean> }>();
 
 async function hasSession(request: Request): Promise<boolean> {
-  // The same choice of sign-in service, and the same verified-email rule, as proxy.ts.
+  // The same choice of sign-in service as proxy.ts. Either way the email must be verified, as the API requires.
   const selfHosted = process.env.NEXT_PUBLIC_CONTEXO_AUTH_PROTOTYPE === "1"
     ? getStagingAuthPrototype(request) : null;
   if (selfHosted) {
@@ -17,7 +17,7 @@ async function hasSession(request: Request): Promise<boolean> {
     return Boolean(session?.user.emailVerified);
   }
   const { data } = await auth.getSession();
-  return Boolean(data?.session);
+  return Boolean(data?.session && data.user?.emailVerified);
 }
 
 /**
@@ -43,7 +43,8 @@ export function withSession(handler: (request: Request) => Promise<Response>) {
       } catch {
         signedIn = false;
       }
-      if (!signedIn) recent.delete(cookie);
+      // Another request may have replaced the entry while this one waited.
+      if (!signedIn && recent.get(cookie) === entry) recent.delete(cookie);
     }
     if (!signedIn) {
       return NextResponse.json(

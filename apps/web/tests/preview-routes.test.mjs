@@ -24,12 +24,12 @@ registerHooks({
   },
 });
 
-const { assertAllowedUrl, BlockedAddressError, fetchPublic, isPublicAddress, publicOnlyLookup } =
+const { assertAllowedUrl, BlockedAddressError, fetchPublic, isPublicAddress, publicOnlyLookup, underDomain } =
   await import("../src/lib/server/public-fetch.ts");
 
 const accounts = { "session=alice": "alice", "session=bob": "bob" };
 let currentCookie = "";
-globalThis.testSession = async () => ({ data: accounts[currentCookie] ? { session: { userId: accounts[currentCookie] } } : null });
+globalThis.testSession = async () => ({ data: accounts[currentCookie] ? { session: { userId: accounts[currentCookie] }, user: { emailVerified: true } } : null });
 globalThis.testSelfHosted = () => null;
 
 const realGet = https.get;
@@ -165,6 +165,35 @@ test("redirect loops, disallowed hosts and long bodies are stopped", async () =>
   assert.equal((await fetchPublic(new URL("https://big.example/"), { maxBytes: 10 })).truncated, true);
 });
 
+test("only harmless caller headers follow a redirect to another origin", async () => {
+  const headers = {
+    Accept: "text/html", "User-Agent": "test", Authorization: "Bearer secret", Cookie: "a=b", "X-Api-Key": "k",
+    Referer: "https://start.example/private?token=1",
+  };
+  serve({
+    "https://start.example/": [302, { location: "/same" }],
+    "https://start.example/same": [302, { location: "https://other.example/" }],
+    "https://other.example/": [302, { location: "https://start.example/back" }],
+    "https://start.example/back": [200, {}, "ok"],
+  });
+  await fetchPublic(new URL("https://start.example/"), { maxBytes: 10, headers });
+  const sent = requested.map(({ options }) => Object.keys(options.headers).sort());
+  const all = ["Accept", "Accept-Encoding", "Authorization", "Cookie", "Referer", "User-Agent", "X-Api-Key"];
+  const safe = ["Accept", "Accept-Encoding", "User-Agent"];
+  assert.deepEqual(sent, [all, all, safe, safe]);
+});
+
+test("a referrer that names only a site follows a redirect", async () => {
+  serve({ "https://start.example/": [302, { location: "https://other.example/" }], "https://other.example/": [200, {}, "ok"] });
+  await fetchPublic(new URL("https://start.example/"), { maxBytes: 10, headers: { Referer: "https://www.instagram.com/" } });
+  assert.equal(requested[1].options.headers.Referer, "https://www.instagram.com/");
+});
+
+test("domain names are compared without regard to capital letters", () => {
+  assert.equal(underDomain("Example.COM")("cdn.example.com"), true);
+  assert.equal(underDomain("Example.COM")("example.com.evil.test"), false);
+});
+
 // ---- sign-in ----
 
 test("every preview route refuses visitors and expired sessions before any request is made", async () => {
@@ -194,12 +223,54 @@ test("self-hosted sign-in needs a verified email", async () => {
   globalThis.testSelfHosted = () => null;
 });
 
+test("managed sign-in also needs a verified email", async () => {
+  const before = globalThis.testSession;
+  for (const user of [{ emailVerified: false }, {}, undefined]) {
+    globalThis.testSession = async () => ({ data: { session: { userId: "u" }, user } });
+    serve({});
+    const cookie = `session=unverified-${JSON.stringify(user) ?? "none"}`;
+    assert.equal((await call("site-icon", routes["site-icon"], cookie)).status, 401);
+    assert.equal(requested.length, 0);
+  }
+  globalThis.testSession = before;
+});
+
+test("a late failed check does not remove the newer cached check", async () => {
+  const before = globalThis.testSession;
+  const realNow = Date.now;
+  let now = realNow();
+  Date.now = () => now;
+  const pending = [];
+  globalThis.testSession = () => new Promise((resolve) => pending.push(resolve));
+  const signedIn = { data: { session: { userId: "u" }, user: { emailVerified: true } } };
+  serve({ "https://example.com/": [404, {}] });
+  const slow = call("site-icon", routes["site-icon"], "session=race");
+  await new Promise((done) => setTimeout(done, 20));
+  now += 61_000; // The first entry has expired, so the next request starts its own check.
+  const fresh = call("site-icon", routes["site-icon"], "session=race");
+  await new Promise((done) => setTimeout(done, 20));
+  pending[0]({ data: null });
+  pending[1](signedIn);
+  assert.equal((await slow).status, 401);
+  assert.equal((await fresh).status, 502);
+  assert.equal((await call("site-icon", routes["site-icon"], "session=race")).status, 502);
+  assert.equal(pending.length, 2, "the newer check is still cached");
+  Date.now = realNow;
+  globalThis.testSession = before;
+});
+
 test("two accounts get the same public answer, one account's session never admits another visitor", async () => {
-  serve({ "https://example.com/": [200, {}, '<link rel="icon" href="/icon.svg">'] });
+  serve({
+    "https://example.com/": [200, {}, '<link rel="icon" href="/icon.svg">'],
+    "https://example.com/icon.svg": [200, { "content-type": "image/svg+xml" }, "<svg/>"],
+  });
   for (const cookie of ["session=alice", "session=bob"]) {
     const response = await call("site-icon", routes["site-icon"], cookie);
-    assert.equal(response.status, 307);
-    assert.equal(response.headers.get("location"), "https://example.com/icon.svg");
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(await response.text(), "<svg/>");
+    assert.match(response.headers.get("content-security-policy"), /sandbox/);
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
     assert.match(response.headers.get("cache-control"), /^private/);
   }
   assert.equal((await call("site-icon", routes["site-icon"])).status, 401);
@@ -228,11 +299,48 @@ test("the site icon route gives the same answer for blocked and unreachable host
   assert.equal(blocked, missing);
 });
 
-test("the site icon route does not send the browser to an internal icon address", async () => {
+test("the site icon route never redirects the browser or fetches an internal icon address", async () => {
   for (const href of ["https://127.0.0.1/i.png", "https://192.168.0.1/i.png", "https://localhost/i.png", "https://example.com:81/i.png"]) {
     serve({ "https://example.com/": [200, {}, `<link rel="icon" href="${href}">`] });
-    assert.equal((await call("site-icon", routes["site-icon"], "session=alice")).status, 400, href);
+    const response = await call("site-icon", routes["site-icon"], "session=alice");
+    assert.equal(response.status, 502, href);
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(requested.length, 1, href);
   }
+});
+
+test("an icon host cannot bounce the request to a private address", async () => {
+  serve({
+    "https://example.com/": [200, {}, '<link rel="icon" href="https://icons.example.com/i.png">'],
+    "https://icons.example.com/i.png": [302, { location: "https://169.254.169.254/latest/meta-data/" }],
+  });
+  const response = await call("site-icon", routes["site-icon"], "session=alice");
+  assert.equal(response.status, 502);
+  assert.equal(response.headers.get("location"), null);
+  assert.equal(requested.length, 2);
+});
+
+test("the icon connection is checked against the resolved address", async () => {
+  serve({
+    "https://example.com/": [200, {}, '<link rel="icon" href="https://inside.example.com/i.png">'],
+    "https://inside.example.com/i.png": [200, { "content-type": "image/png" }, "png"],
+  });
+  await call("site-icon", routes["site-icon"], "session=alice");
+  for (const { options } of requested) assert.equal(typeof options.lookup, "function");
+});
+
+test("the site icon route serves only images of a sensible size", async () => {
+  const page = { "https://example.com/": [200, {}, '<link rel="icon" href="/i.ico">'] };
+  const icon = async (status, type, body) => {
+    serve({ ...page, "https://example.com/i.ico": [status, { "content-type": type }, body] });
+    return call("site-icon", routes["site-icon"], "session=alice");
+  };
+  const ico = await icon(200, "application/octet-stream", Buffer.from([0, 0, 1, 0, 1]));
+  assert.equal(ico.status, 200);
+  assert.equal(ico.headers.get("content-type"), "image/x-icon");
+  assert.equal((await icon(200, "text/html", "<script></script>")).status, 502);
+  assert.equal((await icon(404, "image/png", "x")).status, 502);
+  assert.equal((await icon(200, "image/png", "x".repeat(1024 * 1024 + 1))).status, 502);
 });
 
 test("the image proxy serves CDN images but not other hosts, pages or SVG", async () => {

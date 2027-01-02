@@ -26,6 +26,12 @@ test("finds the icon a page names", () => {
   ]) assert.equal(icon(html), expected, html.slice(0, 80));
 });
 
+test("an attribute is not read from a longer name that ends the same way", () => {
+  assert.equal(icon('<link rel="icon" data-href="/wrong.png" href="/right.png">'), "https://site.example/right.png");
+  assert.equal(icon('<link data-rel="icon" rel="stylesheet" href="/a.css">'), null);
+  assert.equal(icon('<link rel="icon" data-sizes="999x999" href="/a.png"><link rel="icon" sizes="16x16" href="/b.png">'), "https://site.example/b.png");
+});
+
 test("hostile pages of the largest size are handled quickly", () => {
   const size = 256 * 1024; // MAX_HTML_BYTES in the site-icon route
   const fill = (piece) => piece.repeat(Math.ceil(size / piece.length)).slice(0, size);

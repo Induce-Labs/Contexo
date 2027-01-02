@@ -60,7 +60,7 @@ export const GET = withSession(async (request) => {
       {
         error: {
           code: "upstream_status",
-          message: `Instagram image request failed with status ${upstream.status} for host ${target.hostname}.`,
+          message: `Image request failed with status ${upstream.status} for host ${target.hostname}.`,
         },
       },
       { status: 502 },
