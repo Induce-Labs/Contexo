@@ -14,6 +14,7 @@ from app.core.errors import NotFoundError
 from app.schemas.items import ItemResponse, ListItemsResponse
 from app.schemas.spaces import AddSpaceFolderRequest, AddSpaceItemsRequest, CreateSpaceRequest, ListSpacesResponse, SpaceResponse, UpdateSpaceRequest
 from app.services import spaces as service
+from app.services import pipeline_status
 from app.services import space_events
 
 router = APIRouter(prefix="/spaces", tags=["spaces"])
@@ -104,19 +105,33 @@ def _space_extraction_status(space_id: UUID, user_id: str) -> dict:
         service._space(conn,space_id,user_id)
         with conn.cursor() as cur:
             cur.execute("""SELECT si.item_id,i.title,e.id AS extraction_id,e.extraction_type,
-                           sx.status,sx.stage,sx.posts_total,sx.posts_completed,sx.reels_total,sx.reels_completed,
+                           sx.status,COALESCE(sx.stage,'queued') AS stage,i.content_type,i.source_url IS NOT NULL AS has_url,
+                           EXISTS(SELECT 1 FROM content_versions v WHERE v.owner_id=i.owner_id AND v.item_id=i.id
+                                  AND btrim(COALESCE(v.capture_metadata->>'text',''))<>'') AS has_saved_text,
+                           EXISTS(SELECT 1 FROM uploaded_assets a WHERE a.owner_id=i.owner_id AND a.item_id=i.id) AS has_file,
+                           EXISTS(SELECT 1 FROM extraction_jobs j WHERE j.extraction_id=sx.extraction_id
+                                  AND j.status='pending' AND j.attempts>0) AS retry_scheduled,
+                           d.attempts AS indexing_attempts,
+                           sx.posts_total,sx.posts_completed,sx.reels_total,sx.reels_completed,
                            sx.pages_total,sx.pages_completed,r.data #>> '{extraction,message}' AS message,
                            r.id IS NOT NULL AS has_extracted_content,
                            d.status AS indexing_status,d.stage AS indexing_stage,d.last_error AS indexing_error,
-                           sx.last_error,sx.extracted_at,sx.updated_at
-                           FROM space_item_extraction_states sx JOIN space_saved_items si ON si.space_id=sx.space_id AND si.item_id=sx.item_id
+                           sx.last_error,sx.extracted_at,COALESCE(sx.updated_at,si.added_at) AS updated_at
+                           FROM space_saved_items si
+                           LEFT JOIN space_item_extraction_states sx ON sx.space_id=si.space_id AND sx.item_id=si.item_id
                            JOIN saved_items i ON i.id=si.item_id
                            LEFT JOIN extraction_identities e ON e.id=sx.extraction_id
                            LEFT JOIN extraction_results r ON r.owner_id=e.owner_id AND r.extraction_id=e.id
                                 AND r.id=COALESCE(sx.pinned_result_id,e.current_result_id)
                            LEFT JOIN content_derivation_jobs d ON (d.owner_id,d.result_id)=(r.owner_id,r.id)
-                           WHERE sx.space_id=%s ORDER BY sx.updated_at DESC""", (space_id,))
+                           WHERE si.space_id=%s ORDER BY COALESCE(sx.updated_at,si.added_at) DESC""", (space_id,))
             rows=cur.fetchall()
+    for r in rows:
+        r["status"]=pipeline_status.extraction_status(r["status"],retry_scheduled=r.pop("retry_scheduled"),
+            no_text=r["indexing_status"]=="skipped",
+            extractable=pipeline_status.extractable(r.pop("content_type"),has_url=r.pop("has_url"),
+                has_saved_text=r.pop("has_saved_text"),has_file=r.pop("has_file")))
+        r["indexing_status"]=pipeline_status.indexing_status(r["indexing_status"],r.pop("indexing_attempts"))
     return {"items":[{**r,"item_id":str(r["item_id"]),"extraction_id":str(r["extraction_id"]) if r["extraction_id"] else None,"extracted_at":r["extracted_at"].isoformat() if r["extracted_at"] else None,"updated_at":r["updated_at"].isoformat()} for r in rows]}
 
 

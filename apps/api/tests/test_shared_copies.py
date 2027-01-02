@@ -283,7 +283,7 @@ def test_automatic_retry_reaches_every_copy(env, user, client, monkeypatch):
     pairs = (first, user.file(first, "First")), (second, user.file(second, "Second"))
     work(env, monkeypatch, first, error="Synthetic temporary failure.")
     env["admin"].execute("UPDATE extraction_jobs SET status='pending' WHERE owner_id=%s", (user.id,))
-    assert both(http, pairs, "status") == ["failed", "failed"]
+    assert both(http, pairs, "status") == ["retrying", "retrying"]
     work(env, monkeypatch, first)
     assert both(http, pairs, "status") == ["completed", "completed"]
 
