@@ -4,14 +4,20 @@ import { useEffect, useState } from "react";
 import { authClient, usesAuthPrototype } from "@/lib/auth/client";
 import { signedOAuthQuery } from "@/lib/auth/signed-oauth-query";
 import { getAccessJwt } from "@/lib/auth/access-token";
-import { apiPost, getApiBaseUrl } from "@/lib/api";
+import { apiGet, apiPost, getApiBaseUrl } from "@/lib/api";
 import { coliftClientId } from "@/lib/auth/colift-client";
+import { approveMcpGrant, type GrantApi } from "@/lib/auth/mcp-grant";
 
 const publishedClientRedirects = new Map([
   ["https://chatgpt.com/oauth/client.json", "https://chatgpt.com/connector_platform_oauth_redirect"],
   ["https://claude.ai/oauth/mcp-oauth-client-metadata", "https://claude.ai/api/mcp/auth_callback"],
   ["https://claude.ai/oauth/mcp-oauth-client-metadata/confidential_client", "https://claude.ai/api/mcp/auth_callback"],
 ]);
+
+const grants: GrantApi = {
+  get: async (path) => apiGet(path, { accessToken: await getAccessJwt() }),
+  post: async (path, body) => apiPost(path, body, { accessToken: await getAccessJwt() }),
+};
 
 export default function McpConsent() {
   const [request, setRequest] = useState<{ clientId: string; name: string; redirect: string; scopes: string } | null>(null);
@@ -46,12 +52,11 @@ export default function McpConsent() {
     if (!request || pending) return;
     setPending(true);
     setError("");
-    let saved = false;
+    let undo: (() => Promise<void>) | null = null;
     try {
       // An AI app also needs its MCP grant. coLift reads and writes as the user, so it has none.
       if (accept && request.clientId !== coliftClientId) {
-        await apiPost("/mcp-oauth-grants", { client_id: request.clientId, all_spaces: true }, { accessToken: await getAccessJwt() });
-        saved = true;
+        undo = await approveMcpGrant(request.clientId, grants);
       }
       if (usesAuthPrototype) {
         const response = await fetch("/api/auth-prototype/oauth2/consent", {
@@ -70,9 +75,9 @@ export default function McpConsent() {
         if (result.error) throw new Error("Authorization could not be completed. Restart the connection.");
       }
     } catch (err) {
-      if (saved) {
-        try { await apiPost("/mcp-oauth-grants/revoke", { client_id: request.clientId }, { accessToken: await getAccessJwt() }); }
-        catch { setError("Authorization failed. Revoke the client grant in Contexo before retrying."); return; }
+      if (undo) {
+        try { await undo(); }
+        catch { setError("Authorization failed. Check this app's access in Contexo before retrying."); return; }
       }
       setError(err instanceof Error ? err.message : "Authorization failed.");
     } finally {
