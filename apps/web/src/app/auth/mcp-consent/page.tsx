@@ -6,7 +6,7 @@ import { signedOAuthQuery } from "@/lib/auth/signed-oauth-query";
 import { getAccessJwt } from "@/lib/auth/access-token";
 import { apiGet, apiPost, getApiBaseUrl } from "@/lib/api";
 import { coliftClientId } from "@/lib/auth/colift-client";
-import { approveMcpGrant, type GrantApi } from "@/lib/auth/mcp-grant";
+import { consentWithGrant, GrantNotRevokedError, prepareMcpGrant, type GrantApi, type PreparedGrant } from "@/lib/auth/mcp-grant";
 
 const publishedClientRedirects = new Map([
   ["https://chatgpt.com/oauth/client.json", "https://chatgpt.com/connector_platform_oauth_redirect"],
@@ -52,32 +52,32 @@ export default function McpConsent() {
     if (!request || pending) return;
     setPending(true);
     setError("");
-    let undo: (() => Promise<void>) | null = null;
     try {
       // An AI app also needs its MCP grant. coLift reads and writes as the user, so it has none.
-      if (accept && request.clientId !== coliftClientId) {
-        undo = await approveMcpGrant(request.clientId, grants);
-      }
-      if (usesAuthPrototype) {
-        const response = await fetch("/api/auth-prototype/oauth2/consent", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json", Accept: "application/json" },
-          body: JSON.stringify({ accept, oauth_query: signedOAuthQuery(window.location.search) }),
-        });
-        if (!response.ok) throw new Error("Authorization could not be completed. Restart the connection.");
-        const result = await response.json() as { url?: string; uri?: string; redirect_uri?: string };
-        const destination = result.url ?? result.uri ?? result.redirect_uri;
-        if (!destination) throw new Error("The authorization server did not return a callback.");
-        window.location.assign(destination);
-      } else {
+      let grant: PreparedGrant | null = accept && request.clientId !== coliftClientId
+        ? await prepareMcpGrant(request.clientId, grants)
+        : null;
+      // The managed sign-in leaves the page as soon as it answers, so nothing can follow it there:
+      // an earlier grant stays as it is.
+      if (grant && !usesAuthPrototype) grant = { ...grant, commit: async () => {} };
+      const destination = await consentWithGrant(grant, async () => {
+        if (usesAuthPrototype) {
+          return fetch("/api/auth-prototype/oauth2/consent", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ accept, oauth_query: signedOAuthQuery(window.location.search) }),
+          });
+        }
         const result = await authClient.oauth2.consent({ accept });
-        if (result.error) throw new Error("Authorization could not be completed. Restart the connection.");
-      }
+        return { ok: !result.error, json: async () => result.data };
+      });
+      if (destination && usesAuthPrototype) window.location.assign(destination);
+      else if (usesAuthPrototype) setError("Your choice was saved, but we could not return you to the app. Start the connection again from the app.");
     } catch (err) {
-      if (undo) {
-        try { await undo(); }
-        catch { setError("Authorization failed. Check this app's access in Contexo before retrying."); return; }
+      if (err instanceof GrantNotRevokedError) {
+        setError("Authorization failed. Check this app's access in Contexo before retrying.");
+        return;
       }
       setError(err instanceof Error ? err.message : "Authorization failed.");
     } finally {

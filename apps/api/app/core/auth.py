@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 import httpx
 import jwt
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.config import get_settings
@@ -132,6 +132,21 @@ def _public_key_for_token(token: str) -> Ed25519PublicKey:
 _JWT_CLOCK_SKEW_LEEWAY_SECONDS = 60
 
 
+# All an app's token can reach, as method and route below the API prefix. Anything else is refused,
+# including routes added later: add one here only when the app needs it.
+APP_ROUTES = frozenset({
+    ("GET", "/me"),
+    ("GET", "/items"), ("POST", "/items"),
+    ("GET", "/items/{item_id}"), ("DELETE", "/items/{item_id}"),
+    ("GET", "/spaces"), ("POST", "/spaces"),
+    ("DELETE", "/spaces/{space_id}"),
+    ("GET", "/spaces/{space_id}/items"), ("POST", "/spaces/{space_id}/items"),
+    ("DELETE", "/spaces/{space_id}/items/{item_id}"),
+    ("POST", "/retrieval/search"),
+    ("GET", "/mcp-oauth-grants"), ("POST", "/mcp-oauth-grants"), ("POST", "/mcp-oauth-grants/revoke"),
+})
+
+
 def _rest_oauth_claims(token: str) -> dict[str, Any] | None:
     """Claims of an app's OAuth token for this API, or None when the token is another kind.
 
@@ -179,9 +194,12 @@ def _user_from_claims(claims: dict[str, Any]) -> AuthenticatedUser:
     )
 
 
-def verify_access_token(token: str) -> AuthenticatedUser:
+def verify_access_token(token: str, route: tuple[str, str] | None = None) -> AuthenticatedUser:
+    """Verify a token. An app's token is accepted only when the caller names an approved route."""
     app_claims = _rest_oauth_claims(token)
     if app_claims is not None:
+        if route not in APP_ROUTES:
+            raise ForbiddenError("This app is not allowed to use this part of the API")
         return _user_from_claims(app_claims)
     origin = _auth_origin()
     settings = get_settings()
@@ -210,12 +228,19 @@ def verify_access_token(token: str) -> AuthenticatedUser:
     return _user_from_claims(claims)
 
 
+def _route_of(request: Request) -> tuple[str, str]:
+    """The matched route's method and pattern, not the address the caller typed."""
+    pattern = getattr(request.scope.get("route"), "path", "")
+    return request.method, pattern.removeprefix(get_settings().api_prefix)
+
+
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
 ) -> AsyncIterator[AuthenticatedUser]:
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise UnauthorizedError("Authentication required")
-    user = verify_access_token(credentials.credentials)
+    user = verify_access_token(credentials.credentials, _route_of(request))
     settings = get_settings()
     if settings.is_staging and not settings.permits_staging_subject(user.user_id) and not settings.hosted_new_accounts:
         raise ForbiddenError()

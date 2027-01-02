@@ -26,9 +26,9 @@ const json = (value) => `${text(JSON.stringify(value))}::jsonb`;
 const schema = '"contexo_auth_prototype"';
 
 const sql = `BEGIN;
-INSERT INTO ${schema}."oauthResource" ("id","identifier","name","createdAt","updatedAt")
-VALUES (${text(randomUUID())}, ${text(resource)}, 'Contexo REST API', now(), now())
-ON CONFLICT ("identifier") DO NOTHING;
+INSERT INTO ${schema}."oauthResource" ("id","identifier","name","accessTokenTtl","createdAt","updatedAt")
+VALUES (${text(randomUUID())}, ${text(resource)}, 'Contexo REST API', 600, now(), now())
+ON CONFLICT ("identifier") DO UPDATE SET "accessTokenTtl" = 600, "updatedAt" = now();
 INSERT INTO ${schema}."oauthClient" ("id","clientId","clientSecret","name","redirectUris","tokenEndpointAuthMethod",
   "grantTypes","responseTypes","scopes","requirePKCE","applicationType","createdAt","updatedAt")
 VALUES (${text(randomUUID())}, 'colift', ${text(hashed)}, 'coLift', ${json([redirectUri])}, 'client_secret_post',

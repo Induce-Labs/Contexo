@@ -6,6 +6,8 @@ import { jwt } from "better-auth/plugins";
 import { APIError } from "better-auth/api";
 
 const stagingPublicOrigin = "https://contexo-staging.vercel.app";
+/** Seconds. A first-party app's access token cannot be withdrawn, so it is kept short. */
+export const restAccessTokenSeconds = 600;
 export const prototypeBasePath = "/api/auth-prototype";
 export const stagingMcpResource = "https://api-staging-248f20d0.up.railway.app/knowledge/mcp";
 
@@ -73,7 +75,8 @@ export function prototypeOptions({
         selectAccount: { page: "/auth/mcp-sign-in", shouldRedirect: () => true },
         scopes: ["openid", "profile", "email", "offline_access"],
         grantTypes: ["authorization_code", "refresh_token"],
-        resources: restResource ? [resource, restResource] : [resource],
+        // Only the REST API's tokens are shortened: the MCP resource keeps the default lifetime.
+        resources: restResource ? [resource, { identifier: restResource, accessTokenTtl: restAccessTokenSeconds }] : [resource],
         allowDynamicClientRegistration: false,
       }),
       cimd({
