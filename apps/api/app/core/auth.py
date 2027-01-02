@@ -6,8 +6,6 @@ Never trust client-supplied user IDs — derive identity from verified claims on
 
 from __future__ import annotations
 
-import base64
-import time
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, AsyncIterator
@@ -17,20 +15,18 @@ import httpx
 import jwt
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import Depends
+from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.config import get_settings
 from app.core.db import get_connection, reset_auth_subject, set_auth_subject
 from app.core.errors import AppError, ForbiddenError, UnauthorizedError
 from app.core.logging import get_logger
+from app.core.signing_keys import MAX_KEY_ID, SigningKeys, SigningKeysUnavailable
 
 logger = get_logger(__name__)
 
 _bearer = HTTPBearer(auto_error=False)
-_JWKS_CACHE_TTL_SECONDS = 3600
-
-_jwks_cache: dict[str, Any] | None = None
-_jwks_cache_at: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -70,61 +66,33 @@ def _jwks_url() -> str:
     return f"{base.rstrip('/')}/.well-known/jwks.json"
 
 
-def _fetch_jwks() -> dict[str, Any]:
-    global _jwks_cache, _jwks_cache_at
-    now = time.time()
-    if _jwks_cache is not None and (now - _jwks_cache_at) < _JWKS_CACHE_TTL_SECONDS:
-        return _jwks_cache
-
-    url = _jwks_url()
+def _download_jwks() -> Any:
     try:
         # Local developer proxy settings can point at an unavailable proxy and
         # prevent JWT verification even when Neon is directly reachable.
-        response = httpx.get(url, timeout=10.0, trust_env=False)
+        response = httpx.get(_jwks_url(), timeout=5.0, trust_env=False)
         response.raise_for_status()
-    except httpx.HTTPError as exc:
+        return response.json()
+    except (httpx.HTTPError, ValueError) as exc:
         logger.warning("jwks_fetch_failed", error_type=type(exc).__name__)
-        raise AuthMisconfiguredError("Unable to fetch Neon Auth JWKS") from exc
+        raise SigningKeysUnavailable() from exc
 
-    payload = response.json()
-    if not isinstance(payload, dict) or "keys" not in payload:
-        raise AuthMisconfiguredError("Neon Auth JWKS response is invalid")
 
-    _jwks_cache = payload
-    _jwks_cache_at = now
-    return payload
+_signing_keys = SigningKeys(_download_jwks)
 
 
 def _public_key_for_token(token: str) -> Ed25519PublicKey:
     header = jwt.get_unverified_header(token)
     kid = header.get("kid")
-    if not kid:
-        raise UnauthorizedError("Token header is missing kid")
-
-    jwks = _fetch_jwks()
-    for key in jwks.get("keys", []):
-        if key.get("kid") != kid:
-            continue
-        if key.get("kty") != "OKP" or key.get("crv") != "Ed25519":
-            continue
-        x = key.get("x")
-        if not isinstance(x, str):
-            continue
-        public_key_bytes = base64.urlsafe_b64decode(x + "==")
-        return Ed25519PublicKey.from_public_bytes(public_key_bytes)
-
-    # Key rotation: refresh once
-    global _jwks_cache_at
-    _jwks_cache_at = 0
-    jwks = _fetch_jwks()
-    for key in jwks.get("keys", []):
-        if key.get("kid") == kid and key.get("kty") == "OKP":
-            x = key.get("x")
-            if isinstance(x, str):
-                public_key_bytes = base64.urlsafe_b64decode(x + "==")
-                return Ed25519PublicKey.from_public_bytes(public_key_bytes)
-
-    raise UnauthorizedError("No matching JWKS signing key for token")
+    if header.get("alg") != "EdDSA" or not isinstance(kid, str) or not 0 < len(kid) <= MAX_KEY_ID:
+        raise UnauthorizedError("Invalid or expired access token")
+    try:
+        key = _signing_keys.get(kid)
+    except SigningKeysUnavailable as exc:
+        raise AuthMisconfiguredError("Unable to fetch the sign-in signing keys") from exc
+    if key is None:
+        raise UnauthorizedError("No matching JWKS signing key for token")
+    return key
 
 
 # Neon Auth and the API host can disagree by a few seconds on wall clock.
@@ -174,7 +142,8 @@ async def get_current_user(
 ) -> AsyncIterator[AuthenticatedUser]:
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise UnauthorizedError("Authentication required")
-    user = verify_access_token(credentials.credentials)
+    # Off the event loop: a signing-key download must not hold up every other request.
+    user = await run_in_threadpool(verify_access_token, credentials.credentials)
     settings = get_settings()
     if settings.is_staging and not settings.permits_staging_subject(user.user_id) and not settings.hosted_new_accounts:
         raise ForbiddenError()
