@@ -68,12 +68,14 @@ class SigningKeys:
             if key := self._known(kid, FRESH_SECONDS):
                 return key
             if self._tried_at is None or self._clock() - self._tried_at >= RETRY_SECONDS:
+                # Stays set if the download fails in any way, including one nobody expected.
+                self._last_try_failed = True
                 try:
                     self._keys = _parse(self._download())
                     self._loaded_at = self._clock()
                     self._last_try_failed = False
                 except SigningKeysUnavailable:
-                    self._last_try_failed = True
+                    pass
                 finally:
                     self._tried_at = self._clock()
             if key := self._known(kid, STALE_SECONDS):

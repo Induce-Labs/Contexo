@@ -217,3 +217,15 @@ def test_the_server_answers_other_requests_during_a_slow_download(api, service):
         assert client.get("/health").status_code == 200
         assert time.perf_counter() - began < 1
         assert waiting.result().json() == "someone"
+
+
+def test_an_unexpected_download_error_is_not_later_reported_as_an_unknown_key(service):
+    def broken():
+        raise RuntimeError("unexpected")
+
+    service.keys._download = broken
+    with pytest.raises(RuntimeError):
+        service.keys.get("one")
+    # Still within the retry period: this is an outage, not a bad token.
+    with pytest.raises(SigningKeysUnavailable):
+        service.keys.get("one")
