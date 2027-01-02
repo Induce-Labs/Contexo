@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { emptyMessage, kindOptions, summary, withTimeout } from "../src/components/brain/view-state.ts";
+import { extractionErrorMessage } from "../src/lib/extraction-error.ts";
 import { searchResultTarget } from "../src/lib/search-result-target.ts";
 
 test("a result with a web page opens it", () => {
@@ -56,4 +57,21 @@ test("AI processing is offered only by an explicit build flag, and every opt-in 
       if (line.includes('href="/brain/settings"')) assert.match(line, /brainAiOffered &&/, path);
     }
   }
+});
+
+test("every failure code a worker can store is shown as its own sentence", () => {
+  const sql = readFileSync(new URL("../../../db/migrations/055_source_failure_codes.sql", import.meta.url), "utf8");
+  const codes = sql.match(/p_error NOT IN \(([^)]*)\)/)[1].match(/[a-z_]+/g);
+  assert.ok(codes.length >= 9);
+  for (const code of [...codes, "lease_expired", "no_space_membership"]) {
+    const message = extractionErrorMessage(code);
+    assert.match(message, /^[A-Z].* .*\.$/);
+    assert.notEqual(message, extractionErrorMessage("some_new_code"), code);
+  }
+});
+
+test("an unknown code is hidden and an existing sentence is kept", () => {
+  assert.equal(extractionErrorMessage("some_new_code"), "This item could not be read.");
+  const sentence = "OCR failed on 2 scanned page(s).";
+  assert.equal(extractionErrorMessage(sentence), sentence);
 });
